@@ -58,11 +58,7 @@ public class MainActivity extends Activity {
         File dir = new File(getNoBackupFilesDir(), "engine");
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Private directory unavailable");
         File config = new File(dir, "go2rtc.yaml");
-        if (!config.exists()) {
-            try (FileOutputStream out = new FileOutputStream(config)) {
-                out.write("streams: {}\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            }
-        }
+        ConfigMigration.prepare(config);
         int port, rtcPort;
         try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
              ServerSocket r = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {

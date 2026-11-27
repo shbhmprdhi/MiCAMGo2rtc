@@ -6,7 +6,19 @@ let player=null, first=null, started=0, lastFrame=0, frameId=0, lastMediaTime=-1
 const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
 async function api(name,params={},options={}) {
     const r=await fetch(endpoint(name,params),{cache:'no-store',...options});
-    if(!r.ok) throw new Error('Request failed ('+r.status+')');
+    if(!r.ok) {
+        const body=(await r.text()).trim();
+        // Only show recognized diagnostics; never echo source URLs or credentials.
+        let detail='';
+        if(/yaml:|mapping values|did not find expected|cannot unmarshal/i.test(body)) detail=' — configuration format error';
+        else if(body.includes('source not supported')) detail=' — camera source not supported';
+        else if(body.includes('source from insecure producer')) detail=' — source rejected by security policy';
+        else if(body.includes('source with spaces')) detail=' — invalid camera address';
+        else if(body.includes('config file disabled')) detail=' — private configuration unavailable';
+        else if(/permission denied|read-only file system/i.test(body)) detail=' — cannot save private configuration';
+        else if(/stream not found/i.test(body)) detail=' — stream not found';
+        throw new Error(name+' request failed ('+r.status+')'+detail);
+    }
     return r;
 }
 async function refreshAccounts(){
@@ -27,7 +39,7 @@ async function auth(form){
             setupStatus('Verification required');return;
         }
         if(!r.ok)throw new Error('Xiaomi login failed ('+r.status+')');
-        $('challenge').hidden=true; await refreshAccounts(); setupStatus('Signed in. Select your region and find cameras.');
+        $('challenge').hidden=true; $('login').reset(); await refreshAccounts(); setupStatus('Signed in. Select your region and find cameras.');
     }catch(e){setupStatus(e.message);}
 }
 $('login').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams(new FormData(e.target));e.target.elements.password.value='';auth(data);};
