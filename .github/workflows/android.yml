@@ -77,6 +77,8 @@ jobs:
           cp web/homecam.html web/homecam.js upstream/www/
           cp engine/main.go upstream/main.go
           python3 scripts/instrument-xiaomi.py upstream/internal/xiaomi/xiaomi.go
+          cp engine/offline.go engine/offline_test.go upstream/internal/xiaomi/
+          (cd upstream && go test ./internal/xiaomi -run TestHomeCamOffline -v)
           # Avoid compiling unused hardware/capture integrations on Android.
           # Keep this child tied to the Android app process without modifying the Go standard library.
           cat > upstream/homecam_android.go <<'EOF'
@@ -118,12 +120,12 @@ jobs:
               if [ "$attempt" -eq 4 ]; then exit 1; fi
               sleep "$((attempt * 20))"
             done
-            python3 scripts/sign-apk.py app/build/outputs/apk/release/app-release-unsigned.apk HomeCam-v0.1.4.apk
-            APK=HomeCam-v0.1.4.apk
+            python3 scripts/sign-apk.py app/build/outputs/apk/release/app-release-unsigned.apk HomeCam-v0.1.5.apk
+            APK=HomeCam-v0.1.5.apk
           else
             echo "::warning::No persistent signing secret; this is a temporary debug APK and may not upgrade existing installations."
             gradle --no-daemon :app:assembleDebug
-            APK=HomeCam-v0.1.4-debug.apk
+            APK=HomeCam-v0.1.5-debug.apk
             cp app/build/outputs/apk/debug/app-debug.apk "$APK"
           fi
           echo "APK=$APK" >> "$GITHUB_ENV"
@@ -151,6 +153,6 @@ jobs:
         with:
           name: HomeCam-Android
           path: |
-            HomeCam-v0.1.4*.apk
+            HomeCam-v0.1.5*.apk
             SHA256SUMS.txt
           if-no-files-found: error

@@ -40,7 +40,7 @@ async function sampleUpstream(){
 setInterval(sampleUpstream,5000);
 const status=t=>$('status').textContent=t;
 const setupStatus=t=>$('setupStatus').textContent=t;
-let player=null, first=null, started=0, lastFrame=0, frameId=0, lastMediaTime=-1, retryAt=0, modeUsed='', configured=new Set(), busy=false, challengeType='verify';
+let prepared=false, player=null, first=null, started=0, lastFrame=0, frameId=0, lastMediaTime=-1, retryAt=0, modeUsed='', configured=new Set(), busy=false, challengeType='verify';
 const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
 async function api(name,params={},options={}) {
     const r=await fetch(endpoint(name,params),{cache:'no-store',...options});
@@ -54,6 +54,7 @@ async function api(name,params={},options={}) {
         else if(body.includes('source from insecure producer')) detail=' — source rejected by security policy';
         else if(body.includes('source with spaces')) detail=' — invalid camera address';
         else if(body.includes('config file disabled')) detail=' — private configuration unavailable';
+        else if(name==='homecam/prepare') detail=' — check internet and camera address; credentials not refreshed';
         else if(/permission denied|read-only file system/i.test(body)) detail=' — cannot save private configuration';
         else if(/stream not found/i.test(body)) detail=' — stream not found';
         throw new Error(name+' request failed ('+r.status+')'+detail);
@@ -108,6 +109,27 @@ $('discover').onsubmit=async e=>{
         setupStatus('Select your camera.');
     }catch(e){setupStatus(e.message+' — check the region and account.');}
 };
+async function refreshPrepared(){
+    if(!configured.has($('quality').value)){prepared=false;return;}
+    const r=await api('homecam/prepare',{src:$('quality').value});
+    prepared=(await r.json()).ready===true;
+    $('prepare').textContent=prepared?'Refresh offline credentials (online)':'Prepare offline camera (online)';
+}
+$('prepare').onclick=async()=>{
+    if(busy)return;busy=true;
+    try{
+        disconnect();
+        if(!configured.has($('quality').value))throw new Error('Find and select a camera first.');
+        setupStatus('Requesting Xiaomi connection credentials…');
+        await api('homecam/prepare',{src:$('quality').value},{method:'POST'});
+        await refreshPrepared();
+        if(!prepared)throw new Error('Camera credentials not prepared.');
+        setupStatus('Prepared. You can now turn off mobile data.');
+        $('setup').open=false;
+        connect();
+    }catch(e){setupStatus(e.message);$('setup').open=true;}
+    finally{busy=false;}
+};
 async function selectCamera(source){
     if(busy)return;busy=true;
     try{
@@ -121,8 +143,8 @@ async function selectCamera(source){
             configured.add(name);
         }
         event('Camera registered');
-        $('setup').open=false;setupStatus('Camera saved');$('warm').checked=false;
-        $('quality').value='homecam_hd';connect();
+        $('setup').open=true;setupStatus('Camera saved. Tap Prepare offline camera while online.');$('warm').checked=false;
+        $('quality').value='homecam_hd';await refreshPrepared();connect();
     }catch(e){setupStatus(e.message);}
     finally{busy=false;}
 }
@@ -134,7 +156,7 @@ async function updatePreload(){
     if(busy)return;busy=true;
     try{
         const name=$('quality').value;
-        if($('warm').checked&&!configured.has(name))throw new Error('Select a camera first');
+        if($('warm').checked&&(!configured.has(name)||!prepared))throw new Error('Prepare the camera first');
         const active=await(await api('preload')).json();
         for(const n of ['homecam_hd','homecam_sd'])if(active[n]&&(! $('warm').checked||n!==name))await api('preload',{src:n},{method:'DELETE'});
         if($('warm').checked&&!active[name])await api('preload',{src:name,video:'',audio:''},{method:'PUT'});
@@ -148,7 +170,7 @@ class HomeVideo extends VideoRTC {
         if(this!==player)return;
         if(msg.type==='error'){
             const raw=String(msg.value);
-            const kind=/no such host|name resolution|dns/i.test(raw)?'dns':/no video/i.test(raw)?'no video':/no audio/i.test(raw)?'no audio':/timeout|deadline/i.test(raw)?'timeout':/cs2|tutk/i.test(raw)?'camera handshake':/https:|api\.io\.mi\.com/i.test(raw)?'cloud':/codec|unsupported media/i.test(raw)?'codec mismatch':/auth|token|login|sign/i.test(raw)?'authentication':/refused|unreachable|route/i.test(raw)?'network':/stream not found/i.test(raw)?'stream not found':'other';
+            const kind=/offline credentials|local camera required/i.test(raw)?'offline credentials':/no such host|name resolution|dns/i.test(raw)?'dns':/no video/i.test(raw)?'no video':/no audio/i.test(raw)?'no audio':/timeout|deadline/i.test(raw)?'timeout':/cs2|tutk/i.test(raw)?'camera handshake':/https:|api\.io\.mi\.com/i.test(raw)?'cloud':/codec|unsupported media/i.test(raw)?'codec mismatch':/auth|token|login|sign/i.test(raw)?'authentication':/refused|unreachable|route/i.test(raw)?'network':/stream not found/i.test(raw)?'stream not found':'other';
             event('Stream error '+kind);
             status('Stream error: '+kind+' — open Diagnostics for details.');
         }
@@ -174,6 +196,7 @@ function connect(){
     disconnect();
     const name=$('quality').value;
     if(!configured.has(name)){status('Add your Xiaomi camera in Camera setup.');$('setup').open=true;return;}
+    if(!prepared){status('Offline credentials not prepared. Open Camera setup.');$('setup').open=true;return;}
     first=null;modeUsed='';started=lastFrame=performance.now();lastMediaTime=-1;
     const p=document.createElement('homecam-video');player=p;
     event('Connect '+(name==='homecam_hd'?'HD':'SD')+' '+$('mode').value);
@@ -212,7 +235,7 @@ setInterval(async()=>{
         const pre=await(await api('preload')).json();
         if(pre.homecam_sd)$('quality').value='homecam_sd';
         $('warm').checked=!!pre[$('quality').value];
-        await refreshAccounts();connect();
+        await refreshAccounts();await refreshPrepared();connect();
         window.homecamReady=true;
     }catch(e){status(e.message);$('setup').open=true;}
 })();

@@ -38,6 +38,8 @@ final class Diagnostics {
     }
     static void engine(String line) {
         String s = line.toLowerCase(Locale.ROOT);
+        if (s.contains("homecam_offline_blocked")) { add("Offline policy: blocked connection (credentials unavailable or non-local source)"); return; }
+        if (s.contains("homecam_offline_cache_hit")) { if (verbose) add("Offline policy: cached credentials used; no cloud request"); return; }
         if (s.contains("homecam_cloud_begin")) { if (verbose) add("Xiaomi cloud: session credential request started"); return; }
         if (s.contains("homecam_cloud_ok")) { if (verbose) add("Xiaomi cloud: session credentials received"); return; }
         if (s.contains("homecam_cloud_failed")) { if (verbose) add("Xiaomi cloud: session credential request failed"); return; }
@@ -52,12 +54,12 @@ final class Diagnostics {
     }
     static void frontend(String event) {
         if (event.matches("Upstream (cs2\\+tcp|cs2\\+udp|tutk\\+udp|other) (private|public|loopback|link-local|unknown) bytes [0-9]{1,16}") || event.equals("Upstream not connected") || event.equals("Upstream sample unavailable") || event.matches("Player (playing|waiting|stalled|pause|ended)")) { if (verbose) add(event); return; }
-        if (event.matches("API (GET|PUT|POST|DELETE) (xiaomi|streams|preload) [1-5][0-9]{2}") ||
+        if (event.matches("API (GET|PUT|POST|DELETE) (xiaomi|streams|preload|homecam/prepare) [1-5][0-9]{2}") ||
             event.matches("(Saved accounts|Discovered cameras) [0-9]{1,5}") ||
             event.matches("Connect (HD|SD) (mse|webrtc|webrtc,mse)") ||
             event.matches("First frame [0-9]{1,8} ms") ||
             event.matches("Video error [0-4]") ||
-            event.matches("Stream error (timeout|codec mismatch|authentication|network|stream not found|dns|cloud|camera handshake|no video|no audio|other)") ||
+            event.matches("Stream error (timeout|codec mismatch|authentication|network|stream not found|dns|cloud|camera handshake|no video|no audio|offline credentials|other)") ||
             event.equals("Camera registered") || event.equals("MSE negotiated") || event.equals("WebRTC negotiated") ||
             event.equals("Frame timeout; reconnecting")) add(event);
     }

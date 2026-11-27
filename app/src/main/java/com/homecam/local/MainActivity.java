@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
         root = origin + base + "/";
         String override = "{\"app\":{\"modules\":[\"api\",\"ws\",\"mp4\",\"webrtc\",\"xiaomi\"]},"
             + "\"api\":{\"listen\":\"127.0.0.1:" + port + "\",\"base_path\":\"" + base + "\",\"allow_paths\":["
-            + "\"" + base + "/\",\"" + base + "/api\",\"" + base + "/api/ws\",\"" + base + "/api/xiaomi\",\"" + base + "/api/streams\",\"" + base + "/api/preload\"]},"
+            + "\"" + base + "/\",\"" + base + "/api\",\"" + base + "/api/ws\",\"" + base + "/api/xiaomi\",\"" + base + "/api/homecam/prepare\",\"" + base + "/api/streams\",\"" + base + "/api/preload\"]},"
             + "\"webrtc\":{\"listen\":\"127.0.0.1:" + rtcPort + "\",\"candidates\":[\"127.0.0.1:" + rtcPort + "\"],\"ice_servers\":[],\"filters\":{\"loopback\":true,\"ips\":[\"127.0.0.1\"],\"networks\":[\"udp4\",\"tcp4\"]}},\"log\":{\"level\":\"info\"}}";
         File binary = new File(getApplicationInfo().nativeLibraryDir, "libgo2rtc.so");
         if (!binary.canExecute()) throw new IOException("Packaged engine is not executable");
@@ -204,7 +204,7 @@ public class MainActivity extends Activity {
 
     private void showDiagnostics() {
         Diagnostics.add("Default network: " + networkType());
-        String snapshot = "HomeCam 0.1.4 | go2rtc 1.9.15\n" + Diagnostics.snapshot();
+        String snapshot = "HomeCam 0.1.5 | go2rtc 1.9.15\n" + Diagnostics.snapshot();
         ScrollView scroll = new ScrollView(this);
         TextView text = new TextView(this);
         text.setText(snapshot); text.setTextIsSelectable(true);
