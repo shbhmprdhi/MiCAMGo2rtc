@@ -2,6 +2,42 @@ import {VideoRTC} from './video-rtc.js';
 const $=id=>document.getElementById(id);
 const event=t=>console.info('HOMECAM_EVENT '+t);
 $('diagnostics').onclick=()=>console.info('HOMECAM_DIAGNOSTICS');
+let verbose=false, sampling=false;
+$('verbose').onchange=()=>{
+    verbose=$('verbose').checked;
+    console.info(verbose?'HOMECAM_VERBOSE_ON':'HOMECAM_VERBOSE_OFF');
+    if(verbose) sampleUpstream();
+};
+function peerClass(address) {
+    // No address or source URI is ever emitted to the diagnostic log.
+    const ip=String(address||'').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::\d+)?$/);
+    if(!ip)return 'unknown';
+    const [a,b,c,d]=ip.slice(1).map(Number);
+    if([a,b,c,d].some(n=>n>255))return 'unknown';
+    if(a===127)return 'loopback';
+    if(a===10||a===172&&b>=16&&b<=31||a===192&&b===168)return 'private';
+    if(a===169&&b===254)return 'link-local';
+    return 'public';
+}
+async function sampleUpstream(){
+    if(!verbose||sampling||!configured.has($('quality').value))return;
+    sampling=true;
+    try{
+        const r=await fetch(endpoint('streams',{src:$('quality').value}),{cache:'no-store'});
+        if(!r.ok)throw new Error('sample failed');
+        const stream=await r.json();
+        if(!verbose)return;
+        const active=(stream?.producers||[]).filter(p=>p.remote_addr&&p.format_name?.startsWith('xiaomi'));
+        if(!active.length)event('Upstream not connected');
+        for(const p of active){
+            const protocol=['cs2+tcp','cs2+udp','tutk+udp'].includes(p.protocol)?p.protocol:'other';
+            const bytes=Number(p.bytes_recv||0);
+            if(Number.isSafeInteger(bytes)&&bytes>=0)event('Upstream '+protocol+' '+peerClass(p.remote_addr)+' bytes '+bytes);
+        }
+    }catch{if(verbose)event('Upstream sample unavailable');}
+    finally{sampling=false;}
+}
+setInterval(sampleUpstream,5000);
 const status=t=>$('status').textContent=t;
 const setupStatus=t=>$('setupStatus').textContent=t;
 let player=null, first=null, started=0, lastFrame=0, frameId=0, lastMediaTime=-1, retryAt=0, modeUsed='', configured=new Set(), busy=false, challengeType='verify';
@@ -112,7 +148,7 @@ class HomeVideo extends VideoRTC {
         if(this!==player)return;
         if(msg.type==='error'){
             const raw=String(msg.value);
-            const kind=/timeout|deadline/i.test(raw)?'timeout':/codec|media/i.test(raw)?'codec mismatch':/auth|token|login|sign/i.test(raw)?'authentication':/refused|unreachable|route/i.test(raw)?'network':/stream not found/i.test(raw)?'stream not found':'other';
+            const kind=/no such host|name resolution|dns/i.test(raw)?'dns':/no video/i.test(raw)?'no video':/no audio/i.test(raw)?'no audio':/timeout|deadline/i.test(raw)?'timeout':/cs2|tutk/i.test(raw)?'camera handshake':/https:|api\.io\.mi\.com/i.test(raw)?'cloud':/codec|unsupported media/i.test(raw)?'codec mismatch':/auth|token|login|sign/i.test(raw)?'authentication':/refused|unreachable|route/i.test(raw)?'network':/stream not found/i.test(raw)?'stream not found':'other';
             event('Stream error '+kind);
             status('Stream error: '+kind+' — open Diagnostics for details.');
         }
@@ -144,6 +180,7 @@ function connect(){
     p.mode=$('mode').value;p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;
     p.RECONNECT_TIMEOUT=3000;
     $('view').replaceChildren(p);
+    for(const type of ['playing','waiting','stalled','pause','ended'])p.video.addEventListener(type,()=>{if(verbose&&player===p)event('Player '+type);});
     p.video.addEventListener('playing',()=>{if(player===p&&!p.video.requestVideoFrameCallback)gotFrame(p);});
     p.video.addEventListener('error',()=>{if(player===p){event('Video error '+(p.video.error?.code||0));status('Playback error; try another mode or SD.');}});
     if(p.video.requestVideoFrameCallback){

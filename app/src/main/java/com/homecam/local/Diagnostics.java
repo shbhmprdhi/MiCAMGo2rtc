@@ -7,6 +7,8 @@ import java.time.format.DateTimeFormatter;
 
 final class Diagnostics {
     private static final int LIMIT = 250;
+    private static volatile boolean verbose;
+    static void setVerbose(boolean enabled) { verbose=enabled; add(enabled ? "Verbose diagnostics enabled" : "Verbose diagnostics disabled"); }
     private static final ArrayDeque<String> lines = new ArrayDeque<>();
     private static final DateTimeFormatter CLOCK = DateTimeFormatter.ofPattern("HH:mm:ss", Locale.ROOT);
     // Only fixed text or allowlisted, non-secret values.
@@ -18,6 +20,10 @@ final class Diagnostics {
     static synchronized void clear() { lines.clear(); }
     static String classify(String text) {
         String s = text == null ? "" : text.toLowerCase(Locale.ROOT);
+        if (s.contains("no such host") || s.contains("name resolution") || s.contains("err_name_not_resolved") || s.contains("dns lookup")) return "DNS resolution failure";
+        if (s.contains("err_internet_disconnected") || s.contains("network is down")) return "internet unavailable";
+        if (s.contains("websocket") && (s.contains("closed") || s.contains("closing"))) return "WebSocket closed";
+        if (s.contains("sourcebuffer") || s.contains("mediasource")) return "MSE buffer error";
         if (s.contains("timeout") || s.contains("deadline") || s.contains("timed out")) return "timeout";
         if (s.contains("permission denied") || s.contains("eacces")) return "permission denied";
         if (s.contains("no route") || s.contains("unreachable") || s.contains("refused")) return "network connection failure";
@@ -32,6 +38,12 @@ final class Diagnostics {
     }
     static void engine(String line) {
         String s = line.toLowerCase(Locale.ROOT);
+        if (s.contains("homecam_cloud_begin")) { if (verbose) add("Xiaomi cloud: session credential request started"); return; }
+        if (s.contains("homecam_cloud_ok")) { if (verbose) add("Xiaomi cloud: session credentials received"); return; }
+        if (s.contains("homecam_cloud_failed")) { if (verbose) add("Xiaomi cloud: session credential request failed"); return; }
+        if (s.contains("homecam_camera_begin")) { if (verbose) add("Camera: direct protocol connection started"); return; }
+        if (s.contains("homecam_camera_ok")) { if (verbose) add("Camera: protocol connection established"); return; }
+        if (s.contains("homecam_camera_failed")) { if (verbose) add("Camera: protocol connection failed"); return; }
         if (s.contains("error") || s.contains("warn") || s.contains("panic") || s.contains("fatal") || s.contains("failed")) {
             String module = s.contains("xiaomi") ? "Xiaomi" : s.contains("webrtc") ? "WebRTC" : s.contains("streams") ? "Streams" : "Engine";
             add(module + ": " + classify(line));
@@ -39,12 +51,13 @@ final class Diagnostics {
         else if (s.contains("[webrtc] listen")) add("Engine WebRTC listener started");
     }
     static void frontend(String event) {
+        if (event.matches("Upstream (cs2\\+tcp|cs2\\+udp|tutk\\+udp|other) (private|public|loopback|link-local|unknown) bytes [0-9]{1,16}") || event.equals("Upstream not connected") || event.equals("Upstream sample unavailable") || event.matches("Player (playing|waiting|stalled|pause|ended)")) { if (verbose) add(event); return; }
         if (event.matches("API (GET|PUT|POST|DELETE) (xiaomi|streams|preload) [1-5][0-9]{2}") ||
             event.matches("(Saved accounts|Discovered cameras) [0-9]{1,5}") ||
             event.matches("Connect (HD|SD) (mse|webrtc|webrtc,mse)") ||
             event.matches("First frame [0-9]{1,8} ms") ||
             event.matches("Video error [0-4]") ||
-            event.matches("Stream error (timeout|codec mismatch|authentication|network|stream not found|other)") ||
+            event.matches("Stream error (timeout|codec mismatch|authentication|network|stream not found|dns|cloud|camera handshake|no video|no audio|other)") ||
             event.equals("Camera registered") || event.equals("MSE negotiated") || event.equals("WebRTC negotiated") ||
             event.equals("Frame timeout; reconnecting")) add(event);
     }

@@ -30,7 +30,7 @@ public class MainActivity extends Activity {
         getWindow().setStatusBarColor(Color.rgb(20,40,32));
         getWindow().setNavigationBarColor(Color.BLACK);
         Diagnostics.add("App launched; Android API " + android.os.Build.VERSION.SDK_INT);
-        Diagnostics.add("Network: " + networkType());
+        Diagnostics.add("Default network: " + networkType());
         loading("Starting HomeCam…");
         worker.execute(() -> {
             try {
@@ -152,6 +152,10 @@ public class MainActivity extends Activity {
                 String msg = message.message();
                 if (!allowed(Uri.parse(message.sourceId() == null ? "" : message.sourceId()))) return true;
                 if ("HOMECAM_DIAGNOSTICS".equals(msg)) showDiagnostics();
+                else if ("HOMECAM_VERBOSE_ON".equals(msg)) {
+                    Diagnostics.setVerbose(true);
+                    Diagnostics.add("Default network: " + networkType());
+                } else if ("HOMECAM_VERBOSE_OFF".equals(msg)) Diagnostics.setVerbose(false);
                 else if (msg.startsWith("HOMECAM_EVENT ")) Diagnostics.frontend(msg.substring(14));
                 else if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Diagnostics.add("WebView error: " + Diagnostics.classify(msg));
                 return true;
@@ -199,8 +203,8 @@ public class MainActivity extends Activity {
     }
 
     private void showDiagnostics() {
-        Diagnostics.add("Network: " + networkType());
-        String snapshot = "HomeCam 0.1.3 | go2rtc 1.9.15\n" + Diagnostics.snapshot();
+        Diagnostics.add("Default network: " + networkType());
+        String snapshot = "HomeCam 0.1.4 | go2rtc 1.9.15\n" + Diagnostics.snapshot();
         ScrollView scroll = new ScrollView(this);
         TextView text = new TextView(this);
         text.setText(snapshot); text.setTextIsSelectable(true);
