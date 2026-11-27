@@ -76,7 +76,7 @@ public class MainActivity extends Activity {
         String override = "{\"app\":{\"modules\":[\"api\",\"ws\",\"mp4\",\"webrtc\",\"xiaomi\"]},"
             + "\"api\":{\"listen\":\"127.0.0.1:" + port + "\",\"base_path\":\"" + base + "\",\"allow_paths\":["
             + "\"" + base + "/\",\"" + base + "/api\",\"" + base + "/api/ws\",\"" + base + "/api/xiaomi\",\"" + base + "/api/streams\",\"" + base + "/api/preload\"]},"
-            + "\"webrtc\":{\"listen\":\"127.0.0.1:" + rtcPort + "\",\"candidates\":[\"127.0.0.1:" + rtcPort + "\"],\"ice_servers\":[]},\"log\":{\"level\":\"warn\"}}";
+            + "\"webrtc\":{\"listen\":\"127.0.0.1:" + rtcPort + "\",\"candidates\":[\"127.0.0.1:" + rtcPort + "\"],\"ice_servers\":[],\"filters\":{\"loopback\":true,\"ips\":[\"127.0.0.1\"],\"networks\":[\"udp4\",\"tcp4\"]}},\"log\":{\"level\":\"warn\"}}";
         File binary = new File(getApplicationInfo().nativeLibraryDir, "libgo2rtc.so");
         if (!binary.canExecute()) throw new IOException("Packaged engine is not executable");
         ProcessBuilder pb = new ProcessBuilder(binary.getAbsolutePath(), "-config", config.getAbsolutePath(), "-config", override);
@@ -123,6 +123,9 @@ public class MainActivity extends Activity {
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         s.setSaveFormData(false);
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView v, String url) {
+                if (url.equals(root+"homecam.html")) v.evaluateJavascript("(async()=>{try{const r=await fetch(\'api/xiaomi\');return r.ok&&!!document.getElementById(\'login\')}catch(e){return false}})().then(ok=>{if(ok)console.info(\'HOMECAM_SMOKE_READY\')})", null);
+            }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) { return !allowed(req.getUrl()); }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
                 if (allowed(req.getUrl()) || "data".equals(req.getUrl().getScheme()) || "blob".equals(req.getUrl().getScheme())) return null;
@@ -130,6 +133,10 @@ public class MainActivity extends Activity {
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onConsoleMessage(ConsoleMessage message) {
+                if ("HOMECAM_SMOKE_READY".equals(message.message())) android.util.Log.i("HomeCam", "Engine and login screen ready");
+                return true;
+            }
             @Override public void onShowCustomView(View v, CustomViewCallback cb) {
                 if(full!=null){cb.onCustomViewHidden();return;}
                 full=v; fullCallback=cb; web.setVisibility(View.GONE); frame.addView(v,new FrameLayout.LayoutParams(-1,-1));

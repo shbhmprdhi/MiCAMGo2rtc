@@ -132,7 +132,7 @@ setInterval(async()=>{
         try{const report=await p.pc.getStats();report.forEach(x=>{if(x.type==='inbound-rtp'&&(x.kind==='video'||x.mediaType==='video'))stats+=' · '+Math.round(x.jitter*1000||0)+' ms jitter · '+(x.packetsLost||0)+' lost';});}catch{}
     }
     if(player!==p)return;$('stats').textContent=stats;
-    if(!document.hidden&&!v.paused&&performance.now()-lastFrame>12000&&performance.now()-retryAt>15000){retryAt=performance.now();connect();}
+    if(!document.hidden&&(first===null||!v.paused)&&performance.now()-lastFrame>12000&&performance.now()-retryAt>15000){retryAt=performance.now();connect();}
 },1000);
 (async()=>{
     try{

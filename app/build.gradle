@@ -2,6 +2,7 @@ plugins { id 'com.android.application' }
 android {
     namespace 'com.homecam.local'
     compileSdk 35
+    if (System.getenv('NDK_VERSION')) ndkVersion System.getenv('NDK_VERSION')
     defaultConfig {
         applicationId 'com.homecam.local'
         minSdk 26
