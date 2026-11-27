@@ -1,11 +1,14 @@
 import {VideoRTC} from './video-rtc.js';
 const $=id=>document.getElementById(id);
+const event=t=>console.info('HOMECAM_EVENT '+t);
+$('diagnostics').onclick=()=>console.info('HOMECAM_DIAGNOSTICS');
 const status=t=>$('status').textContent=t;
 const setupStatus=t=>$('setupStatus').textContent=t;
 let player=null, first=null, started=0, lastFrame=0, frameId=0, lastMediaTime=-1, retryAt=0, modeUsed='', configured=new Set(), busy=false, challengeType='verify';
 const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
 async function api(name,params={},options={}) {
     const r=await fetch(endpoint(name,params),{cache:'no-store',...options});
+    event('API '+(options.method||'GET')+' '+name+' '+r.status);
     if(!r.ok) {
         const body=(await r.text()).trim();
         // Only show recognized diagnostics; never echo source URLs or credentials.
@@ -23,12 +26,14 @@ async function api(name,params={},options={}) {
 }
 async function refreshAccounts(){
     const ids=await (await api('xiaomi')).json();
-    $('accounts').replaceChildren(...ids.map(id=>new Option(id,id)));
+    $('accounts').replaceChildren(...ids.map((id,i)=>new Option('Saved account '+(i+1),id)));
+    event('Saved accounts '+ids.length);
 }
 async function auth(form){
     try{
         setupStatus('Contacting Xiaomi…');
         const r=await fetch(endpoint('xiaomi'),{method:'POST',body:form,cache:'no-store'});
+        event('API POST xiaomi '+r.status);
         if(r.status===401){
             const data=await r.json();
             challengeType=data.captcha?'captcha':'verify';
@@ -49,6 +54,7 @@ $('discover').onsubmit=async e=>{
     try{
         const params=Object.fromEntries(new FormData(e.target));
         const data=await(await api('xiaomi',params)).json();
+        event('Discovered cameras '+(data.sources||[]).length);
         for(const camera of data.sources||[]){
             const button=document.createElement('button');button.textContent=camera.name+' — '+camera.info;
             button.onclick=()=>selectCamera(camera.url);$('devices').append(button);
@@ -68,6 +74,7 @@ async function selectCamera(source){
             await api('streams',{name,src:url.toString()},{method:'PUT'});
             configured.add(name);
         }
+        event('Camera registered');
         $('setup').open=false;setupStatus('Camera saved');$('warm').checked=false;
         $('quality').value='homecam_hd';connect();
     }catch(e){setupStatus(e.message);}
@@ -93,10 +100,15 @@ class HomeVideo extends VideoRTC {
     onconnect(){const ok=super.onconnect();if(ok){started=performance.now();lastFrame=started;lastMediaTime=-1;first=null;status('Connecting…');}return ok;}
     onopen(){const modes=super.onopen();this.onmessage.homecam=msg=>{
         if(this!==player)return;
-        if(msg.type==='error')status('Stream error: '+String(msg.value).replace(/xiaomi:\/\/\S+/g,'[camera]'));
-        if(msg.type==='mse')modeUsed='MSE';
+        if(msg.type==='error'){
+            const raw=String(msg.value);
+            const kind=/timeout|deadline/i.test(raw)?'timeout':/codec|media/i.test(raw)?'codec mismatch':/auth|token|login|sign/i.test(raw)?'authentication':/refused|unreachable|route/i.test(raw)?'network':/stream not found/i.test(raw)?'stream not found':'other';
+            event('Stream error '+kind);
+            status('Stream error: '+kind+' — open Diagnostics for details.');
+        }
+        if(msg.type==='mse'){modeUsed='MSE';event('MSE negotiated');}
     };return modes;}
-    onpcvideo(video){super.onpcvideo(video);if(this.pcState===WebSocket.OPEN)modeUsed='WebRTC';}
+    onpcvideo(video){super.onpcvideo(video);if(this.pcState===WebSocket.OPEN){modeUsed='WebRTC';event('WebRTC negotiated');}}
     onclose(){const ok=super.onclose();if(ok&&this===player)status('Disconnected; retrying…');return ok;}
 }
 customElements.define('homecam-video',HomeVideo);
@@ -110,7 +122,7 @@ function disconnect(){
 function gotFrame(p){
     if(player!==p)return;
     lastFrame=performance.now();
-    if(first===null){first=lastFrame-started;status('Live');}
+    if(first===null){first=lastFrame-started;event('First frame '+Math.round(first)+' ms');status('Live');}
 }
 function connect(){
     disconnect();
@@ -118,11 +130,12 @@ function connect(){
     if(!configured.has(name)){status('Add your Xiaomi camera in Camera setup.');$('setup').open=true;return;}
     first=null;modeUsed='';started=lastFrame=performance.now();lastMediaTime=-1;
     const p=document.createElement('homecam-video');player=p;
+    event('Connect '+(name==='homecam_hd'?'HD':'SD')+' '+$('mode').value);
     p.mode=$('mode').value;p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;
     p.RECONNECT_TIMEOUT=3000;
     $('view').replaceChildren(p);
     p.video.addEventListener('playing',()=>{if(player===p&&!p.video.requestVideoFrameCallback)gotFrame(p);});
-    p.video.addEventListener('error',()=>{if(player===p)status('Playback error; try another mode or SD.');});
+    p.video.addEventListener('error',()=>{if(player===p){event('Video error '+(p.video.error?.code||0));status('Playback error; try another mode or SD.');}});
     if(p.video.requestVideoFrameCallback){
         const cb=()=>{if(player!==p)return;gotFrame(p);frameId=p.video.requestVideoFrameCallback(cb);};
         frameId=p.video.requestVideoFrameCallback(cb);
@@ -144,7 +157,7 @@ setInterval(async()=>{
         try{const report=await p.pc.getStats();report.forEach(x=>{if(x.type==='inbound-rtp'&&(x.kind==='video'||x.mediaType==='video'))stats+=' · '+Math.round(x.jitter*1000||0)+' ms jitter · '+(x.packetsLost||0)+' lost';});}catch{}
     }
     if(player!==p)return;$('stats').textContent=stats;
-    if(!document.hidden&&(first===null||!v.paused)&&performance.now()-lastFrame>12000&&performance.now()-retryAt>15000){retryAt=performance.now();connect();}
+    if(!document.hidden&&(first===null||!v.paused)&&performance.now()-lastFrame>12000&&performance.now()-retryAt>15000){event('Frame timeout; reconnecting');retryAt=performance.now();connect();}
 },1000);
 (async()=>{
     try{

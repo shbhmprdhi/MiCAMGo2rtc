@@ -29,13 +29,16 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().setStatusBarColor(Color.rgb(20,40,32));
         getWindow().setNavigationBarColor(Color.BLACK);
+        Diagnostics.add("App launched; Android API " + android.os.Build.VERSION.SDK_INT);
+        Diagnostics.add("Network: " + networkType());
         loading("Starting HomeCam…");
         worker.execute(() -> {
             try {
                 startEngine();
                 runOnUiThread(() -> { if (!closed) showWeb(); });
             } catch (Exception e) {
-                runOnUiThread(() -> { if (!closed) loading("Engine could not start: " + e.getMessage() + "\nTap to retry."); });
+                Diagnostics.add("Engine startup failed: " + Diagnostics.classify(e.getMessage()));
+                runOnUiThread(() -> { if (!closed) loading("Engine could not start. Tap Retry or open Diagnostics."); });
             }
         });
     }
@@ -44,12 +47,17 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(message); t.setTextSize(18); t.setPadding(30,60,30,30);
         t.setTextColor(Color.WHITE); t.setBackgroundColor(Color.rgb(20,40,32));
-        t.setOnClickListener(v -> recreate());
-        setContentView(t);
+        LinearLayout layout = new LinearLayout(this);
+        layout.setOrientation(LinearLayout.VERTICAL);
+        layout.setBackgroundColor(Color.rgb(20,40,32));
+        layout.addView(t);
+        Button retry = new Button(this); retry.setText("Retry"); retry.setOnClickListener(v -> recreate()); layout.addView(retry);
+        Button logs = new Button(this); logs.setText("Diagnostics"); logs.setOnClickListener(v -> showDiagnostics()); layout.addView(logs);
+        setContentView(layout);
     }
 
     private synchronized static void stopEngine() {
-        if (engine != null) { engine.destroy(); engine = null; }
+        if (engine != null) { engine.destroy(); engine = null; Diagnostics.add("Engine stopped"); }
     }
 
     private synchronized void startEngine() throws Exception {
@@ -59,6 +67,7 @@ public class MainActivity extends Activity {
         if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("Private directory unavailable");
         File config = new File(dir, "go2rtc.yaml");
         ConfigMigration.prepare(config);
+        Diagnostics.add("Private configuration prepared");
         int port, rtcPort;
         try (ServerSocket s = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"));
              ServerSocket r = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
@@ -72,22 +81,26 @@ public class MainActivity extends Activity {
         String override = "{\"app\":{\"modules\":[\"api\",\"ws\",\"mp4\",\"webrtc\",\"xiaomi\"]},"
             + "\"api\":{\"listen\":\"127.0.0.1:" + port + "\",\"base_path\":\"" + base + "\",\"allow_paths\":["
             + "\"" + base + "/\",\"" + base + "/api\",\"" + base + "/api/ws\",\"" + base + "/api/xiaomi\",\"" + base + "/api/streams\",\"" + base + "/api/preload\"]},"
-            + "\"webrtc\":{\"listen\":\"127.0.0.1:" + rtcPort + "\",\"candidates\":[\"127.0.0.1:" + rtcPort + "\"],\"ice_servers\":[],\"filters\":{\"loopback\":true,\"ips\":[\"127.0.0.1\"],\"networks\":[\"udp4\",\"tcp4\"]}},\"log\":{\"level\":\"warn\"}}";
+            + "\"webrtc\":{\"listen\":\"127.0.0.1:" + rtcPort + "\",\"candidates\":[\"127.0.0.1:" + rtcPort + "\"],\"ice_servers\":[],\"filters\":{\"loopback\":true,\"ips\":[\"127.0.0.1\"],\"networks\":[\"udp4\",\"tcp4\"]}},\"log\":{\"level\":\"info\"}}";
         File binary = new File(getApplicationInfo().nativeLibraryDir, "libgo2rtc.so");
         if (!binary.canExecute()) throw new IOException("Packaged engine is not executable");
         ProcessBuilder pb = new ProcessBuilder(binary.getAbsolutePath(), "-config", config.getAbsolutePath(), "-config", override);
         pb.directory(dir); pb.redirectErrorStream(true);
         pb.environment().put("HOME",dir.getAbsolutePath()); pb.environment().put("TMPDIR",getCacheDir().getAbsolutePath());
         engine = pb.start();
+        Diagnostics.add("Packaged go2rtc process started");
         final Process p = engine;
         Thread drain = new Thread(() -> {
-            // Drain logs without printing camera URLs or credentials.
-            try (InputStream in = p.getInputStream()) { byte[] b = new byte[4096]; while (in.read(b) != -1) {} } catch(IOException ignored) {}
+            // Retain only allowlisted diagnostic categories, never raw engine output.
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(p.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {
+                for (String line; (line = in.readLine()) != null;) Diagnostics.engine(line);
+                Diagnostics.add("Engine output closed");
+            } catch(IOException ignored) { Diagnostics.add("Engine output interrupted"); }
         });
         drain.setDaemon(true); drain.start();
         for (int i=0;i<100;i++) {
             if (!p.isAlive()) throw new IOException("go2rtc exited (" + p.exitValue() + ")");
-            if (ready()) return;
+            if (ready()) { Diagnostics.add("Local API ready"); return; }
             Thread.sleep(100);
         }
         stopEngine();
@@ -130,7 +143,12 @@ public class MainActivity extends Activity {
         });
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onConsoleMessage(ConsoleMessage message) {
-                if ("HOMECAM_SMOKE_READY".equals(message.message())) android.util.Log.i("HomeCam", "Engine and login screen ready");
+                String msg = message.message();
+                if (!allowed(Uri.parse(message.sourceId() == null ? "" : message.sourceId()))) return true;
+                if ("HOMECAM_SMOKE_READY".equals(msg)) android.util.Log.i("HomeCam", "Engine and login screen ready");
+                else if ("HOMECAM_DIAGNOSTICS".equals(msg)) showDiagnostics();
+                else if (msg.startsWith("HOMECAM_EVENT ")) Diagnostics.frontend(msg.substring(14));
+                else if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Diagnostics.add("WebView error: " + Diagnostics.classify(msg));
                 return true;
             }
             @Override public void onShowCustomView(View v, CustomViewCallback cb) {
@@ -151,6 +169,40 @@ public class MainActivity extends Activity {
         setContentView(frame);
         web.loadUrl(root+"homecam.html");
     }
+    private String networkType() {
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
+            android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(cm.getActiveNetwork());
+            if (caps == null) return "offline";
+            if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) return "VPN";
+            if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) return "Wi-Fi";
+            if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR)) return "mobile data";
+            if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)) return "Ethernet";
+            return "other";
+        } catch (Exception e) { return "unknown"; }
+    }
+
+    private void showDiagnostics() {
+        Diagnostics.add("Network: " + networkType());
+        String snapshot = "HomeCam 0.1.2 | go2rtc 1.9.15\n" + Diagnostics.snapshot();
+        ScrollView scroll = new ScrollView(this);
+        TextView text = new TextView(this);
+        text.setText(snapshot); text.setTextIsSelectable(true);
+        text.setTypeface(android.graphics.Typeface.MONOSPACE);
+        text.setTextSize(12); text.setPadding(24,16,24,16);
+        scroll.addView(text);
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Diagnostics (sanitized)")
+            .setView(scroll)
+            .setPositiveButton("Copy logs", (dialog, which) -> {
+                android.content.ClipboardManager cb = (android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                cb.setPrimaryClip(android.content.ClipData.newPlainText("HomeCam diagnostics", snapshot));
+                Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show();
+            })
+            .setNeutralButton("Clear logs", (dialog, which) -> Diagnostics.clear())
+            .setNegativeButton("Close", null).show();
+    }
+
     private void hideFull() {
         if(full==null)return;
         frame.removeView(full); full=null; web.setVisibility(View.VISIBLE);
