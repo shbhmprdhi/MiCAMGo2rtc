@@ -2,7 +2,7 @@ import {VideoRTC} from './video-rtc.js';
 const $=id=>document.getElementById(id);
 const event=t=>console.info('HOMECAM_EVENT '+t);
 $('diagnostics').onclick=()=>console.info('HOMECAM_DIAGNOSTICS');
-let verbose=false, sampling=false;
+let verbose=false, sampling=false, cloudBusy=false;
 $('verbose').onchange=()=>{
     verbose=$('verbose').checked;
     console.info(verbose?'HOMECAM_VERBOSE_ON':'HOMECAM_VERBOSE_OFF');
@@ -42,10 +42,19 @@ const status=t=>$('status').textContent=t;
 const setupStatus=t=>$('setupStatus').textContent=t;
 let prepared=false, player=null, first=null, started=0, lastFrame=0, frameId=0, lastMediaTime=-1, retryAt=0, modeUsed='', configured=new Set(), busy=false, challengeType='verify';
 const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
+function cloudError(r){
+    const seconds=Number(r.headers.get('Retry-After')||0);
+    const minutes=Math.max(1,Math.ceil(seconds/60));
+    if(r.status===423)return 'Xiaomi requests paused for account protection. Check your account in Mi Home. Try again after '+minutes+' min.';
+    if(r.status===429)return 'Cloud cooldown active. Try again after '+minutes+' min.';
+    if(r.status===409)return 'Another Xiaomi request is in progress or verification is required.';
+    return '';
+}
 async function api(name,params={},options={}) {
     const r=await fetch(endpoint(name,params),{cache:'no-store',...options});
     event('API '+(options.method||'GET')+' '+name+' '+r.status);
     if(!r.ok) {
+        const blocked=cloudError(r);if(blocked)throw new Error(blocked);
         const body=(await r.text()).trim();
         // Only show recognized diagnostics; never echo source URLs or credentials.
         let detail='';
@@ -76,6 +85,7 @@ async function refreshAccounts(){
     return ids.length;
 }
 async function auth(form){
+    if(cloudBusy)return;cloudBusy=true;
     try{
         setupStatus('Contacting Xiaomi…');
         const r=await fetch(endpoint('xiaomi'),{method:'POST',body:form,cache:'no-store'});
@@ -89,15 +99,16 @@ async function auth(form){
             $('hint').textContent=data.captcha?'Enter the CAPTCHA':(data.verify_email||data.verify_phone||'Enter verification code');
             setupStatus('Verification required');return;
         }
-        if(!r.ok)throw new Error('Xiaomi login failed ('+r.status+')');
+        if(!r.ok)throw new Error(cloudError(r)||'Xiaomi login failed ('+r.status+'). Do not repeatedly retry.');
         $('challenge').hidden=true; $('login').reset(); await refreshAccounts(); setupStatus('Signed in. Select your region and find cameras.');
         $('setup').open=true;
     }catch(e){setupStatus(e.message);}
+    finally{cloudBusy=false;}
 }
 $('login').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams(new FormData(e.target));e.target.elements.password.value='';auth(data);};
 $('challenge').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams([[challengeType,$('code').value]]);$('code').value='';auth(data);};
 $('discover').onsubmit=async e=>{
-    e.preventDefault();$('devices').replaceChildren();setupStatus('Finding cameras…');
+    e.preventDefault();if(cloudBusy)return;cloudBusy=true;$('devices').replaceChildren();setupStatus('Finding cameras…');
     try{
         const params=Object.fromEntries(new FormData(e.target));
         const data=await(await api('xiaomi',params)).json();
@@ -107,7 +118,8 @@ $('discover').onsubmit=async e=>{
             button.onclick=()=>selectCamera(camera.url);$('devices').append(button);
         }
         setupStatus('Select your camera.');
-    }catch(e){setupStatus(e.message+' — check the region and account.');}
+    }catch(e){setupStatus(e.message);}
+    finally{cloudBusy=false;}
 };
 async function refreshPrepared(){
     if(!configured.has($('quality').value)){prepared=false;return;}
@@ -116,7 +128,7 @@ async function refreshPrepared(){
     $('prepare').textContent=prepared?'Refresh offline credentials (online)':'Prepare offline camera (online)';
 }
 $('prepare').onclick=async()=>{
-    if(busy)return;busy=true;
+    if(busy||cloudBusy)return;busy=true;cloudBusy=true;
     try{
         disconnect();
         if(!configured.has($('quality').value))throw new Error('Find and select a camera first.');
@@ -128,7 +140,7 @@ $('prepare').onclick=async()=>{
         $('setup').open=false;
         connect();
     }catch(e){setupStatus(e.message);$('setup').open=true;}
-    finally{busy=false;}
+    finally{busy=false;cloudBusy=false;}
 };
 async function selectCamera(source){
     if(busy)return;busy=true;

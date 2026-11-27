@@ -38,6 +38,8 @@ final class Diagnostics {
     }
     static void engine(String line) {
         String s = line.toLowerCase(Locale.ROOT);
+        if (s.contains("homecam_cloud_guard_locked")) { add("Account protection: cloud requests paused"); return; }
+        if (s.contains("homecam_cloud_guard_cooldown")) { add("Account protection: cloud cooldown active"); return; }
         if (s.contains("homecam_offline_blocked")) { add("Offline policy: blocked connection (credentials unavailable or non-local source)"); return; }
         if (s.contains("homecam_offline_cache_hit")) { if (verbose) add("Offline policy: cached credentials used; no cloud request"); return; }
         if (s.contains("homecam_cloud_begin")) { if (verbose) add("Xiaomi cloud: session credential request started"); return; }

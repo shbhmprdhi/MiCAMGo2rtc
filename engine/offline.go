@@ -89,7 +89,7 @@ func apiPrepareOffline(w http.ResponseWriter,r *http.Request) {
         log.Info().Msg("homecam_cloud_begin")
         if err=prepareOffline(u,getCameraURL);err!=nil {
             log.Info().Msg("homecam_cloud_failed")
-            http.Error(w,"camera preparation failed",502);return
+            http.Error(w,err.Error(),502);return
         }
         log.Info().Msg("homecam_cloud_ok")
         api.ResponseJSON(w,map[string]bool{"ready":true})

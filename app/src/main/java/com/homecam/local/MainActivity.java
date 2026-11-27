@@ -204,7 +204,7 @@ public class MainActivity extends Activity {
 
     private void showDiagnostics() {
         Diagnostics.add("Default network: " + networkType());
-        String snapshot = "HomeCam 0.1.5 | go2rtc 1.9.15\n" + Diagnostics.snapshot();
+        String snapshot = "HomeCam 0.1.6 | go2rtc 1.9.15\n" + Diagnostics.snapshot();
         ScrollView scroll = new ScrollView(this);
         TextView text = new TextView(this);
         text.setText(snapshot); text.setTextIsSelectable(true);
