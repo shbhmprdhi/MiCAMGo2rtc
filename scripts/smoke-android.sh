@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-adb install -r "${APK:-HomeCam-v0.1.2-debug.apk}"
+adb install -r "${APK:-HomeCam-v0.1.3-debug.apk}"
 adb logcat -c
 adb shell am start -W -n com.homecam.local/.MainActivity
 for i in $(seq 1 45); do

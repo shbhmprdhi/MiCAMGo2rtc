@@ -133,7 +133,13 @@ public class MainActivity extends Activity {
         s.setSaveFormData(false);
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageFinished(WebView v, String url) {
-                if (url.equals(root+"homecam.html")) v.evaluateJavascript("(async()=>{try{const r=await fetch(\'api/xiaomi\');return r.ok&&!!document.getElementById(\'login\')}catch(e){return false}})().then(ok=>{if(ok)console.info(\'HOMECAM_SMOKE_READY\')})", null);
+                if (url.equals(root+"homecam.html")) checkUiReady(v, 0);
+            }
+            @Override public void onReceivedError(WebView v, WebResourceRequest request, WebResourceError error) {
+                if (request.isForMainFrame()) {
+                    Diagnostics.add("WebView main page load failed");
+                    android.util.Log.w("HomeCam", "WebView main page load failed; code " + error.getErrorCode());
+                }
             }
             @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) { return !allowed(req.getUrl()); }
             @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
@@ -145,8 +151,7 @@ public class MainActivity extends Activity {
             @Override public boolean onConsoleMessage(ConsoleMessage message) {
                 String msg = message.message();
                 if (!allowed(Uri.parse(message.sourceId() == null ? "" : message.sourceId()))) return true;
-                if ("HOMECAM_SMOKE_READY".equals(msg)) android.util.Log.i("HomeCam", "Engine and login screen ready");
-                else if ("HOMECAM_DIAGNOSTICS".equals(msg)) showDiagnostics();
+                if ("HOMECAM_DIAGNOSTICS".equals(msg)) showDiagnostics();
                 else if (msg.startsWith("HOMECAM_EVENT ")) Diagnostics.frontend(msg.substring(14));
                 else if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) Diagnostics.add("WebView error: " + Diagnostics.classify(msg));
                 return true;
@@ -169,6 +174,17 @@ public class MainActivity extends Activity {
         setContentView(frame);
         web.loadUrl(root+"homecam.html");
     }
+    private void checkUiReady(WebView v, int attempt) {
+        if (closed || v != web || !allowed(Uri.parse(v.getUrl() == null ? "" : v.getUrl()))) return;
+        v.evaluateJavascript("Boolean(window.homecamReady === true && document.getElementById('diagnostics') && document.getElementById('setup'))", value -> {
+            if ("true".equals(value)) {
+                Diagnostics.add("Web interface ready");
+                android.util.Log.i("HomeCam", "Engine and login screen ready");
+            } else if (attempt < 40) v.postDelayed(() -> checkUiReady(v, attempt + 1), 500);
+            else android.util.Log.w("HomeCam", "Web interface readiness timeout");
+        });
+    }
+
     private String networkType() {
         try {
             android.net.ConnectivityManager cm = (android.net.ConnectivityManager)getSystemService(CONNECTIVITY_SERVICE);
@@ -184,7 +200,7 @@ public class MainActivity extends Activity {
 
     private void showDiagnostics() {
         Diagnostics.add("Network: " + networkType());
-        String snapshot = "HomeCam 0.1.2 | go2rtc 1.9.15\n" + Diagnostics.snapshot();
+        String snapshot = "HomeCam 0.1.3 | go2rtc 1.9.15\n" + Diagnostics.snapshot();
         ScrollView scroll = new ScrollView(this);
         TextView text = new TextView(this);
         text.setText(snapshot); text.setTextIsSelectable(true);

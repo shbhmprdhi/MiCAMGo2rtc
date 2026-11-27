@@ -6,3 +6,6 @@ upstream/
 *.jks
 *.keystore
 go2rtc.yaml
+
+*.p12
+*signing-secret*

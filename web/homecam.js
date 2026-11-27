@@ -24,10 +24,19 @@ async function api(name,params={},options={}) {
     }
     return r;
 }
+function showAccountState(count) {
+    $('login').hidden=count>0;
+    $('signedIn').hidden=count===0;
+    $('discover').hidden=count===0;
+    if(count===0) $('setup').open=true;
+}
+$('reauth').onclick=()=>{ $('login').hidden=false; $('login').elements.username.focus(); };
 async function refreshAccounts(){
     const ids=await (await api('xiaomi')).json();
     $('accounts').replaceChildren(...ids.map((id,i)=>new Option('Saved account '+(i+1),id)));
     event('Saved accounts '+ids.length);
+    showAccountState(ids.length);
+    return ids.length;
 }
 async function auth(form){
     try{
@@ -45,6 +54,7 @@ async function auth(form){
         }
         if(!r.ok)throw new Error('Xiaomi login failed ('+r.status+')');
         $('challenge').hidden=true; $('login').reset(); await refreshAccounts(); setupStatus('Signed in. Select your region and find cameras.');
+        $('setup').open=true;
     }catch(e){setupStatus(e.message);}
 }
 $('login').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams(new FormData(e.target));e.target.elements.password.value='';auth(data);};
@@ -166,5 +176,6 @@ setInterval(async()=>{
         if(pre.homecam_sd)$('quality').value='homecam_sd';
         $('warm').checked=!!pre[$('quality').value];
         await refreshAccounts();connect();
+        window.homecamReady=true;
     }catch(e){status(e.message);$('setup').open=true;}
 })();
