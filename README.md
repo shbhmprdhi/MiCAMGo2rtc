@@ -1,3 +1,21 @@
-# HomeCam
+# HomeCam — Android v0.1
 
-Standalone Android proof of concept for Xiaomi cameras using an embedded go2rtc engine. No account credentials belong in this repository.
+Experimental standalone Android camera viewer, based on [go2rtc](https://github.com/AlexxIT/go2rtc) v1.9.15 (pinned commit). No Termux, PC, root or separate server is required at runtime. The Android app launches the Go engine bundled as a native executable, bound to a random loopback port with a random private URL path. The local UI uses the upstream VideoRTC player and Xiaomi integration.
+
+## Build and install
+
+Open Actions → Build HomeCam APK → latest run → Artifacts → HomeCam-Android. Extract the ZIP and install the debug APK. ARM64 and x86_64 are supported, Android 8+ (API 26). Enable installation from your download app if prompted. This debug build is not a production-signed release; successive CI debug keys may differ.
+
+## First test
+
+1. Connect the phone to the same trusted Wi-Fi as the camera. Keep internet access for Xiaomi's cloud key requests.
+2. Open HomeCam, expand Camera setup, sign in and complete verification if asked.
+3. Choose the same region as Mi Home, find cameras, and select yours.
+4. Test MSE (default) and WebRTC, HD/SD, mute and fullscreen. Enable Keep camera preloaded after the first successful playback.
+5. Reconnect to compare first-frame time, then leave and reopen the app. Report the mode, resolution, first-frame time and any error (never send tokens or credentials).
+
+Credentials are entered locally; the token and camera URLs are held in private app storage, with Android backup disabled. No analytics, public STUN, public listener, recording, or transcoding. The Go process is stopped on normal app exit and monitors its parent; Android may suspend/kill it in the background. A foreground service for continuous preload is intentionally not included yet. H.265/WebRTC playback and Xiaomi connectivity require real-device verification. This is an experimental debug APK, not a hardened production client.
+
+## Implementation
+
+Native Java Activity + WebView (no Android libraries), Android NDK/cgo PIE engine, local HTML/JS, official go2rtc APIs. Source is compiled in GitHub Actions, not downloaded onto the device. [Android port reference](https://github.com/artt652/go2rtc-android); we avoid the standard-library exec fallback because the executable is packaged in the native library directory. Upstream license is included in the APK. No third-party precompiled camera engine is used.

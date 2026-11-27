@@ -1,0 +1,8 @@
+/.gradle/
+/local.properties
+**/build/
+app/src/main/jniLibs/
+upstream/
+*.jks
+*.keystore
+go2rtc.yaml

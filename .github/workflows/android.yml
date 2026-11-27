@@ -1,0 +1,82 @@
+name: Build HomeCam APK
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch pinned go2rtc source
+        uses: actions/checkout@v4
+        with:
+          repository: AlexxIT/go2rtc
+          ref: 7c05066c90ab6ad1fccb506d5f0408aa31ebe60f
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: upstream/go.mod
+          cache-dependency-path: upstream/go.sum
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+      - name: Install SDK and NDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.3.13676358'
+      - name: Compile embedded engine
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp web/homecam.html web/homecam.js upstream/www/
+          # Keep this child tied to the Android app process without modifying the Go standard library.
+          cat > upstream/homecam_android.go <<'EOF'
+          package main
+          import ("os"; "time")
+          func init() {
+              parent := os.Getppid()
+              go func() {
+                  for range time.NewTicker(time.Second).C {
+                      if os.Getppid() != parent { os.Exit(0) }
+                  }
+              }()
+          }
+          EOF
+          NDK="$ANDROID_HOME/ndk/28.3.13676358/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ROOT="$PWD"
+          cd upstream
+          for abi in arm64-v8a x86_64; do
+            if [ "$abi" = arm64-v8a ]; then arch=arm64; target=aarch64-linux-android; else arch=amd64; target=x86_64-linux-android; fi
+            mkdir -p "$ROOT/app/src/main/jniLibs/$abi"
+            GOOS=android GOARCH="$arch" CGO_ENABLED=1 CC="$NDK/${target}26-clang" go build -trimpath -buildmode=pie -ldflags '-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384' -o "$ROOT/app/src/main/jniLibs/$abi/libgo2rtc.so" .
+            "$NDK/llvm-readelf" -h "$ROOT/app/src/main/jniLibs/$abi/libgo2rtc.so"
+          done
+          cp LICENSE "$ROOT/app/src/main/assets-go2rtc-license.tmp"
+          mkdir -p "$ROOT/app/src/main/assets"
+          mv "$ROOT/app/src/main/assets-go2rtc-license.tmp" "$ROOT/app/src/main/assets/go2rtc-LICENSE"
+      - name: Build debug APK
+        run: gradle --no-daemon :app:assembleDebug
+      - name: Verify APK and signature
+        run: |
+          APK=app/build/outputs/apk/debug/app-debug.apk
+          unzip -l "$APK" | grep 'lib/arm64-v8a/libgo2rtc.so'
+          unzip -l "$APK" | grep 'lib/x86_64/libgo2rtc.so'
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose "$APK"
+          cp "$APK" HomeCam-v0.1-debug.apk
+          sha256sum HomeCam-v0.1-debug.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: HomeCam-Android
+          path: |
+            HomeCam-v0.1-debug.apk
+            SHA256SUMS.txt
+          if-no-files-found: error

@@ -1,0 +1,145 @@
+import {VideoRTC} from './video-rtc.js';
+const $=id=>document.getElementById(id);
+const status=t=>$('status').textContent=t;
+const setupStatus=t=>$('setupStatus').textContent=t;
+let player=null, first=null, started=0, lastFrame=0, frameId=0, lastMediaTime=-1, retryAt=0, modeUsed='', configured=new Set(), busy=false, challengeType='verify';
+const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
+async function api(name,params={},options={}) {
+    const r=await fetch(endpoint(name,params),{cache:'no-store',...options});
+    if(!r.ok) throw new Error('Request failed ('+r.status+')');
+    return r;
+}
+async function refreshAccounts(){
+    const ids=await (await api('xiaomi')).json();
+    $('accounts').replaceChildren(...ids.map(id=>new Option(id,id)));
+}
+async function auth(form){
+    try{
+        setupStatus('Contacting Xiaomi…');
+        const r=await fetch(endpoint('xiaomi'),{method:'POST',body:form,cache:'no-store'});
+        if(r.status===401){
+            const data=await r.json();
+            challengeType=data.captcha?'captcha':'verify';
+            $('challenge').hidden=false;
+            $('captcha').hidden=!data.captcha;
+            if(data.captcha)$('captcha').src='data:image/jpeg;base64,'+data.captcha;
+            $('hint').textContent=data.captcha?'Enter the CAPTCHA':(data.verify_email||data.verify_phone||'Enter verification code');
+            setupStatus('Verification required');return;
+        }
+        if(!r.ok)throw new Error('Xiaomi login failed ('+r.status+')');
+        $('challenge').hidden=true; await refreshAccounts(); setupStatus('Signed in. Select your region and find cameras.');
+    }catch(e){setupStatus(e.message);}
+}
+$('login').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams(new FormData(e.target));e.target.elements.password.value='';auth(data);};
+$('challenge').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams([[challengeType,$('code').value]]);$('code').value='';auth(data);};
+$('discover').onsubmit=async e=>{
+    e.preventDefault();$('devices').replaceChildren();setupStatus('Finding cameras…');
+    try{
+        const params=Object.fromEntries(new FormData(e.target));
+        const data=await(await api('xiaomi',params)).json();
+        for(const camera of data.sources||[]){
+            const button=document.createElement('button');button.textContent=camera.name+' — '+camera.info;
+            button.onclick=()=>selectCamera(camera.url);$('devices').append(button);
+        }
+        setupStatus('Select your camera.');
+    }catch(e){setupStatus(e.message+' — check the region and account.');}
+};
+async function selectCamera(source){
+    if(busy)return;busy=true;
+    try{
+        const url=new URL(source);
+        if(url.protocol!=='xiaomi:')throw new Error('Unexpected source');
+        disconnect();
+        await clearPreloads();
+        for(const [name,quality] of [['homecam_hd','hd'],['homecam_sd','sd']]){
+            url.searchParams.set('subtype',quality);
+            await api('streams',{name,src:url.toString()},{method:'PUT'});
+            configured.add(name);
+        }
+        $('setup').open=false;setupStatus('Camera saved');$('warm').checked=false;
+        $('quality').value='homecam_hd';connect();
+    }catch(e){setupStatus(e.message);}
+    finally{busy=false;}
+}
+async function clearPreloads(){
+    const active=await(await api('preload')).json();
+    for(const name of ['homecam_hd','homecam_sd'])if(active[name])await api('preload',{src:name},{method:'DELETE'});
+}
+async function updatePreload(){
+    if(busy)return;busy=true;
+    try{
+        const name=$('quality').value;
+        if($('warm').checked&&!configured.has(name))throw new Error('Select a camera first');
+        const active=await(await api('preload')).json();
+        for(const n of ['homecam_hd','homecam_sd'])if(active[n]&&(! $('warm').checked||n!==name))await api('preload',{src:n},{method:'DELETE'});
+        if($('warm').checked&&!active[name])await api('preload',{src:name,video:'',audio:''},{method:'PUT'});
+    }catch(e){$('warm').checked=false;status('Preload: '+e.message);}
+    finally{busy=false;}
+}
+class HomeVideo extends VideoRTC {
+    oninit(){super.oninit();this.video.muted=true;this.video.autoplay=true;}
+    onconnect(){const ok=super.onconnect();if(ok){started=performance.now();lastFrame=started;lastMediaTime=-1;first=null;status('Connecting…');}return ok;}
+    onopen(){const modes=super.onopen();this.onmessage.homecam=msg=>{
+        if(this!==player)return;
+        if(msg.type==='error')status('Stream error: '+String(msg.value).replace(/xiaomi:\/\/\S+/g,'[camera]'));
+        if(msg.type==='mse')modeUsed='MSE';
+    };return modes;}
+    onpcvideo(video){super.onpcvideo(video);if(this.pcState===WebSocket.OPEN)modeUsed='WebRTC';}
+    onclose(){const ok=super.onclose();if(ok&&this===player)status('Disconnected; retrying…');return ok;}
+}
+customElements.define('homecam-video',HomeVideo);
+function disconnect(){
+    if(!player)return;
+    const old=player;player=null;
+    if(old.video.cancelVideoFrameCallback&&frameId)old.video.cancelVideoFrameCallback(frameId);
+    clearTimeout(old.reconnectTID);clearTimeout(old.disconnectTID);
+    old.ondisconnect();old.remove();frameId=0;
+}
+function gotFrame(p){
+    if(player!==p)return;
+    lastFrame=performance.now();
+    if(first===null){first=lastFrame-started;status('Live');}
+}
+function connect(){
+    disconnect();
+    const name=$('quality').value;
+    if(!configured.has(name)){status('Add your Xiaomi camera in Camera setup.');$('setup').open=true;return;}
+    first=null;modeUsed='';started=lastFrame=performance.now();lastMediaTime=-1;
+    const p=document.createElement('homecam-video');player=p;
+    p.mode=$('mode').value;p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;
+    p.RECONNECT_TIMEOUT=3000;
+    $('view').replaceChildren(p);
+    p.video.addEventListener('playing',()=>{if(player===p&&!p.video.requestVideoFrameCallback)gotFrame(p);});
+    p.video.addEventListener('error',()=>{if(player===p)status('Playback error; try another mode or SD.');});
+    if(p.video.requestVideoFrameCallback){
+        const cb=()=>{if(player!==p)return;gotFrame(p);frameId=p.video.requestVideoFrameCallback(cb);};
+        frameId=p.video.requestVideoFrameCallback(cb);
+    }
+    p.src=endpoint('ws',{src:name});$('mute').textContent='Unmute';
+}
+$('retry').onclick=()=>{retryAt=performance.now();connect();};
+$('quality').onchange=async()=>{if(busy)return;disconnect();await updatePreload();connect();};
+$('mode').onchange=connect;
+$('warm').onchange=updatePreload;
+$('mute').onclick=()=>{if(!player)return;player.video.muted=!player.video.muted;player.play();$('mute').textContent=player.video.muted?'Unmute':'Mute';};
+$('full').onclick=()=>{if(!player)return;const v=player.video;if(v.requestFullscreen)v.requestFullscreen().catch(()=>status('Use native video controls for full screen.'));else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen();};
+setInterval(async()=>{
+    const p=player;if(!p)return;const v=p.video;
+    if(!v.requestVideoFrameCallback&&v.currentTime!==lastMediaTime&&v.readyState>=2){lastMediaTime=v.currentTime;gotFrame(p);}
+    const q=v.getVideoPlaybackQuality?.();
+    let stats=(modeUsed||p.mode)+' · '+(v.videoWidth?v.videoWidth+'×'+v.videoHeight:'no frame')+' · first frame: '+(first===null?'—':Math.round(first)+' ms')+(q?' · dropped '+q.droppedVideoFrames+'/'+q.totalVideoFrames:'');
+    if(p.pc?.connectionState==='connected'){
+        try{const report=await p.pc.getStats();report.forEach(x=>{if(x.type==='inbound-rtp'&&(x.kind==='video'||x.mediaType==='video'))stats+=' · '+Math.round(x.jitter*1000||0)+' ms jitter · '+(x.packetsLost||0)+' lost';});}catch{}
+    }
+    if(player!==p)return;$('stats').textContent=stats;
+    if(!document.hidden&&!v.paused&&performance.now()-lastFrame>12000&&performance.now()-retryAt>15000){retryAt=performance.now();connect();}
+},1000);
+(async()=>{
+    try{
+        const streams=await(await api('streams')).json();configured=new Set(Object.keys(streams));
+        const pre=await(await api('preload')).json();
+        if(pre.homecam_sd)$('quality').value='homecam_sd';
+        $('warm').checked=!!pre[$('quality').value];
+        await refreshAccounts();connect();
+    }catch(e){status(e.message);$('setup').open=true;}
+})();
