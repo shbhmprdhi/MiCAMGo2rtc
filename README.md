@@ -39,3 +39,7 @@ The foreground service uses Android's `connectedDevice` type for the external LA
 ## Private control transport
 
 The supervisor opens a filesystem Unix socket in the app-private engine directory. Kotlin sends bounded HTTP/1.0 control requests through Android LocalSocket. The origin-restricted AndroidX WebKit message listener replaces console-message commands and direct HTTP calls from the WebView. The TCP listener is transitional: it accepts only the three bundled player assets and the named HD/SD media WebSocket, with an origin check. Account, stream registration, prepare, and preload routes are blocked over TCP. Android System WebView must support WEB_MESSAGE_LISTENER; there is no insecure fallback. The remaining media listener and plaintext private configuration are not yet removed; credential encryption and native media transport are follow-up work.
+
+The legacy player's three static assets are also packaged in the APK and served by WebView interception at the existing per-process origin. The page starts its private-control handshake after document commit. The Android smoke test checks the private socket, blocked TCP control routes, WebView handshake and crash recovery.
+
+The Keystore-backed credential vault component and Android instrumentation tests are present, but the engine still uses its existing private YAML until the next migration step. Do not interpret this intermediate build as encrypted credential persistence.

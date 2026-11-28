@@ -127,13 +127,6 @@ class MainActivity : ComponentActivity() {
         frame = FrameLayout(this)
         val player = WebView(this)
         web = player
-        val controlBridge = ControlBridge(player, checkNotNull(root), control, ::showDiagnostics)
-        if (!controlBridge.install()) {
-            releaseWeb()
-            loading("Update Android System WebView to use secure local control.")
-            return
-        }
-        bridge = controlBridge
         player.setBackgroundColor(Color.BLACK)
         player.settings.apply {
             javaScriptEnabled = true
@@ -143,10 +136,26 @@ class MainActivity : ComponentActivity() {
             allowContentAccess = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             saveFormData = false
+            cacheMode = WebSettings.LOAD_NO_CACHE
         }
+        val pageRoot = checkNotNull(root)
+        val controlBridge = ControlBridge(player, pageRoot, control, ::showDiagnostics)
+        if (!controlBridge.install()) {
+            releaseWeb()
+            loading("Update Android System WebView to use secure local control.")
+            return
+        }
+        bridge = controlBridge
         player.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
-                if (url == root + "homecam.html") checkUiReady(view, 0)
+                if (url == pageRoot + "homecam.html") {
+                    // Explicitly bootstrap after the main document is committed.
+                    Log.i("HomeCam", "Web document committed")
+                    view.evaluateJavascript("typeof window.homecamStart === 'function'") { value ->
+                        Log.i("HomeCam", if (value == "true") "Web module loaded" else "Web module not loaded at commit")
+                    }
+                    checkUiReady(view, 0)
+                }
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
@@ -157,7 +166,26 @@ class MainActivity : ComponentActivity() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
                 !allowed(request.url)
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
-                if (allowed(request.url) || request.url.scheme in listOf("data", "blob")) return null
+                val url = request.url.toString()
+                val name = when (url) {
+                    pageRoot + "homecam.html" -> "homecam.html"
+                    pageRoot + "homecam.js" -> "homecam.js"
+                    pageRoot + "video-rtc.js" -> "video-rtc.js"
+                    else -> null
+                }
+                if (name != null && request.method == "GET") {
+                    return try {
+                        val mime = if (name.endsWith(".html")) "text/html" else "application/javascript"
+                        WebResourceResponse(mime, "UTF-8", 200, "OK",
+                            mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
+                            assets.open("player/" + name))
+                    } catch (_: java.io.IOException) {
+                        Log.w("HomeCam", "Bundled player asset unavailable")
+                        WebResourceResponse("text/plain", "UTF-8", 503, "Unavailable",
+                            emptyMap(), ByteArrayInputStream(byteArrayOf()))
+                    }
+                }
+                if (request.url.scheme in listOf("data", "blob")) return null
                 return WebResourceResponse("text/plain", "UTF-8", 403, "Blocked",
                     emptyMap(), ByteArrayInputStream(byteArrayOf()))
             }
@@ -165,8 +193,11 @@ class MainActivity : ComponentActivity() {
         player.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                 if (!allowed(Uri.parse(message.sourceId() ?: ""))) return true
-                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
-                    Diagnostics.add("WebView error: " + Diagnostics.classify(message.message()))
+                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+                    val reason = Diagnostics.classify(message.message())
+                    Diagnostics.add("WebView error: " + reason)
+                    Log.w("HomeCam", "WebView script error: " + reason)
+                }
                 return true
             }
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {
@@ -194,12 +225,12 @@ class MainActivity : ComponentActivity() {
 
     private fun checkUiReady(view: WebView, attempt: Int) {
         if (closed || view != web || !allowed(Uri.parse(view.url ?: ""))) return
-        view.evaluateJavascript("Boolean(window.homecamReady === true && document.getElementById('diagnostics') && document.getElementById('setup'))") { value ->
+        view.evaluateJavascript("if (typeof window.homecamStart === 'function') window.homecamStart(); Boolean(window.homecamReady === true && document.getElementById('diagnostics') && document.getElementById('setup'))") { value ->
             if (closed || view != web) return@evaluateJavascript
             if (value == "true") {
                 Diagnostics.add("Web interface ready")
                 Log.i("HomeCam", "Engine and login screen ready")
-            } else if (attempt < 40) {
+            } else if (attempt < 60) {
                 view.postDelayed({ checkUiReady(view, attempt + 1) }, 500)
             } else Log.w("HomeCam", "Web interface readiness timeout")
         }

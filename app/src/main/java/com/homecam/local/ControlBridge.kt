@@ -27,8 +27,15 @@ internal class ControlBridge(
     fun install(): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
         WebViewCompat.addWebMessageListener(view, "HomeCamNative", setOf(origin)) { source, message, sourceOrigin, isMainFrame, reply ->
-            if (closed || source !== view || !isMainFrame || sourceOrigin.toString().trimEnd('/') != origin ||
-                view.url?.startsWith(root) != true) return@addWebMessageListener
+            // Validate structured origin components instead of relying on Uri string formatting.
+            // Main-frame navigation is separately restricted to this generation's bundled page.
+            val expected = Uri.parse(root)
+            if (closed || source !== view || !isMainFrame ||
+                sourceOrigin.scheme != expected.scheme || sourceOrigin.host != expected.host ||
+                sourceOrigin.port != expected.port || view.url != root + "homecam.html") {
+                android.util.Log.w("HomeCam", "Rejected WebView control message")
+                return@addWebMessageListener
+            }
             val raw = message.data ?: return@addWebMessageListener
             if (raw.length > 131_072) return@addWebMessageListener
             val obj = try { JSONObject(raw) } catch (_: Exception) { return@addWebMessageListener }
@@ -49,13 +56,17 @@ internal class ControlBridge(
                 }
                 "request" -> {
                     try {
+                        val method = obj.optString("method")
+                        val target = obj.optString("target")
+                        if (method == "GET" && target == "api/streams") android.util.Log.i("HomeCam", "Web control handshake received")
                         worker.execute {
                             if (closed) return@execute
                             val result = try {
                                 control.request(obj.optString("method"), obj.optString("target"), obj.optString("body"))
                             } catch (_: IllegalArgumentException) {
                                 EngineControl.Reply(400, "Invalid control request", null)
-                            } catch (_: Exception) {
+                            } catch (e: Exception) {
+                                android.util.Log.w("HomeCam", "Web control failure: " + Diagnostics.classify(e.message))
                                 EngineControl.Reply(503, "Local control unavailable", null)
                             }
                             main.post { if (!closed) send(reply, id, result) }

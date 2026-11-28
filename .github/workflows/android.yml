@@ -87,6 +87,8 @@ jobs:
           set -euo pipefail
           cp web/homecam.html web/homecam.js upstream/www/
           sed -i "s/@HOMECAM_VERSION@/$HOMECAM_VERSION/g" upstream/www/homecam.html
+          mkdir -p app/src/main/assets/player
+          cp upstream/www/homecam.html upstream/www/homecam.js upstream/www/video-rtc.js app/src/main/assets/player/
           cp engine/main.go upstream/main.go
           bash scripts/apply-upstream-patches.sh upstream
           cp engine/control_routes.go engine/control_routes_test.go upstream/internal/api/
@@ -162,7 +164,7 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: bash scripts/smoke-android.sh
+          script: bash scripts/smoke-android.sh && if [[ "$APK" == *-debug.apk ]]; then ./gradlew --no-daemon :app:connectedDebugAndroidTest; fi
       - uses: actions/upload-artifact@v4
         with:
           name: HomeCam-Android

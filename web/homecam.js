@@ -267,7 +267,10 @@ setInterval(async()=>{
     if(player!==p)return;$('stats').textContent=stats;
     if(!document.hidden&&(first===null||!v.paused)&&performance.now()-lastFrame>12000&&performance.now()-retryAt>15000){event('Frame timeout; reconnecting');retryAt=performance.now();connect();}
 },1000);
-(async()=>{
+let initializing=false;
+window.homecamStart=async()=>{
+    if(initializing||window.homecamReady)return;
+    initializing=true;
     try{
         const streams=await(await api('streams')).json();configured=new Set(Object.keys(streams));
         const pre=await(await api('preload')).json();
@@ -276,4 +279,5 @@ setInterval(async()=>{
         await refreshAccounts();await refreshPrepared();connect();
         window.homecamReady=true;
     }catch(e){status(e.message);$('setup').open=true;}
-})();
+    finally{initializing=false;}
+};

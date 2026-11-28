@@ -23,6 +23,7 @@ wait_for_ready() {
 }
 wait_for_ready 1
 adb logcat -d -s HomeCam:I | grep 'Private control ready; TCP control blocked'
+adb logcat -d -s HomeCam:I | grep 'Web control handshake received'
 echo 'PASS: installed APK, foreground engine and login screen ready'
 # A release package disallows run-as; exercise process death on PR/debug APKs.
 if [[ "$APK_PATH" == *-debug.apk ]]; then

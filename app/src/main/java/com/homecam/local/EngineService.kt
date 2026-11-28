@@ -228,6 +228,8 @@ class EngineService : Service() {
             try {
                 if (control.request("GET", "api", timeout = 300).status == 200 &&
                     tcpStatus(endpoint + "homecam.html") == 200 &&
+                    tcpStatus(endpoint + "homecam.js") == 200 &&
+                    tcpStatus(endpoint + "video-rtc.js") == 200 &&
                     tcpStatus(endpoint + "api/xiaomi") == 404 &&
                     tcpStatus(endpoint + "api/streams") == 404) {
                     Log.i("HomeCam", "Private control ready; TCP control blocked")

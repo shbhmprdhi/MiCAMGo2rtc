@@ -11,6 +11,7 @@ android {
         applicationId 'com.homecam.local'
         minSdk 26
         targetSdk 35
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         versionCode providers.gradleProperty('homecamVersionCode').get().toInteger()
         versionName providers.gradleProperty('homecamVersionName').get()
         buildConfigField 'String', 'GO2RTC_VERSION', '"' + providers.gradleProperty('go2rtcVersion').get() + '"'
@@ -33,4 +34,6 @@ android {
 dependencies {
     implementation libs.androidx.activity
     implementation libs.androidx.webkit
+    androidTestImplementation libs.androidx.test.runner
+    androidTestImplementation libs.androidx.test.junit
 }
