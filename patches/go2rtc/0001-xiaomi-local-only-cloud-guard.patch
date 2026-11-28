@@ -1,0 +1,94 @@
+diff --git a/internal/xiaomi/xiaomi.go b/internal/xiaomi/xiaomi.go
+--- a/internal/xiaomi/xiaomi.go
++++ b/internal/xiaomi/xiaomi.go
+@@ -35,19 +35,24 @@
+ 			return nil, err
+ 		}
+ 
+-		if u.User != nil {
+-			rawURL, err = getCameraURL(u)
+-			if err != nil {
+-				return nil, err
+-			}
++		rawURL, err = offlineSource(u)
++		if err != nil {
++			log.Info().Msg("homecam_offline_blocked")
++			return nil, err
+ 		}
+-
+-		log.Debug().Msgf("xiaomi: dial %s", rawURL)
+-
+-		return xiaomi.Dial(rawURL)
++		log.Info().Msg("homecam_offline_cache_hit")
++		log.Info().Msg("homecam_camera_begin")
++		producer, err := xiaomi.Dial(rawURL)
++		if err != nil {
++			log.Info().Msg("homecam_camera_failed")
++		} else {
++			log.Info().Msg("homecam_camera_ok")
++		}
++		return producer, err
+ 	})
+ 
+-	api.HandleFunc("api/xiaomi", apiXiaomi)
++	api.HandleFunc("api/xiaomi", guardedXiaomi)
++	api.HandleFunc("api/homecam/prepare", guardedPrepare)
+ }
+ 
+ var log zerolog.Logger
+@@ -328,6 +333,7 @@
+ 		auth = nil
+ 
+ 		cloudsMu.Lock()
++		delete(clouds, userID)
+ 		if tokens == nil {
+ 			tokens = map[string]string{userID: token}
+ 		} else {
+diff --git a/pkg/xiaomi/miss/cs2/conn.go b/pkg/xiaomi/miss/cs2/conn.go
+--- a/pkg/xiaomi/miss/cs2/conn.go
++++ b/pkg/xiaomi/miss/cs2/conn.go
+@@ -325,7 +325,7 @@
+ 			return 0, err
+ 		}
+ 
+-		if string(addr.IP) == string(c.addr.IP) || n >= 8 {
++		if addr.IP.Equal(c.addr.IP) && addr.Port == c.addr.Port && n >= 4 {
+ 			//log.Printf("<- %x", b[:n])
+ 			return
+ 		}
+diff --git a/pkg/xiaomi/cloud.go b/pkg/xiaomi/cloud.go
+--- a/pkg/xiaomi/cloud.go
++++ b/pkg/xiaomi/cloud.go
+@@ -37,7 +37,7 @@
+ 
+ func NewCloud(sid string) *Cloud {
+ 	return &Cloud{
+-		client: &http.Client{Timeout: 15 * time.Second},
++		client: &http.Client{Timeout: 15 * time.Second, Transport: homecamCloudTransport{}},
+ 		sid:    sid,
+ 	}
+ }
+@@ -385,6 +385,7 @@
+ 	c.ssecurity = v1.Ssecurity
+ 	c.passToken = v1.PassToken
+ 
++	if v1.Location == "" { return errors.New("xiaomi: token rejected") }
+ 	return c.finishAuth(v1.Location)
+ }
+ 
+@@ -566,3 +567,15 @@
+ 
+ 	return req
+ }
++
++// HomeCam never retries explicit security or rate-limit responses.
++type homecamCloudTransport struct{}
++func (homecamCloudTransport) RoundTrip(r *http.Request) (*http.Response,error) {
++    res,err := http.DefaultTransport.RoundTrip(r)
++    if err != nil { return nil,err }
++    if res.StatusCode == 401 || res.StatusCode == 403 || res.StatusCode == 429 {
++        res.Body.Close()
++        return nil,fmt.Errorf("xiaomi cloud security response HTTP %d",res.StatusCode)
++    }
++    return res,nil
++}

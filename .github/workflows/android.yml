@@ -76,7 +76,7 @@ jobs:
           set -euo pipefail
           cp web/homecam.html web/homecam.js upstream/www/
           cp engine/main.go upstream/main.go
-          python3 scripts/instrument-xiaomi.py upstream/internal/xiaomi/xiaomi.go
+          bash scripts/apply-upstream-patches.sh upstream
           cp engine/offline.go engine/offline_test.go engine/cloud_guard.go engine/cloud_guard_test.go upstream/internal/xiaomi/
           (cd upstream && go test ./internal/xiaomi -run 'TestHomeCam(Offline|CloudGuard)' -v)
           # Avoid compiling unused hardware/capture integrations on Android.

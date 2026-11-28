@@ -23,3 +23,7 @@ Native Java Activity + WebView (no Android libraries), Android NDK/cgo PIE engin
 ## Persistent APK signing (v0.1.3+)
 
 Create an Actions repository secret named `HOMECAM_SIGNING_KEY` containing a JSON object with `password` and `keystore` (base64-encoded PKCS12 file with alias `homecam`). Keep a private offline backup; never commit the secret, keystore or password. The workflow signs a non-debug APK with this key on trusted main builds and verifies the certificate before emulator testing. Without the secret, CI explicitly produces a temporary debug APK. Pull requests never receive the signing key. The first installation signed with a new key cannot upgrade older APKs signed with different keys; uninstall once and sign in again. Later versions signed with the same key and package ID retain app data. Do not rotate or lose the key.
+
+## Updating go2rtc
+
+HomeCam-specific upstream changes are maintained as [versioned patches](patches/go2rtc/README.md). CI checks and applies the patch series against the pinned checkout before compiling.
