@@ -11,8 +11,10 @@ import (
     "github.com/AlexxIT/go2rtc/pkg/shell"
 )
 
+var engineVersion = "dev" // Set from gradle.properties by the Android build.
+
 func main() {
-    app.Version = "1.9.15"
+    app.Version = engineVersion
     app.Init()
     api.Init()
     ws.Init()

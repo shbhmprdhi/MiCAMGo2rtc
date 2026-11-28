@@ -1,4 +1,8 @@
-plugins { id 'com.android.application' }
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.android)
+}
+
 android {
     namespace 'com.homecam.local'
     compileSdk 35
@@ -7,14 +11,25 @@ android {
         applicationId 'com.homecam.local'
         minSdk 26
         targetSdk 35
-        versionCode 7
-        versionName '0.1.6'
+        versionCode providers.gradleProperty('homecamVersionCode').get().toInteger()
+        versionName providers.gradleProperty('homecamVersionName').get()
+        buildConfigField 'String', 'GO2RTC_VERSION', '"' + providers.gradleProperty('go2rtcVersion').get() + '"'
         ndk { abiFilters 'arm64-v8a', 'x86_64' }
     }
+    buildFeatures { buildConfig true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
     packaging {
         jniLibs {
             useLegacyPackaging = true
             keepDebugSymbols += ['**/libgo2rtc.so']
         }
     }
+}
+
+dependencies {
+    implementation libs.androidx.activity
 }

@@ -12,11 +12,23 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - name: Read application and engine versions
+        id: versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for key in homecamVersionName homecamVersionCode go2rtcVersion go2rtcCommit; do
+            value=$(sed -n "s/^$key=//p" gradle.properties)
+            test -n "$value"
+            echo "$key=$value" >> "$GITHUB_OUTPUT"
+          done
+          echo "HOMECAM_VERSION=$(sed -n 's/^homecamVersionName=//p' gradle.properties)" >> "$GITHUB_ENV"
+          echo "GO2RTC_VERSION=$(sed -n 's/^go2rtcVersion=//p' gradle.properties)" >> "$GITHUB_ENV"
       - name: Fetch pinned go2rtc source
         uses: actions/checkout@v4
         with:
           repository: AlexxIT/go2rtc
-          ref: 7c05066c90ab6ad1fccb506d5f0408aa31ebe60f
+          ref: ${{ steps.versions.outputs.go2rtcCommit }}
           path: upstream
           persist-credentials: false
       - uses: actions/setup-go@v5
@@ -27,9 +39,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: gradle/actions/wrapper-validation@v4
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.11.1'
       - name: Locate installed SDK and NDK
         shell: bash
         run: |
@@ -99,7 +110,7 @@ jobs:
           for abi in arm64-v8a x86_64; do
             if [ "$abi" = arm64-v8a ]; then arch=arm64; target=aarch64-linux-android; else arch=amd64; target=x86_64-linux-android; fi
             mkdir -p "$ROOT/app/src/main/jniLibs/$abi"
-            GOOS=android GOARCH="$arch" CGO_ENABLED=1 CC="$NDK/${target}26-clang" go build -trimpath -buildmode=pie -ldflags '-s -w -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384' -o "$ROOT/app/src/main/jniLibs/$abi/libgo2rtc.so" .
+            GOOS=android GOARCH="$arch" CGO_ENABLED=1 CC="$NDK/${target}26-clang" go build -trimpath -buildmode=pie -ldflags "-s -w -X main.engineVersion=$GO2RTC_VERSION -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" -o "$ROOT/app/src/main/jniLibs/$abi/libgo2rtc.so" .
             "$NDK/llvm-readelf" -h "$ROOT/app/src/main/jniLibs/$abi/libgo2rtc.so"
           done
           cp LICENSE "$ROOT/app/src/main/assets-go2rtc-license.tmp"
@@ -114,18 +125,18 @@ jobs:
           if [ -n "$HOMECAM_SIGNING_KEY" ]; then
             # Retry transient Maven/Google repository failures without bypassing lint.
             for attempt in 1 2 3 4; do
-              if env -u HOMECAM_SIGNING_KEY gradle --no-daemon :app:assembleRelease; then
+              if env -u HOMECAM_SIGNING_KEY ./gradlew --no-daemon :app:assembleRelease; then
                 break
               fi
               if [ "$attempt" -eq 4 ]; then exit 1; fi
               sleep "$((attempt * 20))"
             done
-            python3 scripts/sign-apk.py app/build/outputs/apk/release/app-release-unsigned.apk HomeCam-v0.1.6.apk
-            APK=HomeCam-v0.1.6.apk
+            python3 scripts/sign-apk.py app/build/outputs/apk/release/app-release-unsigned.apk HomeCam-v${HOMECAM_VERSION}.apk
+            APK=HomeCam-v${HOMECAM_VERSION}.apk
           else
             echo "::warning::No persistent signing secret; this is a temporary debug APK and may not upgrade existing installations."
-            gradle --no-daemon :app:assembleDebug
-            APK=HomeCam-v0.1.6-debug.apk
+            ./gradlew --no-daemon :app:assembleDebug
+            APK=HomeCam-v${HOMECAM_VERSION}-debug.apk
             cp app/build/outputs/apk/debug/app-debug.apk "$APK"
           fi
           echo "APK=$APK" >> "$GITHUB_ENV"
@@ -153,6 +164,6 @@ jobs:
         with:
           name: HomeCam-Android
           path: |
-            HomeCam-v0.1.6*.apk
+            HomeCam-v*.apk
             SHA256SUMS.txt
           if-no-files-found: error

@@ -1,6 +1,6 @@
 # HomeCam — Android v0.1
 
-Experimental standalone Android camera viewer, based on [go2rtc](https://github.com/AlexxIT/go2rtc) v1.9.15 (pinned commit). No Termux, PC, root or separate server is required at runtime. The Android app launches the Go engine bundled as a native executable, bound to a random loopback port with a random private URL path. The local UI uses the upstream VideoRTC player and Xiaomi integration.
+Experimental standalone Android camera viewer, based on [go2rtc](https://github.com/AlexxIT/go2rtc) (version and commit pinned in `gradle.properties`). No Termux, PC, root or separate server is required at runtime. The Android app launches the Go engine bundled as a native executable, bound to a random loopback port with a random private URL path. The local UI uses the upstream VideoRTC player and Xiaomi integration.
 
 ## Build and install
 
@@ -18,7 +18,7 @@ Credentials are entered locally; the token and camera URLs are held in private a
 
 ## Implementation
 
-Native Java Activity + WebView (no Android libraries), Android NDK/cgo PIE engine, local HTML/JS, official go2rtc APIs. Source is compiled in GitHub Actions, not downloaded onto the device. [Android port reference](https://github.com/artt652/go2rtc-android); we avoid the standard-library exec fallback because the executable is packaged in the native library directory. Upstream license is included in the APK. No third-party precompiled camera engine is used.
+Kotlin AndroidX Activity + WebView, Android NDK/cgo PIE engine, local HTML/JS, official go2rtc APIs. Source is compiled in GitHub Actions, not downloaded onto the device. [Android port reference](https://github.com/artt652/go2rtc-android); we avoid the standard-library exec fallback because the executable is packaged in the native library directory. Upstream license is included in the APK. No third-party precompiled camera engine is used.
 
 ## Persistent APK signing (v0.1.3+)
 
@@ -27,3 +27,7 @@ Create an Actions repository secret named `HOMECAM_SIGNING_KEY` containing a JSO
 ## Updating go2rtc
 
 HomeCam-specific upstream changes are maintained as [versioned patches](patches/go2rtc/README.md). CI checks and applies the patch series against the pinned checkout before compiling.
+
+## Reproducible Gradle build
+
+Use JDK 17 and the checked-in Gradle 8.11.1 wrapper (`./gradlew` or `gradlew.bat`). The distribution checksum is pinned and CI validates the wrapper JAR. `gradle.properties` defines the app version name/code and go2rtc version/commit; `gradle/libs.versions.toml` defines dependency and plugin versions. The Android workflow compiles the embedded engine before assembling the APK. The existing Java migration and diagnostics helpers remain temporarily to preserve their standalone regression tests.

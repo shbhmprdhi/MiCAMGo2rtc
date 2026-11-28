@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-adb install -r "${APK:-HomeCam-v0.1.6-debug.apk}"
+VERSION=$(sed -n 's/^homecamVersionName=//p' gradle.properties)
+adb install -r "${APK:-HomeCam-v${VERSION}-debug.apk}"
 adb logcat -c
 adb shell am start -W -n com.homecam.local/.MainActivity
 for i in $(seq 1 45); do
