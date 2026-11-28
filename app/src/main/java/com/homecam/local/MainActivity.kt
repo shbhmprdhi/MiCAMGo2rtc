@@ -19,46 +19,23 @@ import android.widget.*
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import java.io.ByteArrayInputStream
-import java.io.File
-import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.InetAddress
-import java.net.ServerSocket
-import java.net.URL
-import java.security.SecureRandom
-import java.util.Locale
-import java.util.concurrent.Executors
 
 @Suppress("DEPRECATION")
 class MainActivity : ComponentActivity() {
-    companion object {
-        private val worker = Executors.newSingleThreadExecutor()
-        // All process mutations run on the single worker, never the UI thread.
-        private var engine: Process? = null
-        @Volatile private var root: String? = null
-
-        private fun stopEngine() {
-            engine?.let {
-                it.destroy()
-                engine = null
-                Diagnostics.add("Engine stopped")
+    private var root: String? = null
+    private val engineObserver: (EngineService.State) -> Unit = { state ->
+        when (state) {
+            is EngineService.State.Ready -> {
+                if (root != state.root || web == null) {
+                    releaseWeb()
+                    root = state.root
+                    showWeb()
+                }
             }
-        }
-
-        private fun ready(): Boolean {
-            val endpoint = root ?: return false
-            var connection: HttpURLConnection? = null
-            return try {
-                connection = URL(endpoint + "api").openConnection() as HttpURLConnection
-                connection.connectTimeout = 300
-                connection.readTimeout = 300
-                connection.instanceFollowRedirects = false
-                connection.responseCode == 200
-            } catch (_: Exception) {
-                false
-            } finally {
-                connection?.disconnect()
-            }
+            EngineService.State.Starting -> showEngineMessage("Starting HomeCam…")
+            is EngineService.State.Retrying -> showEngineMessage("Restarting camera engine…")
+            EngineService.State.Failed -> showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
+            EngineService.State.Stopped -> showEngineMessage("Camera engine stopped. Tap Retry to start.")
         }
     }
 
@@ -85,18 +62,41 @@ class MainActivity : ComponentActivity() {
         Diagnostics.add("App launched; Android API " + Build.VERSION.SDK_INT)
         Diagnostics.add("Default network: " + networkType())
         loading("Starting HomeCam…")
-        worker.execute {
-            try {
-                startEngine()
-                runOnUiThread { if (!closed) showWeb() }
-            } catch (e: Exception) {
-                stopEngine()
-                Diagnostics.add("Engine startup failed: " + Diagnostics.classify(e.message))
-                runOnUiThread {
-                    if (!closed) loading("Engine could not start. Tap Retry or open Diagnostics.")
-                }
-            }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        EngineService.observe(engineObserver)
+        startEngineService()
+    }
+
+    override fun onStop() {
+        EngineService.removeObserver(engineObserver)
+        super.onStop()
+    }
+
+    private fun startEngineService() {
+        try {
+            startForegroundService(android.content.Intent(this, EngineService::class.java))
+        } catch (e: Exception) {
+            Diagnostics.add("Engine service start failed: " + Diagnostics.classify(e.message))
+            showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
         }
+    }
+
+    private fun showEngineMessage(message: String) {
+        releaseWeb()
+        root = null
+        loading(message)
+    }
+
+    private fun releaseWeb() {
+        web?.let {
+            hideFull()
+            it.stopLoading()
+            it.destroy()
+        }
+        web = null
     }
 
     private fun loading(message: String) {
@@ -110,72 +110,9 @@ class MainActivity : ComponentActivity() {
             setPadding(30, 60, 30, 30)
             setTextColor(Color.WHITE)
         })
-        layout.addView(Button(this).apply { text = "Retry"; setOnClickListener { recreate() } })
+        layout.addView(Button(this).apply { text = "Retry"; setOnClickListener { startEngineService() } })
         layout.addView(Button(this).apply { text = "Diagnostics"; setOnClickListener { showDiagnostics() } })
         setContentView(layout)
-    }
-
-    private fun startEngine() {
-        if (engine?.isAlive == true && ready()) return
-        stopEngine()
-        val dir = File(noBackupFilesDir, "engine")
-        if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Private directory unavailable")
-        val config = File(dir, "go2rtc.yaml")
-        ConfigMigration.prepare(config)
-        Diagnostics.add("Private configuration prepared")
-        val ports = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { http ->
-            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { rtc ->
-                http.localPort to rtc.localPort
-            }
-        }
-        val (port, rtcPort) = ports
-        val random = ByteArray(24).also { SecureRandom().nextBytes(it) }
-        val base = "/" + random.joinToString("") { String.format(Locale.ROOT, "%02x", it.toInt() and 255) }
-        root = "http://127.0.0.1:" + port + base + "/"
-        val overrideConfig = org.json.JSONObject().apply {
-            put("app", org.json.JSONObject().put("modules", org.json.JSONArray(listOf("api", "ws", "mp4", "webrtc", "xiaomi"))))
-            put("api", org.json.JSONObject()
-                .put("listen", "127.0.0.1:" + port)
-                .put("base_path", base)
-                .put("allow_paths", org.json.JSONArray(listOf("/", "/api", "/api/ws", "/api/xiaomi",
-                    "/api/homecam/prepare", "/api/streams", "/api/preload").map { base + it })))
-            put("webrtc", org.json.JSONObject()
-                .put("listen", "127.0.0.1:" + rtcPort)
-                .put("candidates", org.json.JSONArray(listOf("127.0.0.1:" + rtcPort)))
-                .put("ice_servers", org.json.JSONArray())
-                .put("filters", org.json.JSONObject().put("loopback", true)
-                    .put("ips", org.json.JSONArray(listOf("127.0.0.1")))
-                    .put("networks", org.json.JSONArray(listOf("udp4", "tcp4")))))
-            put("log", org.json.JSONObject().put("level", "info"))
-        }
-        val binary = File(applicationInfo.nativeLibraryDir, "libgo2rtc.so")
-        if (!binary.canExecute()) throw IOException("Packaged engine is not executable")
-        val process = ProcessBuilder(binary.absolutePath, "-config", config.absolutePath, "-config", overrideConfig.toString())
-            .directory(dir).redirectErrorStream(true).apply {
-                environment()["HOME"] = dir.absolutePath
-                environment()["TMPDIR"] = cacheDir.absolutePath
-            }.start()
-        engine = process
-        Diagnostics.add("Packaged go2rtc process started")
-        Thread {
-            try {
-                process.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                    lines.forEach { Diagnostics.engine(it) }
-                }
-                Diagnostics.add("Engine output closed")
-            } catch (_: IOException) {
-                Diagnostics.add("Engine output interrupted")
-            }
-        }.apply { isDaemon = true; start() }
-        repeat(100) {
-            if (!process.isAlive) throw IOException("go2rtc exited")
-            if (ready()) {
-                Diagnostics.add("Local API ready")
-                return
-            }
-            Thread.sleep(100)
-        }
-        throw IOException("Local engine did not respond")
     }
 
     private fun allowed(uri: Uri?): Boolean {
@@ -317,13 +254,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         closed = true
-        web?.let {
-            hideFull()
-            it.stopLoading()
-            it.destroy()
-        }
-        web = null
-        if (isFinishing) worker.execute { stopEngine() }
+        releaseWeb()
+        if (isFinishing) stopService(android.content.Intent(this, EngineService::class.java))
         super.onDestroy()
     }
 }

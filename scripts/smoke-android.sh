@@ -1,18 +1,35 @@
 #!/usr/bin/env bash
 set -euo pipefail
 VERSION=$(sed -n 's/^homecamVersionName=//p' gradle.properties)
-adb install -r "${APK:-HomeCam-v${VERSION}-debug.apk}"
+APK_PATH="${APK:-HomeCam-v${VERSION}-debug.apk}"
+adb install -r "$APK_PATH"
 adb logcat -c
 adb shell am start -W -n com.homecam.local/.MainActivity
-for i in $(seq 1 45); do
-  if adb logcat -d -s HomeCam:I | grep -q 'Engine and login screen ready'; then
-    echo "PASS: installed APK, launched activity, started packaged engine and reached Xiaomi account API."
-    exit 0
-  fi
-  sleep 2
-done
-adb logcat -d -s AndroidRuntime:E HomeCam:I
-adb shell uiautomator dump /sdcard/homecam-window.xml >/dev/null || true
-adb shell cat /sdcard/homecam-window.xml || true
-echo 'FAIL: HomeCam startup smoke test'
-exit 1
+
+wait_for_ready() {
+  local count="$1"
+  for i in $(seq 1 60); do
+    logs=$(adb logcat -d -s HomeCam:I)
+    if [ "$(grep -c 'Engine and login screen ready' <<<"$logs" || true)" -ge "$count" ]; then
+      return 0
+    fi
+    sleep 2
+  done
+  adb logcat -d -s AndroidRuntime:E HomeCam:I
+  adb shell uiautomator dump /sdcard/homecam-window.xml >/dev/null || true
+  adb shell cat /sdcard/homecam-window.xml || true
+  echo 'FAIL: HomeCam startup or recovery smoke test'
+  return 1
+}
+wait_for_ready 1
+echo 'PASS: installed APK, foreground engine and login screen ready'
+# A release package disallows run-as; exercise process death on PR/debug APKs.
+if [[ "$APK_PATH" == *-debug.apk ]]; then
+  pid=$(adb shell pidof libgo2rtc.so | tr -d '\r')
+  [[ "$pid" =~ ^[0-9]+$ ]]
+  adb shell run-as com.homecam.local kill -9 "$pid"
+  wait_for_ready 2
+  new_pid=$(adb shell pidof libgo2rtc.so | tr -d '\r')
+  [[ "$new_pid" =~ ^[0-9]+$ && "$new_pid" != "$pid" ]]
+  echo 'PASS: supervisor restarted killed engine and Activity reattached'
+fi

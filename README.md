@@ -14,7 +14,7 @@ Open Actions → Build HomeCam APK → latest run → Artifacts → HomeCam-Andr
 4. Test MSE (default) and WebRTC, HD/SD, mute and fullscreen. Enable Keep camera preloaded after the first successful playback.
 5. Reconnect to compare first-frame time, then leave and reopen the app. Report the mode, resolution, first-frame time and any error (never send tokens or credentials).
 
-Credentials are entered locally; the token and camera URLs are held in private app storage, with Android backup disabled. No analytics, public STUN, public listener, recording, or transcoding. The Go process is stopped on normal app exit and monitors its parent; Android may suspend/kill it in the background. A foreground service for continuous preload is intentionally not included yet. H.265/WebRTC playback and Xiaomi connectivity require real-device verification. This is an experimental debug APK, not a hardened production client.
+Credentials are entered locally; the token and camera URLs are held in private app storage, with Android backup disabled. No analytics, public STUN, public listener, recording, or transcoding. The Go process runs in a user-started foreground service with a Stop notification action and bounded automatic crash recovery. Finishing the Activity or removing its task stops the service; Android may still stop the app. The foreground service does not automatically prepare Xiaomi credentials or authenticate to the cloud. Warm-session policy is not yet implemented. H.265/WebRTC playback and Xiaomi connectivity require real-device verification. This is an experimental debug APK, not a hardened production client.
 
 ## Implementation
 
@@ -31,3 +31,7 @@ HomeCam-specific upstream changes are maintained as [versioned patches](patches/
 ## Reproducible Gradle build
 
 Use JDK 17 and the checked-in Gradle 8.11.1 wrapper (`./gradlew` or `gradlew.bat`). The distribution checksum is pinned and CI validates the wrapper JAR. `gradle.properties` defines the app version name/code and go2rtc version/commit; `gradle/libs.versions.toml` defines dependency and plugin versions. The Android workflow compiles the embedded engine before assembling the APK. The existing Java migration and diagnostics helpers remain temporarily to preserve their standalone regression tests.
+
+## Engine supervisor
+
+The foreground service uses Android's `connectedDevice` type for the external LAN camera. It starts from the visible Activity, never from a boot receiver or background job, and is not sticky after Android kills the app. Up to five consecutive failures are allowed with jittered backoff; a minute of stable runtime resets the budget. After a crash, the Activity reloads the new private loopback origin. The existing in-memory camera session credentials may need manual preparation again; recovery never silently makes a cloud request. The existing TCP/WebSocket playback remains until the private IPC and native player migration. The debug emulator smoke test kills the child and verifies recovery to the login screen.
