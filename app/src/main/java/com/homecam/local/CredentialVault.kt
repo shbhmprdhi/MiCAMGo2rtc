@@ -32,12 +32,14 @@ internal class CredentialVault(
     }
 
     private val atomic = AtomicFile(file)
+    // AtomicFile.exists() is newer than the minimum Android API; account for legacy backups.
+    private fun hasRecord(): Boolean = file.exists() || File(file.path + ".bak").exists()
 
     private fun key(create: Boolean): SecretKey {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val existing = store.getKey(alias, null)
         if (existing is SecretKey) return existing
-        if (existing != null || !create || atomic.exists()) throw IOException("Credential key unavailable")
+        if (existing != null || !create || hasRecord()) throw IOException("Credential key unavailable")
         return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply {
             init(KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
                 .setKeySize(256)
@@ -69,7 +71,7 @@ internal class CredentialVault(
     }
 
     fun read(): ByteArray? = synchronized(lock) {
-        if (!atomic.exists()) return@synchronized null
+        if (!hasRecord()) return@synchronized null
         val bytes = atomic.openRead().use { input ->
             val size = input.channel.size()
             if (size !in (MAGIC.size + IV_SIZE + TAG_SIZE).toLong()..

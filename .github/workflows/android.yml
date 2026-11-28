@@ -164,7 +164,7 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: bash scripts/smoke-android.sh && if [[ "$APK" == *-debug.apk ]]; then ./gradlew --no-daemon :app:connectedDebugAndroidTest; fi
+          script: bash scripts/smoke-android.sh && bash scripts/test-android.sh
       - uses: actions/upload-artifact@v4
         with:
           name: HomeCam-Android
