@@ -22,14 +22,15 @@ import java.io.ByteArrayInputStream
 
 @Suppress("DEPRECATION")
 class MainActivity : ComponentActivity() {
-    private var root: String? = null
+    @Volatile private var root: String? = null
+    private var bridge: ControlBridge? = null
     private val engineObserver: (EngineService.State) -> Unit = { state ->
         when (state) {
             is EngineService.State.Ready -> {
                 if (root != state.root || web == null) {
                     releaseWeb()
                     root = state.root
-                    showWeb()
+                    showWeb(EngineControl(state.socket, state.base))
                 }
             }
             EngineService.State.Starting -> showEngineMessage("Starting HomeCam…")
@@ -91,6 +92,8 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releaseWeb() {
+        bridge?.close()
+        bridge = null
         web?.let {
             hideFull()
             it.stopLoading()
@@ -120,10 +123,17 @@ class MainActivity : ComponentActivity() {
         return uri?.toString()?.startsWith(endpoint) == true
     }
 
-    private fun showWeb() {
+    private fun showWeb(control: EngineControl) {
         frame = FrameLayout(this)
         val player = WebView(this)
         web = player
+        val controlBridge = ControlBridge(player, checkNotNull(root), control, ::showDiagnostics)
+        if (!controlBridge.install()) {
+            releaseWeb()
+            loading("Update Android System WebView to use secure local control.")
+            return
+        }
+        bridge = controlBridge
         player.setBackgroundColor(Color.BLACK)
         player.settings.apply {
             javaScriptEnabled = true
@@ -155,18 +165,8 @@ class MainActivity : ComponentActivity() {
         player.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
                 if (!allowed(Uri.parse(message.sourceId() ?: ""))) return true
-                val msg = message.message()
-                when {
-                    msg == "HOMECAM_DIAGNOSTICS" -> showDiagnostics()
-                    msg == "HOMECAM_VERBOSE_ON" -> {
-                        Diagnostics.setVerbose(true)
-                        Diagnostics.add("Default network: " + networkType())
-                    }
-                    msg == "HOMECAM_VERBOSE_OFF" -> Diagnostics.setVerbose(false)
-                    msg.startsWith("HOMECAM_EVENT ") -> Diagnostics.frontend(msg.substring(14))
-                    message.messageLevel() == ConsoleMessage.MessageLevel.ERROR ->
-                        Diagnostics.add("WebView error: " + Diagnostics.classify(msg))
-                }
+                if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR)
+                    Diagnostics.add("WebView error: " + Diagnostics.classify(message.message()))
                 return true
             }
             override fun onShowCustomView(view: View, callback: CustomViewCallback) {

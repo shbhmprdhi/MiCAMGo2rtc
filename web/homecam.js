@@ -1,11 +1,37 @@
 import {VideoRTC} from './video-rtc.js';
 const $=id=>document.getElementById(id);
-const event=t=>console.info('HOMECAM_EVENT '+t);
-$('diagnostics').onclick=()=>console.info('HOMECAM_DIAGNOSTICS');
+// Native message channel, restricted to this origin and main frame.
+let sequence=0;
+const pending=new Map();
+const channel=window.HomeCamNative;
+if(channel)channel.onmessage=e=>{
+    let msg;try{msg=JSON.parse(e.data);}catch{return;}
+    const entry=pending.get(msg.id);if(!entry)return;
+    pending.delete(msg.id);clearTimeout(entry.timer);entry.resolve(msg);
+};
+function nativeCall(kind,fields={}){
+    if(!channel)return Promise.reject(new Error('Secure control unavailable; update Android System WebView.'));
+    const id=String(++sequence);
+    return new Promise((resolve,reject)=>{
+        const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Local control timeout'));},95000);
+        pending.set(id,{resolve,reject,timer});
+        try{channel.postMessage(JSON.stringify({id,kind,...fields}));}
+        catch{clearTimeout(timer);pending.delete(id);reject(new Error('Local control unavailable'));}
+    });
+}
+async function controlFetch(name,params={},options={}){
+    const query=new URLSearchParams(params).toString();
+    const msg=await nativeCall('request',{method:options.method||'GET',target:'api/'+name+(query?'?'+query:''),body:options.body?.toString()||''});
+    const headers=new Headers();
+    if(msg.retryAfter)headers.set('Retry-After',msg.retryAfter);
+    return new Response([204,205,304].includes(msg.status)?null:msg.body,{status:msg.status,headers});
+}
+const event=t=>{nativeCall('event',{event:t}).catch(()=>{});};
+$('diagnostics').onclick=()=>{nativeCall('diagnostics').catch(()=>{});};
 let verbose=false, sampling=false, cloudBusy=false;
 $('verbose').onchange=()=>{
     verbose=$('verbose').checked;
-    console.info(verbose?'HOMECAM_VERBOSE_ON':'HOMECAM_VERBOSE_OFF');
+    nativeCall('verbose',{enabled:verbose}).catch(()=>{});
     if(verbose) sampleUpstream();
 };
 function peerClass(address) {
@@ -23,7 +49,7 @@ async function sampleUpstream(){
     if(!verbose||sampling||!configured.has($('quality').value))return;
     sampling=true;
     try{
-        const r=await fetch(endpoint('streams',{src:$('quality').value}),{cache:'no-store'});
+        const r=await controlFetch('streams',{src:$('quality').value});
         if(!r.ok)throw new Error('sample failed');
         const stream=await r.json();
         if(!verbose)return;
@@ -51,7 +77,7 @@ function cloudError(r){
     return '';
 }
 async function api(name,params={},options={}) {
-    const r=await fetch(endpoint(name,params),{cache:'no-store',...options});
+    const r=await controlFetch(name,params,options);
     event('API '+(options.method||'GET')+' '+name+' '+r.status);
     if(!r.ok) {
         const blocked=cloudError(r);if(blocked)throw new Error(blocked);
@@ -88,7 +114,7 @@ async function auth(form){
     if(cloudBusy)return;cloudBusy=true;
     try{
         setupStatus('Contacting Xiaomi…');
-        const r=await fetch(endpoint('xiaomi'),{method:'POST',body:form,cache:'no-store'});
+        const r=await controlFetch('xiaomi',{},{method:'POST',body:form});
         event('API POST xiaomi '+r.status);
         if(r.status===401){
             const data=await r.json();

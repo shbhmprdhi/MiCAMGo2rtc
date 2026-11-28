@@ -2,9 +2,11 @@
 agp = "8.9.2"
 kotlin = "2.1.20"
 activity = "1.10.1"
+webkit = "1.12.1"
 
 [libraries]
 androidx-activity = { module = "androidx.activity:activity", version.ref = "activity" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "webkit" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

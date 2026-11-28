@@ -31,7 +31,7 @@ class EngineService : Service() {
     sealed interface State {
         data object Stopped : State
         data object Starting : State
-        data class Ready(val root: String) : State
+        data class Ready(val root: String, val socket: String, val base: String) : State
         data class Retrying(val attempt: Int) : State
         data object Failed : State
     }
@@ -68,6 +68,7 @@ class EngineService : Service() {
     private val processLock = Any()
     @Volatile private var active = false
     private var process: Process? = null
+    private var socketFile: File? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -125,13 +126,13 @@ class EngineService : Service() {
         while (active && !Thread.currentThread().isInterrupted) {
             var readyAt = 0L
             try {
-                val (child, endpoint) = launch()
-                awaitReady(child, endpoint)
+                val (child, endpoint, socket, base) = launch()
+                awaitReady(child, endpoint, socket, base)
                 if (!active) break
                 readyAt = SystemClock.elapsedRealtime()
                 Diagnostics.add("Local API ready")
                 Log.i("HomeCam", "Engine supervisor ready")
-                emit(State.Ready(endpoint), "Local camera engine running")
+                emit(State.Ready(endpoint, socket, base), "Local camera engine running")
                 // Detect child exits even when no Activity is attached.
                 while (active && !child.waitFor(1, TimeUnit.SECONDS)) { /* interruptible */ }
                 if (active) throw IOException("Engine process exited")
@@ -172,7 +173,9 @@ class EngineService : Service() {
         }
     }
 
-    private fun launch(): Pair<Process, String> {
+    private data class Launch(val child: Process, val endpoint: String, val socket: String, val base: String)
+
+    private fun launch(): Launch {
         val dir = File(noBackupFilesDir, "engine")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Private directory unavailable")
         val config = File(dir, "go2rtc.yaml")
@@ -186,9 +189,11 @@ class EngineService : Service() {
         val random = ByteArray(24).also { SecureRandom().nextBytes(it) }
         val base = "/" + random.joinToString("") { String.format(Locale.ROOT, "%02x", it.toInt() and 255) }
         val endpoint = "http://127.0.0.1:" + port + base + "/"
+        val socket = File(dir, "ctl-" + base.substring(1, 9) + ".sock")
+        socketFile = socket
         // Preserve the previously validated Java override format exactly. Only generated
         // numeric ports and a hex path are interpolated; no user inputs are included.
-        val overrideConfig = """{"app":{"modules":["api","ws","mp4","webrtc","xiaomi"]},"api":{"listen":"127.0.0.1:$port","base_path":"$base","allow_paths":["$base/","$base/api","$base/api/ws","$base/api/xiaomi","$base/api/homecam/prepare","$base/api/streams","$base/api/preload"]},"webrtc":{"listen":"127.0.0.1:$rtcPort","candidates":["127.0.0.1:$rtcPort"],"ice_servers":[],"filters":{"loopback":true,"ips":["127.0.0.1"],"networks":["udp4","tcp4"]}},"log":{"level":"info"}}"""
+        val overrideConfig = """{"app":{"modules":["api","ws","mp4","webrtc","xiaomi"]},"api":{"listen":"127.0.0.1:$port","unix_listen":"${socket.absolutePath}","tls_listen":"","base_path":"$base","allow_paths":["$base/","$base/api","$base/api/ws","$base/api/xiaomi","$base/api/homecam/prepare","$base/api/streams","$base/api/preload"]},"webrtc":{"listen":"127.0.0.1:$rtcPort","candidates":["127.0.0.1:$rtcPort"],"ice_servers":[],"filters":{"loopback":true,"ips":["127.0.0.1"],"networks":["udp4","tcp4"]}},"log":{"level":"info"}}"""
         val binary = File(applicationInfo.nativeLibraryDir, "libgo2rtc.so")
         if (!binary.canExecute()) throw IOException("Packaged engine is not executable")
         Diagnostics.add("Engine executable verified")
@@ -212,34 +217,43 @@ class EngineService : Service() {
                 Diagnostics.add("Engine output interrupted")
             }
         }.apply { isDaemon = true; start() }
-        return child to endpoint
+        return Launch(child, endpoint, socket.absolutePath, base)
     }
 
-    private fun awaitReady(child: Process, endpoint: String) {
+    private fun awaitReady(child: Process, endpoint: String, socket: String, base: String) {
+        val control = EngineControl(socket, base)
         repeat(100) {
             if (!active) throw InterruptedException()
             if (!child.isAlive) throw IOException("Engine process exited")
-            var connection: HttpURLConnection? = null
             try {
-                connection = URL(endpoint + "api").openConnection(Proxy.NO_PROXY) as HttpURLConnection
-                connection.connectTimeout = 300
-                connection.readTimeout = 300
-                connection.instanceFollowRedirects = false
-                if (connection.responseCode == 200) return
-            } catch (_: IOException) {
-                // Engine may not yet be listening.
-            } finally {
-                connection?.disconnect()
-            }
+                if (control.request("GET", "api", timeout = 300).status == 200 &&
+                    tcpStatus(endpoint + "homecam.html") == 200 &&
+                    tcpStatus(endpoint + "api/xiaomi") == 404 &&
+                    tcpStatus(endpoint + "api/streams") == 404) {
+                    Log.i("HomeCam", "Private control ready; TCP control blocked")
+                    return
+                }
+            } catch (_: IOException) { /* Listeners not ready yet. */ }
             Thread.sleep(100)
         }
         throw IOException("Engine readiness timeout")
     }
 
+    private fun tcpStatus(url: String): Int {
+        val connection = URL(url).openConnection(Proxy.NO_PROXY) as HttpURLConnection
+        try {
+            connection.connectTimeout = 300
+            connection.readTimeout = 300
+            connection.instanceFollowRedirects = false
+            return connection.responseCode
+        } finally { connection.disconnect() }
+    }
+
     private fun terminateChild() {
         val child = synchronized(processLock) {
             process.also { process = null }
-        } ?: return
+        }
+        if (child == null) { socketFile?.delete(); socketFile = null; return }
         child.destroy()
         try {
             if (!child.waitFor(1, TimeUnit.SECONDS)) child.destroyForcibly()
@@ -247,6 +261,8 @@ class EngineService : Service() {
             child.destroyForcibly()
             Thread.currentThread().interrupt()
         }
+        socketFile?.delete()
+        socketFile = null
         Diagnostics.add("Engine stopped")
     }
 
