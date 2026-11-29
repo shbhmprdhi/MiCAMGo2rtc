@@ -9,3 +9,10 @@ go2rtc.yaml
 
 *.p12
 *signing-secret*
+
+*.pem
+*.key
+*.apk
+.env
+.env.*
+credentials.v1*

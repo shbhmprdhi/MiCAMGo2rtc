@@ -17,6 +17,7 @@ internal class ControlBridge(
     private val view: WebView,
     private val root: String,
     private val control: EngineControl,
+    private val mediaTicket: String,
     private val diagnostics: () -> Unit,
     private val updates: () -> Unit,
     private val onboarding: (JSONObject) -> JSONObject,
@@ -47,6 +48,7 @@ internal class ControlBridge(
             val id = obj.optString("id")
             if (!id.matches(Regex("[0-9]{1,12}"))) return@addWebMessageListener
             when (obj.optString("kind")) {
+                "media-ticket" -> send(reply, id, EngineControl.Reply(200, mediaTicket, null))
                 "event" -> {
                     Diagnostics.frontend(obj.optString("event").take(200))
                     send(reply, id, EngineControl.Reply(200, "", null))

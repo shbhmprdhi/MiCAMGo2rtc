@@ -1,0 +1,12 @@
+diff --git a/www/video-rtc.js b/www/video-rtc.js
+--- a/www/video-rtc.js
++++ b/www/video-rtc.js
+@@ -476,7 +476,7 @@
+                         this.video.currentTime = start;
+                     }
+                     const gap = end - this.video.currentTime;
+-                    this.video.playbackRate = gap > 0.1 ? gap : 0.1;
++                    this.video.playbackRate = this.homecamLiveRate ? this.homecamLiveRate(gap) : (gap > 0.1 ? gap : 0.1);
+                     // console.debug('VideoRTC.buffered', gap, this.video.playbackRate, this.video.readyState);
+                 }
+             });

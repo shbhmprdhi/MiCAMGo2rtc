@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -43,7 +43,8 @@ async function api(name,params={},options={}){
     if(!r.ok)throw new Error(cloudError(r)||'Local request failed ('+r.status+'). Please try again.');
     return r;
 }
-const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
+let mediaTicket='';
+const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams({...params,ticket:mediaTicket}),location.href);
 let active=true, cloudBusy=false, challengeType='verify', accountsLoaded=false, loadingAccounts=false;
 let prefs={region:"i2",auto:false,wifi:false}, firstLogin=true, page="home", renewalAttempted=false, onboardingAttempted=false;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -63,6 +64,7 @@ function audioCodec(raw){
 
 class HomeVideo extends VideoRTC {
     oninit(){super.oninit();this.video.muted=true;this.video.autoplay=true;this.video.controls=false;}
+    homecamLiveRate(gap){return livePlaybackRate(gap,this.relaxedBuffer===true);}
     onconnect(){return !this.disposed&&super.onconnect();}
     onopen(){
         if(this.disposed)return [];
@@ -155,8 +157,10 @@ class CameraSession {
         if(changed||wasReady!==card.ready){this.stop("refresh");this.resetPlan();}
         if(!this.player&&!this.timer)this.start();
     }
+    eligible(){return shouldPlay(active,document.hidden,page,focused?.card.id||null,this.card.id);}
+    suspend(){this.mute();this.stop('hidden');this.setStatus('Paused');}
     start(){
-        if(!active||document.hidden){this.setStatus('Paused');return;}
+        if(!this.eligible()){this.setStatus('Paused');return;}
         if(this.player||this.timer)return;
         this.retry.hidden=true;
         this.prepare.hidden=this.card.ready;
@@ -170,11 +174,12 @@ class CameraSession {
         p.onFailure=reason=>{if(this.player===p)this.fail(reason);};
         this.view.insertBefore(p,this.overlay);
         this.started=this.lastFrame=performance.now();this.first=null;this.lastMediaTime=-1;
-        this.currentSource=source;this.currentMode=mode;this.lastSample=performance.now();this.lastFrames=0;
+        this.currentSource=source;this.currentMode=mode;this.lastSample=performance.now();this.lastFrames=0;this.lastDropped=0;this.waitCount=0;
         this.trace("start "+profileName(source)+" "+mode);
         const video=p.video;
         video.addEventListener('error',()=>{if(this.player===p)this.fail("media");});
         for(const type of ["playing","waiting","stalled","resize"]){video.addEventListener(type,()=>{if(this.player===p&&verbosePlayback)this.trace("media "+type);});}
+        video.addEventListener('waiting',()=>{if(this.player===p&&this.first!==null&&++this.waitCount>=2&&!p.relaxedBuffer){p.relaxedBuffer=true;this.trace('buffer relaxed');}});
         video.addEventListener('resize',()=>{if(this.player===p)this.applyZoom();});
         this.applyZoom();
         video.addEventListener('playing',()=>{if(this.player===p&&!video.requestVideoFrameCallback)this.frame();});
@@ -211,8 +216,9 @@ class CameraSession {
     async sample(p,quality){
         const now=performance.now(),elapsed=now-this.lastSample;
         const frames=metric(quality?.totalVideoFrames),dropped=metric(quality?.droppedVideoFrames);
-        const fps=quality?metric((frames-this.lastFrames)*1000/Math.max(1,elapsed)):0;
-        this.lastSample=now;this.lastFrames=frames;
+        const interval=frameDelta(frames,dropped,this.lastFrames,this.lastDropped,elapsed);
+        const fps=quality?metric(interval.fps):0;
+        this.lastSample=now;this.lastFrames=frames;this.lastDropped=dropped;
         const v=p.video;
         let buffered=0;
         try{for(let i=0;i<v.buffered.length;i++)if(v.currentTime>=v.buffered.start(i)&&v.currentTime<=v.buffered.end(i))buffered=metric((v.buffered.end(i)-v.currentTime)*1000);}catch{}
@@ -231,7 +237,7 @@ class CameraSession {
             }catch{}
         }
         if(this.player!==p||!verbosePlayback)return;
-        this.trace('sample '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' video '+vc+' audio '+ac+' fps '+fps+' frames '+frames+' dropped '+dropped+' buffered '+buffered+' ms');
+        this.trace('sample '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' video '+vc+' audio '+ac+' fps '+fps+' frames '+interval.frames+' dropped '+interval.dropped+' buffered '+buffered+' ms');
     }
     stop(reason="other"){
         this.motorCheck++;this.motorState='inactive';this.updateMotorControls(false);
@@ -244,7 +250,7 @@ class CameraSession {
     }
     switchQuality(){
         this.stop("switch");
-        if(!active||document.hidden)return;
+        if(!this.eligible())return;
         this.setStatus('Optimizing quality…');
         this.timer=setTimeout(()=>{this.timer=null;this.start();},750);
     }
@@ -252,7 +258,7 @@ class CameraSession {
         if(!this.player)return;
         this.trace("failure "+reason+" "+profileName(this.currentSource)+" "+this.currentMode);
         this.stop("failure");
-        if(!active||document.hidden)return;
+        if(!this.eligible())return;
         this.setStatus('Reconnecting…');this.stats.textContent='';
         if(!this.plan.locked){
             const old=profileName(this.currentSource);
@@ -437,6 +443,7 @@ class CameraSession {
         if(!this.player||this.first===null)return;
         if(focused)exitFullscreen();
         previousScroll=window.scrollY;focused=this;
+        for(const other of sessions.values())if(other!==this)other.suspend();
         document.body.classList.add('focus-mode');this.setExpanded(true);
         nativeCall('fullscreen',{enabled:true}).catch(()=>{});
     }
@@ -449,6 +456,7 @@ function exitFullscreen(){
     if(!focused)return false;
     const session=focused;focused=null;document.body.classList.remove('focus-mode');
     session.setExpanded(false);
+    for(const other of sessions.values())if(other!==session)other.start();
     nativeCall('fullscreen',{enabled:false}).catch(()=>{});
     window.scrollTo(0,previousScroll);
     return true;
@@ -489,6 +497,7 @@ function showPage(next){
         if(next===name)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');
     }
     $('intro').hidden=!firstLogin;$('setupTitle').hidden=firstLogin;$('advanced').hidden=firstLogin;
+    for(const s of sessions.values()) {if(s.eligible())s.start();else s.suspend();}
     window.scrollTo(0,0);
 }
 async function refreshAccounts(){
@@ -642,10 +651,12 @@ let hostActive=true;
 window.homecamSetActive=value=>{hostActive=!!value;setActive(hostActive);};
 document.addEventListener('visibilitychange',()=>setActive(hostActive));
 window.addEventListener('pagehide',()=>{for(const session of sessions.values())session.stop();});
-let bootAttempts=0, nextBoot=0;
+let bootAttempts=0, nextBoot=0, bootBusy=false;
 window.homecamStart=async()=>{
-    if(window.homecamReady||refreshing||bootAttempts>=3||performance.now()<nextBoot)return;
-    bootAttempts++;
+    if(window.homecamReady||refreshing||bootBusy||bootAttempts>=3||performance.now()<nextBoot)return;
+    bootAttempts++;bootBusy=true;
     getPrefs().catch(()=>{});
-    if(!await refreshCards())nextBoot=performance.now()+500*bootAttempts;
+    try{const r=await nativeCall('media-ticket');if(r.status!==200||!/^[0-9a-f]{64}$/.test(r.body))throw Error('Media authorization unavailable');mediaTicket=r.body;}
+    catch{nextBoot=performance.now()+500*bootAttempts;bootBusy=false;return;}
+    try{if(!await refreshCards())nextBoot=performance.now()+500*bootAttempts;}finally{bootBusy=false;}
 };

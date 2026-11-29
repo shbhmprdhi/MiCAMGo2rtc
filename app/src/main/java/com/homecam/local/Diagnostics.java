@@ -71,10 +71,11 @@ final class Diagnostics {
                 event.matches(PLAYBACK + "switch " + PROFILE + " to " + PROFILE + " (fullscreen|home|probe|best|fallback)") ||
                 event.matches(PLAYBACK + "failure (socket|negotiation|media|watchdog|unknown) " + PROFILE + " " + MODE) ||
                 event.matches(PLAYBACK + "media (playing|waiting|stalled|resize)") ||
+                event.matches(PLAYBACK + "buffer relaxed") ||
                 event.matches(PLAYBACK + "audio (requested|muted|rtc-start|rtc-track|rtc-failed|mse-track|unavailable|embedded-rtc)") ||
                 event.matches(PLAYBACK + "motor (left|right|up|down) (requested|sent|failed)") ||
                 event.matches(PLAYBACK + "motor capability (ready|inactive|unsupported|missing|unavailable)") ||
-                event.matches(PLAYBACK + "stop (switch|failure|pause|refresh|dispose|other)"))) add(event);
+                event.matches(PLAYBACK + "stop (switch|failure|pause|refresh|dispose|other|hidden)"))) add(event);
             return;
         }
         if (event.matches("Upstream (cs2\\+tcp|cs2\\+udp|tutk\\+udp|other) (private|public|loopback|link-local|unknown) bytes [0-9]{1,16}") || event.equals("Upstream not connected") || event.equals("Upstream sample unavailable") || event.matches("Player (playing|waiting|stalled|pause|ended)")) { if (verbose) add(event); return; }

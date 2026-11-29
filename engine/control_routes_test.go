@@ -7,7 +7,9 @@ import (
 )
 
 func TestHomeCamMediaOnly(t *testing.T) {
-    next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+    HomeCamMediaTicket="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    defer func(){HomeCamMediaTicket=""}()
+    next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { if r.URL.Query().Has("ticket"){t.Error("ticket forwarded")};w.WriteHeader(204) })
     HomeCamRegisteredStream=func(name string)bool{return name=="homecam_hd"||name=="homecam_sd"||name=="hc_0123456789abcdef0123456789abcdef_hd"||name=="hc_0123456789abcdef0123456789abcdef_q3"}
     defer func(){HomeCamRegisteredStream=nil}()
     handler := homecamMediaOnly(next, "/private")
@@ -40,10 +42,25 @@ func TestHomeCamMediaOnly(t *testing.T) {
         {"GET", "/private/%61pi/xiaomi", "", 404},
         {"GET", "/private/../private/api/xiaomi", "", 404},
     } {
-        r := httptest.NewRequest(tc.method, "http://127.0.0.1:1234"+tc.path, nil)
+        path:=tc.path
+        if tc.want==204 && tc.origin!="" {path+="&ticket="+HomeCamMediaTicket}
+        r := httptest.NewRequest(tc.method, "http://127.0.0.1:1234"+path, nil)
         if tc.origin != "" { r.Header.Set("Origin", tc.origin) }
         w := httptest.NewRecorder()
         handler.ServeHTTP(w,r)
         if w.Code != tc.want { t.Errorf("%s %s: got %d, want %d",tc.method,tc.path,w.Code,tc.want) }
+    }
+}
+
+func TestHomeCamMediaOnlyTicket(t *testing.T){
+    HomeCamMediaTicket="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    HomeCamRegisteredStream=func(name string)bool{return name=="homecam_hd"}
+    defer func(){HomeCamMediaTicket="";HomeCamRegisteredStream=nil}()
+    handler:=homecamMediaOnly(http.HandlerFunc(func(w http.ResponseWriter,r *http.Request){w.WriteHeader(204)}),"/private")
+    for _,suffix:=range []string{"","&ticket=wrong","&ticket="+HomeCamMediaTicket+"&ticket="+HomeCamMediaTicket}{
+        r:=httptest.NewRequest("GET","http://127.0.0.1:1234/private/api/ws?src=homecam_hd"+suffix,nil)
+        r.Header.Set("Origin","http://127.0.0.1:1234")
+        w:=httptest.NewRecorder();handler.ServeHTTP(w,r)
+        if w.Code!=404{t.Fatal("unauthorized media accepted")}
     }
 }

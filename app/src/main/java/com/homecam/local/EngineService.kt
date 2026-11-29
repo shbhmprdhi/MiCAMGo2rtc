@@ -31,7 +31,7 @@ class EngineService : Service() {
     sealed interface State {
         data object Stopped : State
         data object Starting : State
-        data class Ready(val root: String, val socket: String, val base: String) : State
+        class Ready(val root: String, val socket: String, val base: String, val mediaTicket: String) : State
         data class Retrying(val attempt: Int) : State
         data object Failed : State
     }
@@ -128,13 +128,13 @@ class EngineService : Service() {
         while (active && !Thread.currentThread().isInterrupted) {
             var readyAt = 0L
             try {
-                val (child, endpoint, socket, base) = launch()
+                val (child, endpoint, socket, base, mediaTicket) = launch()
                 awaitReady(child, endpoint, socket, base)
                 if (!active) break
                 readyAt = SystemClock.elapsedRealtime()
                 Diagnostics.add("Local API ready")
                 Log.i("HomeCam", "Engine supervisor ready")
-                emit(State.Ready(endpoint, socket, base), "Local camera engine running")
+                emit(State.Ready(endpoint, socket, base, mediaTicket), "Local camera engine running")
                 // Detect child exits even when no Activity is attached.
                 while (active && !child.waitFor(1, TimeUnit.SECONDS)) { /* interruptible */ }
                 if (active) throw IOException("Engine process exited")
@@ -175,7 +175,7 @@ class EngineService : Service() {
         }
     }
 
-    private data class Launch(val child: Process, val endpoint: String, val socket: String, val base: String)
+    private data class Launch(val child: Process, val endpoint: String, val socket: String, val base: String, val mediaTicket: String)
 
     private fun launch(): Launch {
         val dir = File(noBackupFilesDir, "engine")
@@ -191,6 +191,7 @@ class EngineService : Service() {
         }
         val random = ByteArray(24).also { SecureRandom().nextBytes(it) }
         val base = "/" + random.joinToString("") { String.format(Locale.ROOT, "%02x", it.toInt() and 255) }
+        val mediaTicket = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { String.format(Locale.ROOT, "%02x", it.toInt() and 255) }
         val endpoint = "http://127.0.0.1:" + port + base + "/"
         val socket = File(dir, "ctl-" + base.substring(1, 9) + ".sock")
         socketFile = socket
@@ -206,6 +207,7 @@ class EngineService : Service() {
         builder.directory(dir)
         builder.redirectErrorStream(true)
         builder.environment()["HOMECAM_VAULT_SOCKET"] = vaultPath.absolutePath
+        builder.environment()["HOMECAM_MEDIA_TICKET"] = mediaTicket
         builder.environment()["HOME"] = dir.absolutePath
         builder.environment()["TMPDIR"] = cacheDir.absolutePath
         val child = synchronized(processLock) {
@@ -233,7 +235,7 @@ class EngineService : Service() {
             }
         }.apply { isDaemon = true; start() }
         Log.i("HomeCam", "Encrypted configuration channel ready")
-        return Launch(child, endpoint, socket.absolutePath, base)
+        return Launch(child, endpoint, socket.absolutePath, base, mediaTicket)
     }
 
     private fun awaitReady(child: Process, endpoint: String, socket: String, base: String) {

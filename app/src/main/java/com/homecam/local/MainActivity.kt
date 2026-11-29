@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
                 if (root != state.root || web == null) {
                     releaseWeb()
                     root = state.root
-                    showWeb(EngineControl(state.socket, state.base))
+                    showWeb(EngineControl(state.socket, state.base), state.mediaTicket)
                 }
             }
             EngineService.State.Starting -> showEngineMessage("Starting MiCamGo2RTC…")
@@ -176,14 +176,15 @@ class MainActivity : ComponentActivity() {
         return uri?.toString()?.startsWith(endpoint) == true
     }
 
-    private fun showWeb(control: EngineControl) {
+    private fun showWeb(control: EngineControl, mediaTicket: String) {
         frame = FrameLayout(this)
+        WebView.setWebContentsDebuggingEnabled(false)
         val player = WebView(this)
         web = player
         player.setBackgroundColor(Color.BLACK)
         player.settings.apply {
             javaScriptEnabled = true
-            domStorageEnabled = true
+            domStorageEnabled = false
             mediaPlaybackRequiresUserGesture = false
             allowFileAccess = false
             allowContentAccess = false
@@ -192,7 +193,7 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         val pageRoot = checkNotNull(root)
-        val controlBridge = ControlBridge(player, pageRoot, control, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics)
+        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics)
         if (!controlBridge.install()) {
             releaseWeb()
             loading("Update Android System WebView to use secure local control.")

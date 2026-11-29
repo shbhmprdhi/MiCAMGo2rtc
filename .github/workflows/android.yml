@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Read application and engine versions
         id: versions
         shell: bash
@@ -96,13 +98,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bash scripts/apply-upstream-patches.sh upstream
           cp web/homecam.html web/homecam.js web/session-policy.js upstream/www/
           sed -i "s/@HOMECAM_VERSION@/$HOMECAM_VERSION/g" upstream/www/homecam.html
           mkdir -p app/src/main/assets/player
           cp upstream/www/homecam.html upstream/www/homecam.js upstream/www/session-policy.js upstream/www/video-rtc.js app/src/main/assets/player/
           cp engine/main.go upstream/main.go
           cp engine/vault_channel.go upstream/vault_channel.go
-          bash scripts/apply-upstream-patches.sh upstream
           cp engine/ram_config.go engine/ram_config_test.go engine/stream_names.go upstream/internal/app/
           (cd upstream && go test ./internal/app -run TestHomeCamRAMConfig -v)
           cp engine/control_routes.go engine/control_routes_test.go upstream/internal/api/

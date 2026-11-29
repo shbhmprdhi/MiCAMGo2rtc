@@ -20,6 +20,9 @@ func main() {
     defer config.Close()
     app.Version = engineVersion
     app.Init()
+    api.HomeCamMediaTicket = os.Getenv("HOMECAM_MEDIA_TICKET")
+    _ = os.Unsetenv("HOMECAM_MEDIA_TICKET")
+    if len(api.HomeCamMediaTicket)!=64 {os.Exit(1)}
     api.HomeCamRegisteredStream = func(name string) bool { return streams.Get(name)!=nil }
     api.Init()
     ws.Init()

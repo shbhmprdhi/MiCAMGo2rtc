@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -74,4 +74,20 @@ test('fullscreen fit/fill and zoom preserve aspect and constrain panning',()=>{
     assert.equal(clampZoom(7),5);assert.equal(clampZoom(.1),1);
     assert.equal(clampPan(-800,480),-480);assert.equal(clampPan(200,0),0);
     assert.deepEqual(zoomBounds(0,720,2304,1296,2),{x:0,y:0});
+});
+
+test('only visible feeds decode; navigation and background suspend them',()=>{
+    assert.equal(shouldPlay(true,false,'home',null,'a'),true);
+    assert.equal(shouldPlay(true,false,'home','a','b'),false);
+    assert.equal(shouldPlay(true,false,'home','a','a'),true);
+    assert.equal(shouldPlay(true,false,'settings',null,'a'),false);
+    assert.equal(shouldPlay(true,true,'home',null,'a'),false);
+});
+test('bounded adaptive latency and interval frame counters',()=>{
+    assert.equal(livePlaybackRate(.65),1);
+    assert.equal(livePlaybackRate(1,true),1);
+    assert.ok(livePlaybackRate(1)>1);
+    assert.ok(livePlaybackRate(.1)<1);
+    assert.equal(livePlaybackRate(20),2);
+    assert.deepEqual(frameDelta(300,80,100,10,10000),{frames:200,dropped:70,fps:13});
 });

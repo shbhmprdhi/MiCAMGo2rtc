@@ -92,3 +92,20 @@ export function zoomBounds(viewWidth,viewHeight,videoWidth,videoHeight,zoom,fill
 }
 export function clampZoom(value){return Math.min(5,Math.max(1,Number.isFinite(value)?value:1));}
 export function clampPan(value,limit){return Math.min(limit,Math.max(-limit,Number.isFinite(value)?value:0));}
+
+// Use a conservative live-edge target, reverting toward upstream's ~1s
+// equilibrium on stalls. Never seek across a gap or force a new connection.
+export function livePlaybackRate(gap, relaxed=false){
+    if(!Number.isFinite(gap)||gap<0)return 1;
+    const target=relaxed?1:0.65;
+    if(gap>1.5)return Math.min(2,gap);
+    return Math.max(0.5,Math.min(1.3,1+(gap-target)*1.5));
+}
+export function shouldPlay(active,hidden,page,focused,id){
+    return active&&!hidden&&page==='home'&&(!focused||focused===id);
+}
+export function frameDelta(total,dropped,previousTotal,previousDropped,ms){
+    const frames=Math.max(0,total-previousTotal);
+    const lost=Math.min(frames,Math.max(0,dropped-previousDropped));
+    return {frames,dropped:lost,fps:Math.round((frames-lost)*1000/Math.max(1,ms))};
+}

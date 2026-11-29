@@ -41,7 +41,7 @@ Targets are not measured results. Benchmark on the actual phone and cameras, inc
 
 ## 2. Architecture
 
-### Current implementation — v0.2.0-alpha13
+### Current implementation — v0.2.0-alpha14
 
 ~~~mermaid
 flowchart TD
@@ -188,3 +188,7 @@ MJSXJ18CM has physical pan/tilt and digital zoom. Exact firmware motor compatibi
 ### Alpha13 — PTZ visibility and private route fix
 
 Alpha12 [CI passed](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46244740531), but user reported no D-pad. Found missing motor route in the engine runtime allow_paths (the Kotlin allowlist alone was insufficient). Registry-time candidate was also an unreliable UI gate; the exact reason for the absent D-pad on the device is not confirmed. Always show the translucent D-pad in fullscreen while controls are visible, disabled until a read-only Unix GET confirms the actual active producer supports our standard MISS command implementation. No movement on capability checks; at most three checks on transient inactive status. Unsupported/unavailable states are visible and sanitized logs record capability and movement result. Engine readiness tests check private route acceptance (invalid GET must return 400) and TCP denial (404). Existing POST validation, rate limiting, single-step and no-cloud policy retained. A ready status is not physical proof of PTZ; user must test. Alpha13 CI pending.
+
+### Alpha14 — visible-only playback and security hardening
+
+Alpha13 physical baseline: user confirmed both SD home feeds, 2K fullscreen subtype 3, audible WebRTC audio and physical PTZ. SD first frames 3.166–3.414 s, 2K fullscreen 3.660–3.674 s, MSE buffer ~0.9–1.0 s. High dropped-frame counts appeared both while hidden and after reopening. Alpha14 releases hidden players (including on Settings/Cameras), restarts them when visible; this is NOT warm producer retention. Return home may require the usual LAN handshake. Adaptive MSE rate targets ~650 ms, relaxes toward 1 s on repeated waiting after first frame, no forced seek beyond upstream behavior. Measured FPS/drop counts now per interval, FPS excludes dropped frames. No claim of faster first frame or actual glass-to-glass latency yet. The media WebSocket now requires an independent random 256-bit per-engine ticket transferred only through the origin/main-frame restricted bridge, checked in constant time and stripped before upstream dispatch. It remains a loopback HTTP bearer capability, not a Unix media channel. Disable WebView debug/DOM storage, avoid persistent checkout credentials, ignore common private key/APK files. Current source review found no committed keystore/token files; this is not a complete history scan, dependency audit or penetration test. Keep secrets in existing GitHub secret and Android vault; do not change signing identity. Further priorities: full dependency/advisory and history secret scan, pin CI actions, isolate signing job, bound WS input and validate signaling, private native media, codec/first packet/keyframe instrumentation, warm producer without decode, quality preference persistence. CI/physical regression pending.

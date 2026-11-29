@@ -1,4 +1,5 @@
-• Fix missing private PTZ endpoint allowlist.
-• Show fullscreen D-pad even while motor support is being checked.
-• Detect motor capability from the active camera connection, with visible unavailable/unsupported status and diagnostic logs.
-• No extra camera connection or cloud request; one movement step per tap.
+• Suspend hidden camera decoders in fullscreen and settings; resume on return.
+• Experimental adaptive MSE buffering (~650 ms target, relaxes on repeated stalls).
+• Correct interval frame/drop and displayed FPS diagnostics.
+• Stronger per-engine media authorization; disable WebView debugging and local storage.
+• Existing verified audio, PTZ, signing and encrypted account configuration retained.
