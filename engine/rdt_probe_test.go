@@ -1,5 +1,5 @@
 package miss
-import("encoding/binary";"testing";"time";"io")
+import("encoding/binary";"testing";"time";"io";"context";"bytes";"os")
 func TestHomeCamRDTIndex(t *testing.T){
     now:=time.Unix(1800000000,0)
     b:=make([]byte,4)
@@ -69,4 +69,43 @@ func TestHomeCamRDTIndexLength(t *testing.T){
     for _,n:=range []uint32{1,2,7,rdtIndexLimit,rdtIndexLimit+1,^uint32(0)}{
         if _,e:=homeCamRDTIndexLength(n);e==nil{t.Fatal("invalid length accepted",n)}
     }
+}
+
+func TestHomeCamRDTFileEnvelope(t *testing.T){
+    body:=append(rdtTestBox("ftyp",[]byte("iso50000")),rdtTestBox("moov",[]byte{1,2,3,4})...)
+    body=append(body,rdtTestBox("mdat",bytes.Repeat([]byte{42},4000))...)
+    run:=func(declared int,raw []byte,split bool)([]byte,error){
+        h:=binary.LittleEndian.AppendUint32(nil,rdtFileCommand)
+        h=binary.LittleEndian.AppendUint32(h,uint32(declared))
+        var chunks [][]byte
+        if split{chunks=[][]byte{append(h,raw[:len(raw)-4]...),raw[len(raw)-4:]}}else{chunks=[][]byte{append(h,raw...)}}
+        p:=&HomeCamRDT{}
+        got,_,e:=p.readFile(func(time.Time)([]byte,error){
+            if len(chunks)==0{return nil,os.ErrDeadlineExceeded}
+            b:=chunks[0];chunks=chunks[1:];return b,nil
+        },time.Now().Add(time.Minute),context.Background())
+        return got,e
+    }
+    prefixed:=append(make([]byte,4),body...)
+    for _,split:=range []bool{false,true}{
+        for _,v:=range []struct{declared int;raw []byte}{
+            {len(body),body},{len(body),prefixed},{len(prefixed),prefixed},
+            {len(body),append(append([]byte(nil),body...),0,0,0,0)},
+        }{
+            got,e:=run(v.declared,v.raw,split)
+            if e!=nil||!bytes.Equal(got,body){t.Fatalf("declared %d raw %d split %v: %v",v.declared,len(v.raw),split,e)}
+        }
+    }
+    bad:=append([]byte{1,0,0,0},body...)
+    if _,e:=run(len(body),bad,false);e==nil{t.Fatal("nonzero prefix accepted")}
+    bad=append(append([]byte(nil),body...),1,2,3,4)
+    if _,e:=run(len(body),bad,false);e==nil{t.Fatal("arbitrary suffix accepted")}
+    if _,e:=run(len(body),body[:len(body)-4],false);e==nil{t.Fatal("short file accepted")}
+    if _,e:=run(len(body),append(append([]byte(nil),body...),0,0,0,0,0),false);e==nil{t.Fatal("oversize accepted")}
+}
+func TestHomeCamRDTMP4EOF(t *testing.T){
+    b:=append(rdtTestBox("ftyp",[]byte("iso50000")),rdtTestBox("moov",[]byte{1})...)
+    b=append(b,0,0,0,0,'m','d','a','t',1,2,3)
+    if _,_,e:=checkedHomeCamMP4(b,"declared-length");e!=nil{t.Fatal(e)}
+    if _,_,e:=checkedHomeCamMP4(b,"idle-unverified");e==nil{t.Fatal("idle EOF-sized box accepted")}
 }

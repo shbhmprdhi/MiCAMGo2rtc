@@ -81,6 +81,11 @@ func apiHomeCamRDT(w http.ResponseWriter,r *http.Request){
     defer func(){
         s:=p.Stats()
         fmt.Printf("homecam_rdt_wire frames %d rdt %d wirebytes %d messages %d variants %d skipped %d expected %d received %d file-expected %d file-received %d\n",s.Wire.Frames,s.Wire.RDTFrames,s.Wire.RDTBytes,s.Wire.Messages,s.Wire.HeaderVariants,s.Skipped,s.Expected,s.Received,s.FileExpected,s.FileReceived)
+        if s.FileReceived>0{
+            f:=s.Shape
+            last:=f.Last;if last==""{last="none"}
+            fmt.Printf("homecam_rdt_file prefix %d boxes %d parsed %d size %d last %s moov %t mdat %t eof %t\n",f.Prefix,f.Boxes,f.Parsed,f.BoxSize,last,f.Moov,f.Mdat,f.EOFBox)
+        }
     }()
     started:=time.Now()
     clips,err:=p.Index(ctx)
@@ -131,7 +136,13 @@ func rdtReason(err error)string{
     case "rdt index excess":return "index-excess"
     case "rdt file excess":return "file-excess"
     case "rdt index format":return "index-format"
-    case "rdt missing MP4 header","rdt invalid MP4 size","rdt invalid ftyp","rdt missing MP4 boxes":return "mp4-format"
+    case "rdt missing MP4 header":return "mp4-header"
+    case "rdt MP4 prefix":return "mp4-prefix"
+    case "rdt MP4 envelope":return "mp4-envelope"
+    case "rdt invalid MP4 size","rdt MP4 zero size":return "mp4-size"
+    case "rdt MP4 box exceeds file":return "mp4-truncated"
+    case "rdt invalid ftyp":return "mp4-ftyp"
+    case "rdt missing MP4 boxes":return "mp4-boxes"
     }
     stage,_:=sessionFailure(err)
     switch stage{case "key-material","transport","auth-write","auth-read","auth-unknown","auth-rejected":return stage}
