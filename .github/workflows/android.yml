@@ -156,11 +156,6 @@ jobs:
           fi
           echo "APK=$APK" >> "$GITHUB_ENV"
           echo "TRUSTED_UPDATE=$TRUSTED_UPDATE" >> "$GITHUB_ENV"
-          if [ "$TRUSTED_UPDATE" = true ]; then
-            echo "ARTIFACT_NAME=HomeCam-Android-Update" >> "$GITHUB_ENV"
-          else
-            echo "ARTIFACT_NAME=HomeCam-CI-Only-Debug" >> "$GITHUB_ENV"
-          fi
       - name: Verify APK and signature
         run: |
           unzip -l "$APK" | grep 'lib/arm64-v8a/libgo2rtc.so'
@@ -197,9 +192,11 @@ jobs:
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
           script: bash scripts/upgrade-android.sh && bash scripts/smoke-android.sh && bash scripts/test-android.sh
-      - uses: actions/upload-artifact@v4
+      - name: Publish signed user update only
+        if: env.TRUSTED_UPDATE == 'true'
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.ARTIFACT_NAME }}
+          name: HomeCam-Android-Update
           path: |
             HomeCam-v*.apk
             SHA256SUMS.txt
