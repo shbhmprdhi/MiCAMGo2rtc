@@ -39,7 +39,7 @@ First usable UI under 500 ms; warm first video frame under 500 ms; prepared cold
 
 ## 2. Current status and evidence
 
-**Snapshot: 29 November 2026.** Source version is 0.2.0-alpha16 (code 26); latest published and fully CI-validated release at the time of this update is [Alpha15](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-25) ([CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46250211440)). [Alpha16 code](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/acecd2312f6adbd6bf5b3225d9fbb469a98695ad) has passed compilation, dependency audit step and signing; emulator and release publication were still running when checked ([CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46251843038)). Check live status rather than assuming this snapshot is current.
+**Snapshot: 29 November 2026.** Source version is 0.2.0-alpha16 (code 26); latest published and fully CI-validated release is [Alpha16](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-26) ([CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46251843038), [code](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/acecd2312f6adbd6bf5b3225d9fbb469a98695ad)). The full build and publication passed; physical playback validation is pending. [Alpha15](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-25) is the prior physically tested native benchmark baseline. Check live status rather than assuming this snapshot is current.
 
 | Capability | Evidence / state |
 | --- | --- |
@@ -57,7 +57,7 @@ First usable UI under 500 ms; warm first video frame under 500 ms; prepared cold
 | Persisted playback hints | Alpha15 implemented/CI validated; preference reuse needs targeted test |
 | 20 s warm connection leases without decoding | Alpha15 implemented; logs show reconnects, benefit not yet proven. Alpha16 logs lease status and attempts native handoff retention |
 | Native private Media3/MediaCodec 2K video | Alpha15 physically confirmed on both cameras; opt-in benchmark, not normal playback |
-| Keyframe retention during codec probe | Alpha16 experimental, CI/device results pending |
+| Keyframe retention during codec probe | Alpha16 CI passed, physical results pending |
 | Dependency vulnerability analysis | Alpha15 reports completed; findings not yet remediated |
 | Compose/native feature parity, removal of media TCP | Pending |
 
@@ -149,7 +149,7 @@ No router port-forwarding or public exposure. Remote relay, cloud recording/play
 
 Current tracked tree review found no visible committed keystore/private key/plaintext camera config files; **not a full history secret scan or penetration test**. GitHub Actions pinned to commit SHAs, checkout credentials not persisted, build step has no signing secret; signing step still shares the job (future separate trusted signing job). Monthly grouped Dependabot configuration added; account/repository security settings not verified.
 
-Alpha15 CI dependency audit: OSV scan completed with **one Maven advisory match**; both Go binary scans returned exit code 3 (findings reported). Actual advisory IDs and reachability require triage. Alpha16 CI logs print advisory IDs and Go scanner summaries. Audit report-only; no claim of vulnerability-free software. Inspect Security-Audit artifact (14-day retention). Go stripped binary reachability may be incomplete; build/plugin dependencies and history scan separate. Review and fix applicable vulnerabilities, then establish a release gate.
+Alpha15 CI dependency audit: OSV scan completed with **one Maven advisory match**; both Go binary scans returned exit code 3 (findings reported). Actual advisory IDs and reachability require triage. Alpha16 audit again matched one Maven advisory: com.google.guava:guava 33.3.1-android, GHSA-xxph-c9ww-hj94. Both Go binary scans again returned 3, with multiple findings (see CI logs and full Security-Audit artifact). These are scanner matches, not established exploitable paths. Audit report-only; no claim of vulnerability-free software. Inspect Security-Audit artifact (14-day retention). Go stripped binary reachability may be incomplete; build/plugin dependencies and history scan separate. Review and fix applicable vulnerabilities, then establish a release gate.
 
 Maintainer checklist: enable account 2FA/passkey, secret scanning/push protection and Dependabot alerts where available, protect trusted branches against unauthorized writes/force-push/deletion, review workflow changes, retain offline signing backup, scan history, test cross-app access, bound signaling/WS inputs and finish native media isolation. Never rotate the APK signing key casually; it determines update continuity.
 
@@ -203,7 +203,7 @@ The original roadmap covered platform/security foundations (Phase 1), measured p
 | Priority | Work | State |
 | --- | --- | --- |
 | P0 | One-time login, automatic cameras, independent SD/2K, audio, PTZ, fullscreen, signed updates | Physically demonstrated core; edge cases still need tests |
-| P0 | Resolve Alpha16 validation; compare replay hit/miss and first frames | In progress |
+| P0 | Physically validate Alpha16; compare replay hit/miss and first frames | In progress |
 | P0 security | Triage actual OSV/Go findings, fix reachable issues, history/secret checks | Pending remediation |
 | P1 | Persist successful profiles, warm connections, packet/keyframe timings, native benchmark, dependency audit | Implementations landed Alpha15; native hardware verified; warm gain, audit remediation and full benchmark pending |
 | P1 | Reduce keyframe wait: preserve initial GOP, if needed bounded rolling encoded GOP + clearly marked stale poster; no indefinite stream | Alpha16 initial replay only; rolling buffer pending |
