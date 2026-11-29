@@ -44,6 +44,9 @@ public class DiagnosticsTest {
         Diagnostics.setVerbose(false);
         Diagnostics.engine("homecam_rdt index-failed clips 0 index 35000 ms bytes 0 file 0 ms mode none reason timeout");
         Diagnostics.engine("homecam_rdt index-failed clips 0 index 35000 ms bytes 0 file 0 ms mode none reason privateToken");
+        Diagnostics.engine("homecam_rdt_wire frames 3 rdt 2 wirebytes 120 messages 1 variants 1 skipped 0 expected 100 received 60");
+        Diagnostics.engine("homecam_rdt_wire frames 3 rdt 2 wirebytes 120 messages 1 variants 1 skipped 0 expected 100 received 60 privateToken");
+        if(!Diagnostics.snapshot().contains("RDT wire frames 3"))throw new AssertionError("RDT wire log missing");
         if(!Diagnostics.snapshot().contains("RDT index-failed")||Diagnostics.snapshot().contains("privateToken"))throw new AssertionError("RDT log allowlist");
         Diagnostics.engine("homecam_session_detail C2 A2 age 150 min accepted none none 50 ms");
         if(!Diagnostics.sessionSnapshot().contains("age 150 min accepted")||Diagnostics.snapshot().contains("age 150 min accepted"))throw new AssertionError("History independent of verbose");

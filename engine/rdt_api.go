@@ -78,6 +78,10 @@ func apiHomeCamRDT(w http.ResponseWriter,r *http.Request){
     if err!=nil{result.Reason=rdtReason(err);rdtReport(w,result);return}
     defer producer.Stop()
     p:=producer.(*rdtProbeProducer).p
+    defer func(){
+        s:=p.Stats()
+        fmt.Printf("homecam_rdt_wire frames %d rdt %d wirebytes %d messages %d variants %d skipped %d expected %d received %d\n",s.Wire.Frames,s.Wire.RDTFrames,s.Wire.RDTBytes,s.Wire.Messages,s.Wire.HeaderVariants,s.Skipped,s.Expected,s.Received)
+    }()
     started:=time.Now()
     clips,err:=p.Index(ctx)
     result.IndexMS=time.Since(started).Milliseconds()
@@ -117,7 +121,15 @@ func rdtReason(err error)string{
     switch err.Error(){
     case "rdt truncated frame","rdt truncated payload","rdt partial MP4 box","rdt partial MP4 size":return "truncated"
     case "rdt message limit","rdt buffer limit","rdt index size","rdt file limit","rdt request limit":return "limit"
-    case "rdt invalid TCP frame","rdt invalid frame","rdt invalid data","rdt short command","rdt encrypted chunk too short","rdt short index header","rdt short file header","rdt index excess","rdt file excess":return "framing"
+    case "rdt invalid TCP frame":return "tcp-frame"
+    case "rdt invalid frame":return "cs2-frame"
+    case "rdt invalid data":return "cs2-data"
+    case "rdt short command":return "short-command"
+    case "rdt encrypted chunk too short":return "short-encrypted"
+    case "rdt short index header":return "short-index"
+    case "rdt short file header":return "short-file"
+    case "rdt index excess":return "index-excess"
+    case "rdt file excess":return "file-excess"
     case "rdt index format":return "index-format"
     case "rdt missing MP4 header","rdt invalid MP4 size","rdt invalid ftyp","rdt missing MP4 boxes":return "mp4-format"
     }

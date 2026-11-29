@@ -27,7 +27,14 @@ type HomeCamRDT struct{
     conn *cs2.HomeCamRDTConn
     key []byte
     cancelStop func()bool
+    skipped, expected, received int
 }
+type HomeCamRDTStats struct{
+    Wire cs2.HomeCamRDTWireStats
+    Skipped, Expected, Received int
+}
+func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{p.conn.WireStats(),p.skipped,p.expected,p.received}}
+var errRDTShortEncrypted=errors.New("rdt encrypted chunk too short")
 
 type HomeCamRDTClip struct{Start uint32; Duration uint32}
 
@@ -65,7 +72,7 @@ func(p *HomeCamRDT) send(cmd uint32,payload []byte)error{
 func(p *HomeCamRDT) chunk(ctx context.Context,until time.Time)([]byte,error){
     b,err:=p.conn.ReadRDT(ctx,until)
     if err!=nil{return nil,err}
-    if len(b)<8{return nil,errors.New("rdt encrypted chunk too short")}
+    if len(b)<8{return nil,errRDTShortEncrypted}
     return crypto.Decode(b,p.key)
 }
 
@@ -78,15 +85,21 @@ func(p *HomeCamRDT) Index(ctx context.Context)([]HomeCamRDTClip,error){
     want:=0
     for {
         b,err:=p.chunk(ctx,until)
-        if err!=nil{return nil,err}
+        if err!=nil{
+            if want==0&&errors.Is(err,errRDTShortEncrypted){p.skipped++;continue}
+            return nil,err
+        }
         if want==0{
-            if len(b)<8{return nil,errors.New("rdt short index header")}
-            if binary.LittleEndian.Uint32(b)!=rdtIndexCommand{continue}
+            // Complete short/unrelated messages before the index header are
+            // not a catalogue. The reference skips them while awaiting cmd 6.
+            if len(b)<8||binary.LittleEndian.Uint32(b)!=rdtIndexCommand{p.skipped++;continue}
             want=int(binary.LittleEndian.Uint32(b[4:]))
+            p.expected=want
             if want<4||want>rdtIndexLimit{return nil,errors.New("rdt index size")}
             b=b[8:]
         }
-        if len(data)+len(b)>want{return nil,errors.New("rdt index excess")}
+        p.received=len(data)+len(b)
+        if p.received>want{return nil,errors.New("rdt index excess")}
         data=append(data,b...)
         if len(data)==want{return parseHomeCamRDTIndex(data,time.Now())}
     }

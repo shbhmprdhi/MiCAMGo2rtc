@@ -16,5 +16,5 @@ func TestHomeCamRDTSample(t *testing.T){
 }
 
 func TestHomeCamRDTReason(t *testing.T){
-    if rdtReason(errors.New("rdt invalid frame"))!="framing"||rdtReason(context.DeadlineExceeded)!="timeout"||rdtReason(errors.New("privateToken"))!="other"{t.Fatal("unsafe result category")}
+    if rdtReason(errors.New("rdt invalid frame"))!="cs2-frame"||rdtReason(context.DeadlineExceeded)!="timeout"||rdtReason(errors.New("privateToken"))!="other"{t.Fatal("unsafe result category")}
 }
