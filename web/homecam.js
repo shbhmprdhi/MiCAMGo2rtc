@@ -256,9 +256,18 @@ class CameraSession {
     async sampleProtocol(){
         if(!protocolDebug||!this.player||!this.currentSource)return;
         const player=this.player,source=this.currentSource;
-        let info={protocol:"unavailable",scope:"unknown",model:"unknown"};
-        try{const r=await controlFetch("homecam/protocol",{src:source});if(r.ok)info=await r.json();}catch{}
-        if(protocolDebug&&this.player===player&&this.currentSource===source)nativeCall("protocol-event",{camera:"C"+this.number,protocol:info.protocol,scope:info.scope,model:info.model}).catch(()=>{});
+        let info={protocol:"unavailable",scope:"unknown",model:"unknown"},status="local-error";
+        for(let attempt=0;attempt<3;attempt++){
+            if(!protocolDebug||this.player!==player||this.currentSource!==source)return;
+            try{
+                const r=await controlFetch("homecam/protocol",{src:source});
+                status=[200,400,404,409,503].includes(r.status)?String(r.status):"other";
+                if(r.ok){info=await r.json();break;}
+                if(r.status!==409||attempt===2)break;
+                await sleep(200);
+            }catch{status="local-error";break;}
+        }
+        if(protocolDebug&&this.player===player&&this.currentSource===source)nativeCall("protocol-event",{camera:"C"+this.number,protocol:info.protocol,scope:info.scope,model:info.model,status}).catch(()=>{});
     }
     async sample(p,quality){
         const now=performance.now(),elapsed=now-this.lastSample;
