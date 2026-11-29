@@ -110,12 +110,14 @@ class CameraSession {
         this.prepare=el('button','primary','Restore connection');this.prepare.onclick=()=>prepareCamera(this);
         this.retry=el('button',null,'Retry');this.retry.onclick=()=>{this.resetPlan();this.recheck();};
         this.audio=el('button','audio-toggle','Unmute');this.audio.onclick=()=>{this.toggleAudio();if(this.expanded)this.showControls();};
-        this.full=el('button',null,'Fullscreen');this.full.onclick=()=>this.fullscreen();
+        this.full=el('button','expand-control','Fullscreen');this.full.onclick=()=>this.fullscreen();
         this.fitButton=el('button',null,'Fill');this.fitButton.hidden=true;this.fitButton.onclick=()=>{this.fill=!this.fill;this.fitButton.textContent=this.fill?'Fit':'Fill';this.resetZoom();this.showControls();};
         this.resetButton=el('button',null,'Reset zoom');this.resetButton.hidden=true;this.resetButton.onclick=()=>{this.resetZoom();this.showControls();};
         this.nativeButton=el('button',null,'Native test');this.nativeButton.hidden=true;this.nativeButton.onclick=()=>this.nativeTest();
         actions.append(this.prepare,this.retry,this.audio,this.fitButton,this.resetButton,this.nativeButton,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
+        this.view.setAttribute('role','button');this.view.setAttribute('tabindex','0');this.view.setAttribute('aria-label','Open '+card.name+' fullscreen');
         this.view.onclick=()=>{if(!this.expanded)this.fullscreen();};
+        this.view.addEventListener('keydown',e=>{if(!this.expanded&&(e.key==='Enter'||e.key===' ')){e.preventDefault();this.fullscreen();}});
         this.view.addEventListener('pointerdown',e=>this.pointerDown(e));
         this.view.addEventListener('pointermove',e=>this.pointerMove(e));
         this.view.addEventListener('pointerup',e=>this.pointerEnd(e,false));
@@ -126,7 +128,7 @@ class CameraSession {
     trace(message){event("Playback C"+this.number+" "+(this.expanded?"full":"home")+" "+message);}
     setStatus(text,live=false,overlay=text){
         this.state.textContent=text;this.state.classList.toggle('live',live);
-        this.overlay.textContent=overlay;this.overlay.hidden=live;
+        this.overlay.textContent=overlay;this.overlay.hidden=live;this.overlay.classList.toggle('offline',/unavailable|paused|restore|offline/i.test(text+' '+overlay));
         this.audio.hidden=!live;this.full.hidden=!live&&!this.expanded;
         this.updateMotorControls(live);
         if(this.expanded&&!live)this.showControls();
@@ -223,7 +225,7 @@ class CameraSession {
         const quality=v.getVideoPlaybackQuality?.();
         if(this.first!==null){
             if(verbosePlayback&&performance.now()-this.lastSample>=10000)this.sample(p,quality);
-            this.stats.textContent=(v.videoWidth?v.videoWidth+'×'+v.videoHeight:'Video')+' · Local';
+            this.stats.textContent=(v.videoWidth?(v.videoWidth>=2304&&v.videoHeight>=1296?'2K · ':v.videoWidth<=640?'SD · ':'')+v.videoWidth+'×'+v.videoHeight:'Video')+' · Local';
             if(!this.plan.locked&&!this.probeObserved&&v.videoWidth>0&&v.videoHeight>0&&performance.now()-this.first>=(this.expanded?2000:0)){
                 this.probeObserved=true;
                 const profile=this.plan.source.endsWith('_q3')?'3':this.plan.source.endsWith('_qauto')?'auto':this.plan.source.endsWith('_sd')?'sd':'hd';
@@ -492,7 +494,7 @@ function exitFullscreen(){
     window.scrollTo(0,previousScroll);
     return true;
 }
-window.homecamBack=()=>exitFullscreen();
+window.homecamBack=()=>{if(exitFullscreen())return true;if(page==='settings'){showPage('home');return true;}return false;};
 window.homecamNativeClosed=()=>{nativeTesting=false;for(const s of sessions.values())if(s.eligible())s.start();};
 window.addEventListener('resize',()=>{if(focused)focused.applyZoom();});
 function renderCards(cards){
@@ -507,11 +509,11 @@ function renderCards(cards){
     $('empty').hidden=safe.length>0;
     $('emptyMessage').textContent='No cameras found yet. Sign in to sync your Xiaomi cameras.';
     $('add').hidden=false;$('reload').hidden=true;
-    $('connection').textContent=safe.length+' cameras · Local';
-    $('nav').hidden=!safe.length;
-    $('devices').replaceChildren(...safe.map(card=>{
-        const row=el('div','deviceRow');row.append(el('strong',null,card.name),el('p','muted',card.model||'Xiaomi camera'));return row;
-    }));
+    $('connection').textContent=safe.length+' '+(safe.length===1?'camera':'cameras')+' · Local';
+    $('devices').replaceChildren(...(safe.length?safe.map(card=>{
+        const row=el('div','deviceRow'),info=el('div');info.append(el('strong',null,card.name),el('p','muted',card.model||'Xiaomi camera'));
+        row.append(info,el('span','deviceStatus'+(card.ready?' ready':''),card.ready?'Prepared':'Needs renewal'));return row;
+    }):[el('p','muted','No cameras registered yet.')]));
 
 }
 let refreshing=false;
@@ -524,11 +526,10 @@ async function refreshCards(){
 
 function showPage(next){
     if(focused&&next!=='home')exitFullscreen();
-    page=next;$('home').hidden=next!=='home';$('cameraList').hidden=next!=='cameras';$('setup').hidden=next!=='settings';
-    for(const [id,name] of [['navHome','home'],['navCameras','cameras'],['navSettings','settings']]) {
-        if(next===name)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');
-    }
-    $('intro').hidden=!firstLogin;$('setupTitle').hidden=firstLogin;$('advanced').hidden=firstLogin;
+    if(next!=='home'&&next!=='settings')return;
+    page=next;$('home').hidden=next!=='home';$('setup').hidden=next!=='settings';
+    $('settings').hidden=next==='settings';$('backHome').hidden=next==='home';$('brandmark').hidden=next==='settings';
+    $('intro').hidden=!firstLogin;
     for(const s of sessions.values()) {if(s.eligible())s.start();else s.suspend();}
     window.scrollTo(0,0);
 }
@@ -537,7 +538,7 @@ async function refreshAccounts(){
     try{
         const ids=await(await api('xiaomi')).json();
         $('accounts').replaceChildren(...ids.map((id,i)=>new Option('Saved account '+(i+1),id)));
-        $('login').hidden=ids.length>0;$('signedIn').hidden=ids.length===0;$('discover').hidden=ids.length===0;accountsLoaded=true;
+        $('login').hidden=ids.length>0;$('signedIn').hidden=ids.length===0;$('discover').hidden=ids.length===0;$('sync').hidden=ids.length===0;accountsLoaded=true;
         firstLogin=ids.length===0;
         return ids;
     }catch(e){setupStatus(e.message);return [];}
@@ -547,7 +548,7 @@ async function openSetup(){
     showPage('settings');
     if(!accountsLoaded)await refreshAccounts();
     try{await getPrefs();$('region').value=prefs.region;$('auto').checked=firstLogin||prefs.auto;}catch{}
-    $('intro').hidden=!firstLogin;$('setupTitle').hidden=firstLogin;$('advanced').hidden=firstLogin;
+    $('intro').hidden=!firstLogin;
 }
 async function resumeOnboarding(){
     if(onboardingAttempted)return;onboardingAttempted=true;
@@ -560,9 +561,7 @@ async function resumeOnboarding(){
     }
 }
 $('settings').onclick=openSetup;
-$('navSettings').onclick=openSetup;
-$('navHome').onclick=()=>showPage('home');
-$('navCameras').onclick=()=>showPage('cameras');
+$('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=refreshCards;
 $('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
@@ -633,14 +632,14 @@ async function syncAll(waitFirst=false){
         }catch{skipped++;}
     }
     if(!saved&&!sessions.size)throw new Error('No compatible cameras with a local address found. Check region and Wi-Fi.');
-    firstLogin=false;$('nav').hidden=false;showPage('home');
+    firstLogin=false;showPage('home');
     setupStatus(saved+' cameras synced'+(skipped?' · '+skipped+' unavailable':''));
     await renewAll(true);
     setupStatus('');
 }
 async function syncRequested(){
     if(cloudBusy)return;cloudBusy=true;
-    try{if(page==='cameras'){await getPrefs();$('region').value=prefs.region;}else await getPrefs(true);if(!accountsLoaded)await refreshAccounts();await syncAll();}
+    try{await getPrefs(true);if(!accountsLoaded)await refreshAccounts();await syncAll();}
     catch(e){setupStatus(e.message);if(!sessions.size)showPage('settings');}
     finally{cloudBusy=false;}
 }

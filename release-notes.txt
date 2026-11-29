@@ -1,4 +1,5 @@
-• Preserve recent keyframes consumed during camera codec discovery instead of unnecessarily waiting for the next one.
-• Bounded RAM-only startup replay, with hit/miss diagnostics and existing fallback.
-• Warm connection handoff for native video test and diagnostic status for warm leases.
-• Expose dependency advisory identifiers and Go scan summaries for triage.
+• Redesigned video-first home dashboard with only Home and Settings navigation.
+• New grouped Settings for cameras, account, playback, diagnostics and updates.
+• New adaptive launcher icon, themed icon, Android splash and native loading/recovery shell.
+• Consistent system light/dark design and refreshed fullscreen overlays.
+• Preserve Alpha16 sub-second startup optimization, local audio/PTZ, zoom and signed updates.

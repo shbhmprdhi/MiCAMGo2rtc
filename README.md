@@ -39,7 +39,7 @@ First usable UI under 500 ms; warm first video frame under 500 ms; prepared cold
 
 ## 2. Current status and evidence
 
-**Snapshot: 29 November 2026.** Source version is 0.2.0-alpha16 (code 26); latest published and fully CI-validated release is [Alpha16](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-26) ([CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46251843038), [code](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/acecd2312f6adbd6bf5b3225d9fbb469a98695ad)). The full build and publication passed; physical playback validation is pending. [Alpha15](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-25) is the prior physically tested native benchmark baseline. Check live status rather than assuming this snapshot is current.
+**Snapshot: 29 November 2026.** Source version is 0.2.0-alpha17 (code 27); latest published and fully CI-validated release is [Alpha16](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-26) ([CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46251843038), [code](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/acecd2312f6adbd6bf5b3225d9fbb469a98695ad)). The full build and publication passed; Alpha16 physical logs verify startup replay and sub-second fresh playback. Alpha17 is a presentation-only overhaul pending CI/device testing. [Alpha15](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-25) is the prior physically tested native benchmark baseline. Check live status rather than assuming this snapshot is current.
 
 | Capability | Evidence / state |
 | --- | --- |
@@ -57,7 +57,7 @@ First usable UI under 500 ms; warm first video frame under 500 ms; prepared cold
 | Persisted playback hints | Alpha15 implemented/CI validated; preference reuse needs targeted test |
 | 20 s warm connection leases without decoding | Alpha15 implemented; logs show reconnects, benefit not yet proven. Alpha16 logs lease status and attempts native handoff retention |
 | Native private Media3/MediaCodec 2K video | Alpha15 physically confirmed on both cameras; opt-in benchmark, not normal playback |
-| Keyframe retention during codec probe | Alpha16 CI passed, physical results pending |
+| Keyframe retention during codec probe | Alpha16 CI and physical results: six fresh connections, six replay hits; sub-second SD and 2K |
 | Dependency vulnerability analysis | Alpha15 reports completed; findings not yet remediated |
 | Compose/native feature parity, removal of media TCP | Pending |
 
@@ -74,6 +74,10 @@ All first-frame values below are from player start, not total Activity launch. S
 | Alpha15 2K MSE fullscreen (usual keyframe wait) | 3659 / 3764 ms |
 | Alpha15 native 2K, both cameras | 3668 / 3702 ms |
 | Alpha15 early keyframe MSE | 643 ms (single best observation) |
+| Alpha16 cold SD home | 289 / 461 ms |
+| Alpha16 fresh 2K fullscreen MSE | 594 / 360 ms |
+| Alpha16 warm native 2K handoff | 1109 / 898 ms |
+| Alpha16 warm MSE return after native | 1849 / 953 ms |
 
 Alpha15 engine milestones: connect 91–184 ms, first post-probe packet 201–505 ms, typical first post-probe keyframe 2261–3520 ms. Native decoder hardware flag true on both tests; initialization 93–97 ms. One keyframe arrived at 472 ms and the first MSE frame rendered at 643 ms. Keyframe availability, rather than decoder initialization, dominates measured cold startup. Engine and player clocks have different start points; comparisons are approximate. No controlled glass-to-glass latency measurement yet.
 
@@ -81,7 +85,7 @@ Alpha13 MSE buffered duration was ~0.9–1 s; this is not total live latency. Ve
 
 ### Latest experiment: Alpha16
 
-The pinned MISS codec probe reads initial media before attaching consumers. It may discard a usable initial keyframe, forcing a wait for the next GOP. No verified force-IDR command exists in the pinned implementation; do not invent one. Alpha16 retains a contiguous run beginning at a recognized random-access frame, including subsequent packets in order, at most 4 MiB, 64 packets and 750 ms per producer, RAM-only, one-shot. Stale/overflow data is discarded as a whole. Safe fallback is normal streaming. Diagnostics record replay hit/miss and packet count; first-packet timing now includes replay delivery. This is a hypothesis-driven improvement, not a claim of consistent sub-second starts. Warm lease status and native handoff are also instrumented.
+The pinned MISS codec probe reads initial media before attaching consumers. It may discard a usable initial keyframe, forcing a wait for the next GOP. No verified force-IDR command exists in the pinned implementation; do not invent one. Alpha16 retains a contiguous run beginning at a recognized random-access frame, including subsequent packets in order, at most 4 MiB, 64 packets and 750 ms per producer, RAM-only, one-shot. Stale/overflow data is discarded as a whole. Safe fallback is normal streaming. Diagnostics record replay hit/miss and packet count; first-packet timing now includes replay delivery. Physical Alpha16 logs show six fresh producers each replaying one packet, first fresh SD frames 289/461 ms and 2K fullscreen 594/360 ms. Warm reattachment can still wait for the next keyframe; no guarantee of consistently sub-second starts. Warm lease status and native handoff are also instrumented.
 
 ## 3. Architecture
 
@@ -203,14 +207,15 @@ The original roadmap covered platform/security foundations (Phase 1), measured p
 | Priority | Work | State |
 | --- | --- | --- |
 | P0 | One-time login, automatic cameras, independent SD/2K, audio, PTZ, fullscreen, signed updates | Physically demonstrated core; edge cases still need tests |
-| P0 | Physically validate Alpha16; compare replay hit/miss and first frames | In progress |
+| P0 | Validate Alpha16 replay and compare startup | Verified on reference phone, longer benchmark pending |
 | P0 security | Triage actual OSV/Go findings, fix reachable issues, history/secret checks | Pending remediation |
 | P1 | Persist successful profiles, warm connections, packet/keyframe timings, native benchmark, dependency audit | Implementations landed Alpha15; native hardware verified; warm gain, audit remediation and full benchmark pending |
 | P1 | Reduce keyframe wait: preserve initial GOP, if needed bounded rolling encoded GOP + clearly marked stale poster; no indefinite stream | Alpha16 initial replay only; rolling buffer pending |
 | P1 | Native Media3/MediaCodec parity: video/audio/PTZ/zoom, dual SD, adaptive 2K, private transport | Benchmark works; production integration pending |
 | P1 | Measure TTFF, glass-to-glass, battery, Wi-Fi/Doze, memory/thermal, recovery; automated Macrobenchmark | Pending |
 | P1 | Optional trusted-Wi-Fi Instant View, limited warm period, stop control | Pending; default remains sleep |
-| P2 | Compose Material 3, dynamic/light/dark/AMOLED, tablet layouts, accessibility, haptics, PiP/background audio/keep-awake | Pending / partial current WebView features |
+| P2 | Visual overhaul: two destinations, Home and Settings, adaptive icon, matching splash, system light/dark, responsive cards and fullscreen | Alpha17 implemented; CI/device validation pending |
+| P2 | Compose Material 3, dynamic/AMOLED, accessibility, haptics, PiP/background audio/keep-awake | Full native UI pending |
 | P2 | Snapshot/gallery/clips, up to 30 s replay if headroom, shortcuts/widget/tile, supported talk, encrypted import/export | Pending; no fake UI for unavailable features |
 | Release | Consolidate branches into main after reviewed green integration; keep history/secrets and rollback releases | Pending |
 
@@ -225,3 +230,7 @@ For a new coding chat:
 > Continue MiCamGo2RTC development in https://github.com/shbhmprdhi/MiCAMGo2rtc. Read README.md and SECURITY.md on v2/instant-view, verify the current PR head and latest signed CI/release before changing anything. Fix red CI first; then triage dependency advisories and validate Alpha16 keyframe retention. Use the reference phone/cameras and actual logs as evidence. Keep SD home, 2K fullscreen subtype 3, audible audio, PTZ, zoom, automatic login/session restoration, private IPC, durable Xiaomi cooldowns, package/signing identity and in-app updates. Native hardware playback is verified only in the video-only test; retain normal player until feature parity and physical tests pass. Implement small tested increments, bump version/code and release notes for APK changes, preserve all secrets and history. Report CI results, real measurements, risks and unfinished work. Never invent camera results or claim an incomplete security scan is clean.
 
 Keep this README as the canonical requirements, architecture, measured evidence, security, build and handoff document. Update current facts in place instead of appending a new chapter for every alpha; use Git history and release notes for detailed change history. Documentation-only changes need not rebuild an identical APK.
+
+### Alpha17 design direction
+
+Two primary screens only: Home (video-first cards, tap to maximum-quality fullscreen, settings shortcut) and Settings (registered cameras and sync, Xiaomi account/region/renewal, playback summary, diagnostics and updates). Fullscreen is an immersive viewing mode, not a third navigation destination. Back from Settings returns Home; Back from fullscreen returns the dashboard. New viewfinder/lens identity, adaptive launcher icon and API 33 themed monochrome variant, platform splash on Android 12+, matching native startup/recovery shell and system light/dark theme. No intentional delay, external assets, new dependencies, or change to go2rtc/MSE/Media3/PTZ/audio/security algorithms. Camera list no longer has a dedicated screen. Settings playback rows describe existing policy, not editable choices. Compose remains a future migration after native feature parity; current overhaul uses the proven WebView for video/dashboard plus Android theme resources. CI and device visual/gesture validation pending.

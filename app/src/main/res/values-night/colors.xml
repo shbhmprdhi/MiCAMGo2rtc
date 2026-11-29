@@ -1,0 +1,9 @@
+<resources>
+<color name="icon_background">#102F39</color>
+<color name="app_background">#0C141C</color>
+<color name="app_panel">#15212C</color>
+<color name="app_text">#EDF4F8</color>
+<color name="app_muted">#A1B2C0</color>
+<color name="app_accent">#74E2D2</color>
+<color name="app_soft">#1E2E39</color>
+</resources>

@@ -63,8 +63,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         updater = AppUpdater(this)
         Diagnostics.setVerbose(getSharedPreferences("diagnostics", MODE_PRIVATE).getBoolean("verbose", false))
-        window.statusBarColor = Color.rgb(20, 40, 32)
-        window.navigationBarColor = Color.BLACK
+        applySystemColors()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (full != null) { hideFull(); return }
@@ -137,31 +136,56 @@ class MainActivity : ComponentActivity() {
         web = null
     }
 
+    private fun applySystemColors() {
+        window.statusBarColor = getColor(R.color.app_background)
+        window.navigationBarColor = getColor(R.color.app_background)
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        val flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        window.decorView.systemUiVisibility = if (dark) window.decorView.systemUiVisibility and flags.inv() else window.decorView.systemUiVisibility or flags
+    }
+
     private fun loading(message: String) {
+        fun dp(value: Int) = (value * resources.displayMetrics.density).toInt()
+        fun rounded(color: Int, radius: Int) = android.graphics.drawable.GradientDrawable().apply {
+            setColor(color); cornerRadius = dp(radius).toFloat()
+        }
+        val loading = message.startsWith("Starting") || message.startsWith("Restarting")
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(24, 32, 24, 24)
-            setBackgroundColor(Color.rgb(16, 21, 19))
+            gravity = android.view.Gravity.CENTER
+            setPadding(dp(28), dp(24), dp(28), dp(24))
+            setBackgroundColor(getColor(R.color.app_background))
             fitsSystemWindows = true
         }
-        fun label(value: String, size: Float) = TextView(this).apply {
-            text = value; textSize = size; setTextColor(Color.WHITE)
-            setPadding(8, 12, 8, 12)
+        fun label(value: String, size: Float, color: Int) = TextView(this).apply {
+            text = value; textSize = size; setTextColor(color)
+            gravity = android.view.Gravity.CENTER
         }
-        layout.addView(label(getString(R.string.app_name), 28f).apply { typeface = Typeface.DEFAULT_BOLD })
-        layout.addView(label("My cameras", 20f))
-        layout.addView(label(message, 16f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
-        repeat(2) {
-            layout.addView(TextView(this).apply {
-                text = "Waiting for saved cameras…"; gravity = android.view.Gravity.CENTER
-                setTextColor(Color.LTGRAY); setBackgroundColor(Color.rgb(28, 37, 32))
-            }, LinearLayout.LayoutParams(-1, (110 * resources.displayMetrics.density).toInt()).apply { bottomMargin = 16 })
+        val logo = ImageView(this).apply {
+            setImageResource(R.drawable.ic_homecam)
+            contentDescription = getString(R.string.app_name)
         }
-        if (!message.startsWith("Starting") && !message.startsWith("Restarting")) {
-            layout.addView(Button(this).apply { text = "Retry"; setOnClickListener { startEngineService() } })
+        layout.addView(logo, LinearLayout.LayoutParams(dp(76), dp(76)).apply { bottomMargin = dp(22) })
+        layout.addView(label(getString(R.string.app_name), 28f, getColor(R.color.app_text)).apply {
+            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+        })
+        layout.addView(label("Private camera viewer", 14f, getColor(R.color.app_muted)).apply { setPadding(0, dp(6), 0, dp(22)) })
+        if (loading) {
+            layout.addView(ProgressBar(this).apply { isIndeterminate = true }, LinearLayout.LayoutParams(dp(28),dp(28)))
         }
-        layout.addView(Button(this).apply { text = "Diagnostics"; setOnClickListener { showDiagnostics() } })
-        layout.addView(Button(this).apply { text = "Check for updates"; setOnClickListener { updater.check(true) } })
+        layout.addView(label(message, 14f, getColor(R.color.app_muted)).apply {
+            setPadding(0, dp(16), 0, dp(12)); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        })
+        if (!loading) {
+            fun action(text: String, click: () -> Unit) = Button(this).apply {
+                this.text = text; isAllCaps = false; setTextColor(getColor(R.color.app_text))
+                background = rounded(getColor(R.color.app_soft), 16); minHeight = dp(48)
+                setOnClickListener { click() }
+            }
+            for (button in listOf(action("Retry") { startEngineService() }, action("Diagnostics") { showDiagnostics() }, action("Check for updates") { updater.check(true) })) {
+                layout.addView(button, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
+            }
+        }
         if (!firstDrawLogged) {
             layout.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
                 override fun onDraw() {
@@ -186,7 +210,7 @@ class MainActivity : ComponentActivity() {
         WebView.setWebContentsDebuggingEnabled(false)
         val player = WebView(this)
         web = player
-        player.setBackgroundColor(Color.BLACK)
+        player.setBackgroundColor(getColor(R.color.app_background))
         player.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false
@@ -373,6 +397,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (priorOrientation == null) applySystemColors()
         val orientation = when (newConfig.orientation) {
             Configuration.ORIENTATION_LANDSCAPE -> "landscape"
             Configuration.ORIENTATION_PORTRAIT -> "portrait"

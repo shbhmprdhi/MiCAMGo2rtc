@@ -105,7 +105,7 @@ class EngineService : Service() {
         val stop = PendingIntent.getService(this, 1, Intent(this, EngineService::class.java).setAction(STOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_homecam)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(getString(R.string.app_name))
             .setContentText(message)
             .setContentIntent(open)
