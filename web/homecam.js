@@ -624,11 +624,15 @@ $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=refreshCards;
 $('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
+$('rdtExport').onclick=async()=>{
+    if(rdtBusy||page!=='settings'||!active||document.hidden)return;
+    try{await nativeCall('rdt-export');}catch{$('rdtStatus').textContent='Sample export unavailable.';}
+};
 $('rdtTest').onclick=async()=>{
     if(rdtBusy||cloudBusy||page!=='settings'||!active||document.hidden)return;
     const src=$('rdtCamera').value;
     if(![...sessions.values()].some(s=>s.card.hd===src&&s.card.model==='chuangmi.camera.029b06'))return;
-    rdtBusy=true;cloudBusy=true;$('rdtTest').disabled=true;$('rdtCamera').disabled=true;
+    rdtBusy=true;cloudBusy=true;$('rdtTest').disabled=true;$('rdtCamera').disabled=true;$('rdtExport').disabled=true;
     $('rdtStatus').textContent='Testing local SD access. Keep this screen open; no video processing.';
     try{
         const r=await controlFetch('homecam/rdt-test',{src},{method:'POST'});
@@ -644,7 +648,7 @@ $('rdtTest').onclick=async()=>{
         const reason=['cancelled','timeout','closed','truncated','limit','framing','tcp-frame','cs2-frame','cs2-data','short-command','short-encrypted','short-index','short-file','index-excess','file-excess','index-format','mp4-format','mp4-header','mp4-prefix','mp4-envelope','mp4-size','mp4-truncated','mp4-ftyp','mp4-boxes','key-material','transport','auth-write','auth-read','auth-unknown','auth-rejected','storage','other'].includes(a.reason)?' · '+a.reason:'';
         $('rdtStatus').textContent=stage+' · '+count+' clips · index '+index+' ms · '+bytes+' bytes · file '+file+' ms'+(mode?' · '+mode:'')+reason+(typeof a.sha256==='string'&&/^[a-f0-9]{64}$/.test(a.sha256)?' · SHA-256 '+a.sha256:'');
     }catch{$('rdtStatus').textContent='Local test interrupted or timed out. No automatic retry.';}
-    finally{rdtBusy=false;cloudBusy=false;$('rdtCamera').disabled=false;$('rdtTest').disabled=!$('rdtCamera').options.length;}
+    finally{rdtBusy=false;cloudBusy=false;$('rdtCamera').disabled=false;$('rdtExport').disabled=false;$('rdtTest').disabled=!$('rdtCamera').options.length;}
 };
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
 $('protocolDebug').onchange=()=>getProtocolDebug($('protocolDebug').checked);

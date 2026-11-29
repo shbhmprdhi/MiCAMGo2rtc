@@ -206,6 +206,54 @@ class MainActivity : ComponentActivity() {
         return uri?.toString()?.startsWith(endpoint) == true
     }
 
+    private var rdtExportBusy = false
+
+    private fun confirmRdtExport(): Boolean {
+        if (closed || rdtExportBusy) return false
+        if (Build.VERSION.SDK_INT < 29) {
+            Toast.makeText(this, "Sample export requires Android 10 or newer", Toast.LENGTH_LONG).show()
+            return false
+        }
+        rdtExportBusy = true
+        AlertDialog.Builder(this)
+            .setTitle("Export latest SD-card test recording?")
+            .setMessage("Copies the latest private test sample to Movies/MiCamGo2RTC/Test. Other media apps can then access it. No camera connection or upload is performed by MiCamGo2RTC.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Export") { _, _ ->
+                val app = applicationContext
+                Thread {
+                    val result = RdtSampleExport.export(app)
+                    Diagnostics.add(when (result) {
+                        RdtSampleExport.Result.SAVED -> "RDT export saved; SHA-256 readback matched"
+                        RdtSampleExport.Result.MISSING -> "RDT export sample missing"
+                        RdtSampleExport.Result.FAILED -> "RDT export failed"
+                    })
+                    runOnUiThread {
+                        rdtExportBusy = false
+                        if (!closed) AlertDialog.Builder(this)
+                            .setTitle("SD-card test export")
+                            .setMessage(when (result) {
+                                RdtSampleExport.Result.SAVED -> "Saved and checksum verified. Open the Files or video player app and browse Movies/MiCamGo2RTC/Test. Test the clip with the camera disconnected if desired."
+                                RdtSampleExport.Result.MISSING -> "No saved sample. Run Test SD-card access first."
+                                RdtSampleExport.Result.FAILED -> "Could not verify or publish the export. The private test sample has not been removed."
+                            })
+                            .setPositiveButton("OK", null).show()
+                    }
+                }.apply { name = "RdtSampleExport"; start() }
+            }
+            .create().apply {
+                setOnCancelListener { rdtExportBusy = false }
+                // Negative button does not invoke onCancel.
+                setOnShowListener {
+                    getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
+                        rdtExportBusy = false
+                        dismiss()
+                    }
+                }
+            }.show()
+        return true
+    }
+
     private fun showWeb(control: EngineControl, mediaTicket: String, socket: String, base: String) {
         frame = FrameLayout(this)
         WebView.setWebContentsDebuggingEnabled(false)
@@ -223,7 +271,7 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         val pageRoot = checkNotNull(root)
-        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request) { source ->
+        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request, ::confirmRdtExport) { source ->
             if (priorOrientation == null || nativeBenchmark != null || !NativeVideoTest.validSource(source)) false
             else {
                 nativeBenchmark = NativeVideoTest(this, socket, base, source) {

@@ -24,6 +24,7 @@ internal class ControlBridge(
     private val fullscreen: (Boolean) -> Unit,
     private val verbose: (Boolean) -> Unit,
     private val hints: (JSONObject) -> JSONObject,
+    private val exportRdtSample: () -> Boolean,
     private val nativeVideo: (String) -> Boolean
 ) {
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
@@ -53,6 +54,11 @@ internal class ControlBridge(
                 "playback-hint" -> {
                     val result = try { EngineControl.Reply(200, hints(obj).toString(), null) } catch (_: Exception) { EngineControl.Reply(400, "Invalid hint", null) }
                     send(reply,id,result)
+                }
+                "rdt-export" -> {
+                    // No caller-supplied path, URI, filename or data.
+                    val ok = view.isShown && view.hasWindowFocus() && exportRdtSample()
+                    send(reply,id,EngineControl.Reply(if(ok) 200 else 400,"",null))
                 }
                 "native-video" -> {
                     val ok = nativeVideo(obj.optString("source"))

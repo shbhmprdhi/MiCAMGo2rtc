@@ -85,9 +85,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/homecam-test
-          javac -d /tmp/homecam-test app/src/main/java/com/homecam/local/ConfigMigration.java app/src/main/java/com/homecam/local/Diagnostics.java app/src/main/java/com/homecam/local/DiagnosticStore.java tests/ConfigMigrationTest.java tests/DiagnosticsTest.java
+          javac -d /tmp/homecam-test app/src/main/java/com/homecam/local/ConfigMigration.java app/src/main/java/com/homecam/local/Diagnostics.java app/src/main/java/com/homecam/local/DiagnosticStore.java tests/ConfigMigrationTest.java tests/DiagnosticsTest.java app/src/main/java/com/homecam/local/RdtSampleCopy.java tests/RdtSampleCopyTest.java
           java -cp /tmp/homecam-test com.homecam.local.ConfigMigrationTest /tmp/homecam-test/migrated.yaml
           java -cp /tmp/homecam-test com.homecam.local.DiagnosticsTest
+          java -cp /tmp/homecam-test com.homecam.local.RdtSampleCopyTest
           cp tests/homecam_registration_test.go upstream/pkg/yaml/
           cd upstream
           HOMECAM_MIGRATED_CONFIG=/tmp/homecam-test/migrated.yaml go test ./pkg/yaml -run TestHomeCamRegistration -v

@@ -1,3 +1,3 @@
-• Handle exact-length and observed four-byte RDT file envelopes without discarding unknown bytes.
-• Validate bounded zero prefix/trailer and ISO BMFF box boundaries; support EOF-sized terminal mdat only with declared transfer length.
-• Add sanitized MP4 box progress and failure details. No video processing, camera writes, new commands or archive automation.
+• Both tested 029b06 cameras now retrieve and save declared-length MP4 samples directly over local RDT.
+• Explicitly export the latest test MP4 to Movies/MiCamGo2RTC/Test on Android 10+, with exact byte count and SHA-256 readback verification before publication.
+• No new camera request, video conversion, automatic sync or broad storage permission. Generated test filename; export each sample before testing another camera.
