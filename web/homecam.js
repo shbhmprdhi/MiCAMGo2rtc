@@ -32,7 +32,7 @@ function cloudError(r){
 async function controlFetch(name,params={},options={}){
     const query=new URLSearchParams(params).toString(),method=options.method||'GET';
     const cloud=(name==='xiaomi'&&(method==='POST'||!!params.id))||(name==='homecam/prepare'&&method==='POST');
-    const msg=await nativeCall('request',{method,target:'api/'+name+(query?'?'+query:''),body:options.body?.toString()||''},cloud?95000:6000);
+    const msg=await nativeCall('request',{method,target:'api/'+name+(query?'?'+query:''),body:options.body?.toString()||''},cloud?95000:name==='homecam/rdt-test'?90000:6000);
     const headers=new Headers();
     if(msg.retryAfter)headers.set('Retry-After',msg.retryAfter);
     return new Response([204,205,304].includes(msg.status)?null:msg.body,{status:msg.status,headers});
@@ -53,6 +53,7 @@ const needsRenewal=card=>!card.ready&&["missing","expired","rejected"].includes(
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;return prefs;}
 const sessions=new Map();
+let rdtBusy=false;
 let protocolDebug=false;
 async function getProtocolDebug(enabled){
     try{const r=await nativeCall("protocol-debug",typeof enabled==="boolean"?{enabled}:{});if(r.status!==200)return;
@@ -563,6 +564,10 @@ function renderCards(cards){
     $('emptyMessage').textContent='No cameras found yet. Sign in to sync your Xiaomi cameras.';
     $('add').hidden=false;$('reload').hidden=true;
     $('connection').textContent=safe.length+' '+(safe.length===1?'camera':'cameras')+' · Local';
+    const select=$('rdtCamera'),prior=select.value;
+    select.replaceChildren(...safe.filter(c=>c.model==='chuangmi.camera.029b06').map(c=>new Option(c.name,c.hd)));
+    if([...select.options].some(o=>o.value===prior))select.value=prior;
+    $('rdtTest').disabled=rdtBusy||!select.options.length;
     $('devices').replaceChildren(...(safe.length?safe.map(card=>{
         const row=el('div','deviceRow'),info=el('div');info.append(el('strong',null,card.name),el('p','muted',card.model||'Xiaomi camera'));
         row.append(info,el('span','deviceStatus'+(card.ready?' ready':''),card.ready?'Prepared':card.sessionState==='unreachable'?'Local retry':'Needs renewal'));return row;
@@ -578,6 +583,7 @@ async function refreshCards(){
 }
 
 function showPage(next){
+    if(rdtBusy&&next==='home')return;
     if(focused&&next!=='home')exitFullscreen();
     if(next!=='home'&&next!=='settings')return;
     page=next;$('home').hidden=next!=='home';$('setup').hidden=next!=='settings';
@@ -618,6 +624,28 @@ $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=refreshCards;
 $('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
+$('rdtTest').onclick=async()=>{
+    if(rdtBusy||cloudBusy||page!=='settings'||!active||document.hidden)return;
+    const src=$('rdtCamera').value;
+    if(![...sessions.values()].some(s=>s.card.hd===src&&s.card.model==='chuangmi.camera.029b06'))return;
+    rdtBusy=true;cloudBusy=true;$('rdtTest').disabled=true;$('rdtCamera').disabled=true;
+    $('rdtStatus').textContent='Testing local SD access. Keep this screen open; no video processing.';
+    try{
+        const r=await controlFetch('homecam/rdt-test',{src},{method:'POST'});
+        if(!r.ok){
+            $('rdtStatus').textContent=r.status===409?'Camera not ready or test busy. View the camera live first.':r.status===429?'Test cooldown: wait one minute.':'Test unavailable (status '+r.status+').';
+            return;
+        }
+        const a=await r.json();
+        const stages={'auth-failed':'Local authentication failed','index-failed':'Recording index not retrieved','no-completed-clip':'Index read, no completed clip found','file-failed':'Index read, file not verified','save-failed':'File received, cache save failed','candidate-saved':'MP4 candidate saved in app cache'};
+        const stage=stages[a.stage]||'Unknown result';
+        const count=metric(a.clips),bytes=metric(a.bytes),index=metric(a.indexMs),file=metric(a.fileMs);
+        const mode=a.mode==='declared-length'?'declared length':a.mode==='idle-unverified'?'idle terminated; completeness not proven':'';
+        const reason=['cancelled','timeout','closed','truncated','limit','framing','index-format','mp4-format','key-material','transport','auth-write','auth-read','auth-unknown','auth-rejected','storage','other'].includes(a.reason)?' · '+a.reason:'';
+        $('rdtStatus').textContent=stage+' · '+count+' clips · index '+index+' ms · '+bytes+' bytes · file '+file+' ms'+(mode?' · '+mode:'')+reason+(typeof a.sha256==='string'&&/^[a-f0-9]{64}$/.test(a.sha256)?' · SHA-256 '+a.sha256:'');
+    }catch{$('rdtStatus').textContent='Local test interrupted or timed out. No automatic retry.';}
+    finally{rdtBusy=false;cloudBusy=false;$('rdtCamera').disabled=false;$('rdtTest').disabled=!$('rdtCamera').options.length;}
+};
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
 $('protocolDebug').onchange=()=>getProtocolDebug($('protocolDebug').checked);
 $('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});};

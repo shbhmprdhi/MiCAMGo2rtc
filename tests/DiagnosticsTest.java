@@ -42,6 +42,9 @@ public class DiagnosticsTest {
         Diagnostics.frontend("Session renewal C2 manual requested");
         if(!Diagnostics.sessionSnapshot().contains("age 127 min unreachable auth-unknown")||!Diagnostics.sessionSnapshot().contains("manual requested")||Diagnostics.sessionSnapshot().contains("privateToken"))throw new AssertionError("Session history allowlist");
         Diagnostics.setVerbose(false);
+        Diagnostics.engine("homecam_rdt index-failed clips 0 index 35000 ms bytes 0 file 0 ms mode none reason timeout");
+        Diagnostics.engine("homecam_rdt index-failed clips 0 index 35000 ms bytes 0 file 0 ms mode none reason privateToken");
+        if(!Diagnostics.snapshot().contains("RDT index-failed")||Diagnostics.snapshot().contains("privateToken"))throw new AssertionError("RDT log allowlist");
         Diagnostics.engine("homecam_session_detail C2 A2 age 150 min accepted none none 50 ms");
         if(!Diagnostics.sessionSnapshot().contains("age 150 min accepted")||Diagnostics.snapshot().contains("age 150 min accepted"))throw new AssertionError("History independent of verbose");
         Diagnostics.frontend("Playback C3 home start sd mse");
