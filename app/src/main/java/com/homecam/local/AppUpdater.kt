@@ -74,6 +74,7 @@ internal class AppUpdater(private val activity: MainActivity) {
     private var busy = false
     private var foreground = false
     private var dialog: AlertDialog? = null
+    private var downloadingDialog: android.app.ProgressDialog? = null
     private var permissionPending: UpdatePolicy.Info? = null
     private val dir = File(activity.cacheDir, "updates")
     private val day = 24 * 60 * 60 * 1000L
@@ -86,7 +87,7 @@ internal class AppUpdater(private val activity: MainActivity) {
         else toast("Allow HomeCam to install updates, then check again.")
     }
     fun paused() { foreground = false }
-    fun close() { closed = true; dialog?.dismiss(); worker.shutdownNow() }
+    fun close() { closed = true; dialog?.dismiss(); downloadingDialog?.dismiss(); worker.shutdownNow() }
     private fun ui(action: () -> Unit) {
         activity.runOnUiThread { if (!closed && !activity.isFinishing) action() }
     }
@@ -168,6 +169,7 @@ internal class AppUpdater(private val activity: MainActivity) {
             setCancelable(false)
             show()
         }
+        downloadingDialog = progress
         worker.execute {
             val target = File(dir, "HomeCam-${info.code}.apk")
             val part = File(dir, "download.part")
@@ -201,7 +203,7 @@ internal class AppUpdater(private val activity: MainActivity) {
                 }
                 verify(target, info)
                 ui {
-                    busy = false; progress.dismiss()
+                    busy = false; progress.dismiss(); downloadingDialog = null
                     if (!foreground) { toast("Update downloaded. Check for updates to install."); return@ui }
                     val uri = FileProvider.getUriForFile(activity, activity.packageName + ".updates", target)
                     val intent = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
@@ -210,7 +212,7 @@ internal class AppUpdater(private val activity: MainActivity) {
                 }
             } catch (_: Exception) {
                 part.delete(); target.delete()
-                ui { busy = false; progress.dismiss(); toast("Update failed verification or download. Existing app is unchanged.") }
+                ui { busy = false; progress.dismiss(); downloadingDialog = null; toast("Update failed verification or download. Existing app is unchanged.") }
             }
         }
     }
