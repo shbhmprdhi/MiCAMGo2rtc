@@ -1,8 +1,18 @@
-# HomeCam upstream patches
+# MiCamGo2RTC upstream patches
 
 `gradle.properties` is the source of truth for the pinned go2rtc version and commit. CI reads it before fetching upstream.
 
 `0001-xiaomi-local-only-cloud-guard.patch` replaces the old Python string replacements without deliberately changing their behavior. It preserves explicit cloud preparation, offline stream dialing, cloud cooldown enforcement, stale cloud-client invalidation, CS2 peer validation, and rejection of HTTP security/rate-limit responses.
+
+## Current series
+
+- 0001: Xiaomi local-only cloud guard.
+- 0002: private control listener.
+- 0003: RAM-only configuration.
+- 0004: adaptive live playback rate.
+- 0005: MISS startup timing and bounded probe replay.
+
+Keep the separate engine overlays and their regression tests; these are application-specific code, not duplicate upstream copies.
 
 ## Upgrade procedure
 

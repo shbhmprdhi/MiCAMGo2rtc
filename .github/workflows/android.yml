@@ -1,7 +1,7 @@
 name: Build MiCamGo2RTC APK
 on:
   push:
-    branches: [main, v2/instant-view]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -13,9 +13,6 @@ permissions:
   actions: read
 jobs:
   apk:
-    # Trusted branch pushes already run the full suite; avoid duplicate PR jobs
-    # for that same branch. Other PRs still run without signing secrets.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || github.head_ref != 'v2/instant-view'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -142,7 +139,7 @@ jobs:
           mv "$ROOT/app/src/main/assets-go2rtc-license.tmp" "$ROOT/app/src/main/assets/go2rtc-LICENSE"
       - name: Build APK without signing secrets
         env:
-          TRUSTED_UPDATE: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2/instant-view') }}
+          TRUSTED_UPDATE: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -205,7 +202,7 @@ jobs:
       - name: Sign trusted update (only this step receives key)
         if: env.TRUSTED_UPDATE == 'true'
         env:
-          HOMECAM_SIGNING_KEY: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2/instant-view') && secrets.HOMECAM_SIGNING_KEY || '' }}
+          HOMECAM_SIGNING_KEY: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && secrets.HOMECAM_SIGNING_KEY || '' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -231,7 +228,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/homecam-upgrade"
-          gh run download 46033551408 --repo "$GITHUB_REPOSITORY" --name HomeCam-Android --dir "$RUNNER_TEMP/homecam-upgrade"
+          # Prefer the retained signed release over the expiring legacy CI artifact.
+          gh release download homecam-build-17 --repo "$GITHUB_REPOSITORY" --pattern 'MiCamGo2RTC-v0.2.0-alpha07.apk' --dir "$RUNNER_TEMP/homecam-upgrade"
           mapfile -t old < <(find "$RUNNER_TEMP/homecam-upgrade" -type f -name '*.apk')
           test "${#old[@]}" -eq 1
           bash scripts/verify-update-signature.sh "${old[0]}"
@@ -264,7 +262,7 @@ jobs:
 
   publish:
     needs: apk
-    if: github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2/instant-view')
+    if: github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

@@ -16,3 +16,12 @@ go2rtc.yaml
 .env
 .env.*
 credentials.v1*
+
+# Generated player/engine assets and build/audit outputs
+/app/src/main/assets/player/
+/app/src/main/assets/go2rtc-LICENSE
+/security-report/
+/release/
+/SHA256SUMS.txt
+/SIGNING-CERTIFICATE.txt
+/update.json

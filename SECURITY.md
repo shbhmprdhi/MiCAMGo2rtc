@@ -12,14 +12,14 @@ MiCamGo2RTC is a local-first personal camera viewer, currently a testing release
 
 ## Initial review, 2026-11-29
 
-Reviewed active source tree, app manifest, WebView bridge, vault, local source validation, engine listener overrides, update verification, signing script and workflow. No private key/keystore or plaintext camera config file was visible in the tracked active tree. This is not a complete Git-history secret scan or a proof that all secrets are absent. No device penetration test, dependency CVE scan, key hardware attestation, or GitHub security settings verification was completed. Upstream go2rtc is pinned to 1.9.15; historical advisory classes include CSRF and cross-site scripting, so retain our restricted private controls and do not assume the upstream version alone is sufficient.
+Reviewed active source tree, app manifest, WebView bridge, vault, local source validation, engine listener overrides, update verification, signing script and workflow. No private key/keystore or plaintext camera config file was visible in the tracked active tree. This is not a complete Git-history secret scan or a proof that all secrets are absent. At the initial review, no device penetration test, dependency CVE scan, key hardware attestation, or GitHub security settings verification was completed; later dependency scan findings are tracked in README.md. Upstream go2rtc is pinned to 1.9.15; historical advisory classes include CSRF and cross-site scripting, so retain our restricted private controls and do not assume the upstream version alone is sufficient.
 
 ## Maintainer checklist
 
 - Enable GitHub secret scanning/push protection and Dependabot alerts where available, and review existing alerts; use account 2FA/passkey and keep a secure offline signing key backup.
-- Protect main and the trusted release branch against unauthorized writes, deletion and force-push; review workflow changes before allowing release builds. Do not change the signing certificate merely to pass a build.
+- Protect main, the sole trusted release branch against unauthorized writes, deletion and force-push; review workflow changes before allowing release builds. Do not change the signing certificate merely to pass a build.
 - Scan full Git history for secrets and rotate any actual leaked secret (not the APK signing key casually, because update compatibility depends on it).
-- Run dependency vulnerability analysis of the actual embedded Go modules and Android libraries, including transitive dependencies. Review updates before merging.
+- Review the Go and Maven vulnerability scan findings (see README.md and Security-Audit artifacts), remediate applicable issues and establish a release gate. Review updates before merging.
 - Complete local-media cross-app attack testing, WebSocket message limits/signaling hardening, and eventual removal of loopback media exposure.
 
 Never port-forward the embedded engine or expose private camera URLs. No cloud fallback on playback failure.
