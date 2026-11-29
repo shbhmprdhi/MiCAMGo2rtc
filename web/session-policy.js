@@ -26,3 +26,41 @@ export function isCard(card){
     const legacy=card.hd==='homecam_hd';
     return (legacy||card.hd==='hc_'+card.id+'_hd')&&(!card.sd||card.sd===(legacy?'homecam_sd':'hc_'+card.id+'_sd'));
 }
+
+// Bounded sequential quality probe; choose by decoded pixel count, not label.
+// A successful 2304x1296 frame ends the search immediately. No resolution is fabricated.
+export function cameraCandidates(card){
+    const allowed=new Set([card.hd,card.sd,'hc_'+card.id+'_q3','hc_'+card.id+'_qauto'].filter(Boolean));
+    const supplied=Array.isArray(card.candidates)?card.candidates.filter(x=>allowed.has(x)):[];
+    return [...new Set([...supplied,card.hd,card.sd].filter(Boolean))].slice(0,4);
+}
+export class ResolutionPlan {
+    constructor(candidates,modes,targetPixels=2304*1296){
+        this.candidates=[...new Set(candidates)].slice(0,4);
+        this.modes=[...new Set(modes)];this.targetPixels=targetPixels;
+        this.index=0;this.modeIndex=0;this.best=null;this.locked=false;
+    }
+    get source(){return this.locked?this.best?.source:this.candidates[this.index];}
+    get mode(){return this.locked?this.best?.mode:this.modes[this.modeIndex];}
+    advance(){
+        this.index++;this.modeIndex=0;
+        if(this.index<this.candidates.length)return 'next';
+        this.locked=true;
+        return this.best?'best':'failed';
+    }
+    failure(){
+        if(this.locked)return 'retry';
+        this.modeIndex++;
+        if(this.modeIndex<this.modes.length)return 'next';
+        return this.advance();
+    }
+    observe(width,height){
+        if(this.locked||!Number.isInteger(width)||!Number.isInteger(height)||width<1||height<1)return 'stay';
+        const pixels=width*height;
+        if(!this.best||pixels>this.best.pixels)this.best={source:this.source,mode:this.mode,pixels};
+        if(pixels>=this.targetPixels){this.locked=true;return 'stay';}
+        const current=this.source,mode=this.mode,result=this.advance();
+        if(result==='best'&&this.best.source===current&&this.best.mode===mode)return 'stay';
+        return result;
+    }
+}

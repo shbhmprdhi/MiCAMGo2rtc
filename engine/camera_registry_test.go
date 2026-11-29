@@ -15,3 +15,21 @@ func TestHomeCamRegistryIdentity(t *testing.T) {
     if strings.Contains(hd,"untrusted")||!strings.Contains(hd,"subtype=hd")||!strings.Contains(sd,"subtype=sd"){t.Fatal("invalid camera profile")}
     if !cameraStreamMatches("hc_"+cameraID(a)+"_hd",a)||cameraStreamMatches("hc_"+cameraID(c)+"_hd",a){t.Fatal("camera identity crossed")}
 }
+
+func TestHomeCamRegistryQualityVariants(t *testing.T) {
+    u,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=hd")
+    v,_:=url.Parse(u.String())
+    q:=v.Query();q.Set("vendor","cs2");q.Set("client_private","secret");v.RawQuery=q.Encode()
+    variants:=qualityVariants(u,v.String())
+    if len(variants)!=2{t.Fatal("expected two MISS quality options")}
+    for _,suffix:=range []string{"q3","qauto"}{
+        name:="hc_"+cameraID(u)+"_"+suffix
+        raw:=variants[name];parsed,e:=url.Parse(raw)
+        if e!=nil||!cameraStreamMatches(name,parsed)||strings.Contains(raw,"secret")||strings.Contains(raw,"vendor"){t.Fatal("unsafe profile alias")}
+        want:="3";if suffix=="qauto"{want="auto"}
+        if parsed.Query().Get("subtype")!=want{t.Fatal("wrong quality")}
+    }
+    if qualityVariants(u,u.String())!=nil{t.Fatal("numeric quality allowed on legacy")}
+    q.Set("did","other");v.RawQuery=q.Encode()
+    if qualityVariants(u,v.String())!=nil{t.Fatal("cross-camera credentials accepted")}
+}

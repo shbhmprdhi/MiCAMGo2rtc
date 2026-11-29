@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -20,4 +20,25 @@ test('only supported modes and registered card names are accepted',()=>{
   assert.equal(isCard({...card,hd:'xiaomi://bad'}),false);
   assert.equal(isCard({...card,sd:'hc_'+id+'_hd'}),false);
   assert.equal(isCard({...card,hd:'homecam_hd',sd:'homecam_sd'}),true);
+});
+
+test('quality probing selects the highest decoded resolution and restores best candidate',()=>{
+  const p=new ResolutionPlan(['3','hd','auto','sd'],['mse','webrtc']);
+  assert.equal(p.source,'3');assert.equal(p.failure(),'next');assert.equal(p.mode,'webrtc');
+  assert.equal(p.observe(640,360),'next');assert.equal(p.source,'hd');
+  assert.equal(p.observe(1920,1080),'next');assert.equal(p.source,'auto');
+  assert.equal(p.observe(1280,720),'next');assert.equal(p.source,'sd');
+  assert.equal(p.observe(640,360),'best');assert.equal(p.source,'hd');assert.equal(p.mode,'mse');assert.equal(p.locked,true);
+});
+test('full resolution ends probing, malformed and unrelated sources excluded',()=>{
+  const id='0123456789abcdef0123456789abcdef', hd='hc_'+id+'_hd',sd='hc_'+id+'_sd',q3='hc_'+id+'_q3';
+  assert.deepEqual(cameraCandidates({id,hd,sd,candidates:['bad',q3,q3,hd]}),[q3,hd,sd]);
+  const p=new ResolutionPlan([q3,hd,sd],['mse','webrtc']);
+  assert.equal(p.observe(0,0),'stay');assert.equal(p.locked,false);
+  assert.equal(p.observe(2304,1296),'stay');assert.equal(p.locked,true);assert.equal(p.source,q3);
+});
+test('all candidates fail with finite attempts; plans independent',()=>{
+  const a=new ResolutionPlan(['3','hd'],['mse','webrtc']),b=new ResolutionPlan(['3','hd'],['mse','webrtc']);
+  for(let i=0;i<3;i++)assert.equal(a.failure(),'next');
+  assert.equal(a.failure(),'failed');assert.equal(a.source,undefined);assert.equal(b.source,'3');
 });

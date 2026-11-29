@@ -22,6 +22,7 @@ type cameraCard struct {
     HD string `json:"hd"`
     SD string `json:"sd"`
     Ready bool `json:"ready"`
+    Candidates []string `json:"candidates"`
 }
 
 var registryMu sync.Mutex
@@ -43,7 +44,8 @@ func cameraID(u *url.URL) string {
 
 func cameraStreamMatches(name string,u *url.URL) bool {
     if name=="homecam_hd" || name=="homecam_sd" {return true}
-    return name=="hc_"+cameraID(u)+"_hd" || name=="hc_"+cameraID(u)+"_sd"
+    prefix:="hc_"+cameraID(u)+"_"
+    return name==prefix+"hd" || name==prefix+"sd" || name==prefix+"q3" || name==prefix+"qauto"
 }
 
 func cameraProfiles(u *url.URL) (string,string) {
@@ -51,6 +53,31 @@ func cameraProfiles(u *url.URL) (string,string) {
     q:=identity.Query()
     q.Set("subtype","hd");identity.RawQuery=q.Encode();hd:=identity.String()
     q.Set("subtype","sd");identity.RawQuery=q.Encode();return hd,identity.String()
+}
+
+// Numeric quality overrides are only meaningful on the standard MISS path.
+// Derive the variants from the validated identity, never from caller-provided credentials.
+func qualityVariants(u *url.URL, resolved string) map[string]string {
+    v,err:=url.Parse(resolved)
+    if err!=nil || !localCamera(v) || offlineKey(v)!=offlineKey(u) {return nil}
+    switch v.Query().Get("vendor") {case "cs2","tutk","mtp": default:return nil}
+    switch u.Query().Get("model") {case "isa.camera.df3","isa.camera.isc5c1":return nil}
+    variants:=make(map[string]string,2)
+    identity,_:=url.Parse(offlineKey(u))
+    for _,profile:=range []struct{suffix,quality string}{{"q3","3"},{"qauto","auto"}} {
+        q:=identity.Query();q.Set("subtype",profile.quality);identity.RawQuery=q.Encode()
+        variants["hc_"+cameraID(u)+"_"+profile.suffix]=identity.String()
+    }
+    return variants
+}
+
+func ensureQualityVariant(name,source string) bool {
+    if existing:=streams.Get(name);existing!=nil {
+        old:=existing.Sources()
+        if len(old)==1&&old[0]==source{return true}
+    }
+    _,err:=streams.New(name,source)
+    return err==nil
 }
 
 func registeredCameraCards() []cameraCard {
@@ -66,8 +93,18 @@ func registeredCameraCards() []cameraCard {
             if e!=nil||!localCamera(other)||offlineKey(other)!=offlineKey(u){sd=""}
         }
         name:=cameraNames[id];if name==""{name="Camera"}
-        _,err=offlineSource(u)
-        cards=append(cards,cameraCard{ID:id,Name:name,Model:u.Query().Get("model"),HD:hd,SD:sd,Ready:err==nil})
+        resolved,err:=offlineSource(u)
+        candidates:=make([]string,0,4)
+        if err==nil {
+            variants:=qualityVariants(u,resolved)
+            high:="hc_"+id+"_q3"
+            if source,ok:=variants[high];ok&&ensureQualityVariant(high,source){candidates=append(candidates,high)}
+            candidates=append(candidates,hd)
+            auto:="hc_"+id+"_qauto"
+            if source,ok:=variants[auto];ok&&ensureQualityVariant(auto,source){candidates=append(candidates,auto)}
+            if sd!=""{candidates=append(candidates,sd)}
+        }
+        cards=append(cards,cameraCard{ID:id,Name:name,Model:u.Query().Get("model"),HD:hd,SD:sd,Ready:err==nil,Candidates:candidates})
         ids[id]=true
     }
     keys:=make([]string,0,len(all))

@@ -82,7 +82,7 @@ func prepareOffline(u *url.URL, resolver func(*url.URL)(string,error)) error {
 
 func apiPrepareOffline(w http.ResponseWriter,r *http.Request) {
     name:=r.URL.Query().Get("src")
-    if !app.IsHomeCamStreamName(name) { http.Error(w,"invalid stream",400);return }
+    if !app.IsHomeCamRegistrationStream(name) { http.Error(w,"invalid stream",400);return }
     stream:=streams.Get(name)
     if stream==nil { http.Error(w,"stream not found",404);return }
     sources:=stream.Sources()

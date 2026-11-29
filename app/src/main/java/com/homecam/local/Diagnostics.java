@@ -60,6 +60,7 @@ final class Diagnostics {
             event.matches("(Saved accounts|Discovered cameras) [0-9]{1,5}") ||
             event.matches("Connect (HD|SD) (mse|webrtc|webrtc,mse)") ||
             event.matches("(Camera first frame|First frame) [0-9]{1,8} ms") ||
+            event.matches("Quality (3|auto|hd|sd) [0-9]{1,5}x[0-9]{1,5}") ||
             event.matches("Video error [0-4]") ||
             event.matches("Stream error (timeout|codec mismatch|authentication|network|stream not found|dns|cloud|camera handshake|no video|no audio|offline credentials|other)") ||
             event.equals("Camera registered") || event.equals("MSE negotiated") || event.equals("WebRTC negotiated") ||
