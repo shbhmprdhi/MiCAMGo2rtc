@@ -23,3 +23,7 @@ Reviewed active source tree, app manifest, WebView bridge, vault, local source v
 - Complete local-media cross-app attack testing, WebSocket message limits/signaling hardening, and eventual removal of loopback media exposure.
 
 Never port-forward the embedded engine or expose private camera URLs. No cloud fallback on playback failure.
+
+### Alpha15 dependency audit
+
+Trusted builds now produce a separate Security-Audit artifact with Go binary scans for both ABIs and OSV lookup for resolved Android release runtime Maven dependencies. Report-only until findings are reviewed; scanner failure is explicitly recorded, not interpreted as clean. Binary symbol reachability may be incomplete for stripped builds. Build-time tooling, source-level reachability, full history secret scanning and device penetration testing remain separate work.

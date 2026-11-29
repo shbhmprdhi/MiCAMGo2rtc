@@ -165,6 +165,41 @@ jobs:
           fi
           echo "APK=$APK" >> "$GITHUB_ENV"
           echo "TRUSTED_UPDATE=$TRUSTED_UPDATE" >> "$GITHUB_ENV"
+      - name: Audit shipped dependencies (report only)
+        if: env.TRUSTED_UPDATE == 'true'
+        shell: bash
+        run: |
+          set +e
+          mkdir -p security-report
+          go install golang.org/x/vuln/cmd/govulncheck@v1.1.4 >security-report/scanner-install.txt 2>&1
+          install_status=$?
+          echo "scanner_install=$install_status" >security-report/status.txt
+          if [ "$install_status" -eq 0 ]; then
+            for abi in arm64-v8a x86_64; do
+              "$(go env GOPATH)/bin/govulncheck" -mode=binary "app/src/main/jniLibs/$abi/libgo2rtc.so" >"security-report/go-$abi.txt" 2>&1
+              echo "go_$abi=$?" >>security-report/status.txt
+            done
+          fi
+          ./gradlew --no-daemon :app:writeReleaseDependencyInventory >security-report/gradle-inventory.txt 2>&1
+          inventory_status=$?
+          echo "maven_inventory=$inventory_status" >>security-report/status.txt
+          if [ "$inventory_status" -eq 0 ]; then
+            python3 scripts/audit-maven.py
+            echo "maven_osv=$?" >>security-report/status.txt
+          fi
+          cat security-report/status.txt
+          echo "### Dependency audit (report only)" >> "$GITHUB_STEP_SUMMARY"
+          cat security-report/status.txt >> "$GITHUB_STEP_SUMMARY"
+          echo "See Security-Audit artifact for advisory details. Missing scans are not clean results." >> "$GITHUB_STEP_SUMMARY"
+          exit 0
+      - name: Upload dependency audit
+        if: env.TRUSTED_UPDATE == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Security-Audit
+          path: security-report/
+          if-no-files-found: error
+          retention-days: 14
       - name: Sign trusted update (only this step receives key)
         if: env.TRUSTED_UPDATE == 'true'
         env:

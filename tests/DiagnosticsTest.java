@@ -30,6 +30,10 @@ public class DiagnosticsTest {
         Diagnostics.frontend("Playback C1 home sample sd mse 640x360 video h265 audio secret fps 15 frames 150 dropped 0 buffered 300 ms");
         log=Diagnostics.snapshot();
         if(!log.contains("C2 full first 3 mse 2304x1296 3617 ms") || !log.contains("fps 15 frames 150 dropped 0") || !log.contains("switch sd to 3 fullscreen") || !log.contains("audio rtc-track") || !log.contains("failure watchdog") || log.contains("privateToken") || log.contains("audio secret")) throw new AssertionError("Playback allowlist");
+        Diagnostics.engine("homecam_miss_timing 15 connect 300 media 20 probe 800 ms");
+        Diagnostics.engine("homecam_miss_first 15 keyframe 1200 ms");
+        Diagnostics.engine("homecam_miss_first 15 packet 100 ms secret");
+        if(!Diagnostics.snapshot().contains("Engine first 15 keyframe 1200 ms")||Diagnostics.snapshot().contains("ms secret"))throw new AssertionError("Engine timing allowlist");
         Diagnostics.setVerbose(false);
         Diagnostics.frontend("Playback C3 home start sd mse");
         if(Diagnostics.snapshot().contains("C3 home")) throw new AssertionError("Playback verbosity");

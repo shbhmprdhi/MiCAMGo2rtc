@@ -37,6 +37,12 @@ final class Diagnostics {
         return "unclassified (details withheld)";
     }
     static void engine(String line) {
+        if (line.startsWith("homecam_miss_")) {
+            if (verbose && (line.matches("homecam_miss_timing [0-9]{1,10} connect [0-9]{1,8} media [0-9]{1,8} probe [0-9]{1,8} ms") ||
+                line.matches("homecam_miss_first [0-9]{1,10} (packet|video|keyframe) [0-9]{1,8} ms")))
+                add("Engine " + line.substring("homecam_miss_".length()));
+            return;
+        }
         String s = line.toLowerCase(Locale.ROOT);
         if (s.contains("homecam_cloud_guard_locked")) { add("Account protection: cloud requests paused"); return; }
         if (s.contains("homecam_cloud_guard_cooldown")) { add("Account protection: cloud cooldown active"); return; }

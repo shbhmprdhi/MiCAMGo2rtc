@@ -39,3 +39,18 @@ dependencies {
     androidTestImplementation libs.androidx.test.runner
     androidTestImplementation libs.androidx.test.junit
 }
+
+
+// Inventory the resolved release runtime graph, not just declared direct dependencies.
+tasks.register('writeReleaseDependencyInventory') {
+    doLast {
+        def components = configurations.releaseRuntimeClasspath.incoming.resolutionResult.allComponents
+        def coordinates = components.collect { it.moduleVersion }
+            .findAll { it != null && it.group != 'MiCamGo2RTC' && it.group != 'com.homecam.local' && it.version != 'unspecified' }
+            .collect { [name: it.group + ':' + it.name, version: it.version] }
+            .unique().sort { a,b -> a.name <=> b.name ?: a.version <=> b.version }
+        def output = rootProject.file('security-report/maven-inventory.json')
+        output.parentFile.mkdirs()
+        output.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(coordinates))
+    }
+}

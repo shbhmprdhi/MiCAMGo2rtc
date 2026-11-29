@@ -24,7 +24,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import java.io.ByteArrayInputStream
 
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Suppress("DEPRECATION")
 class MainActivity : ComponentActivity() {
     @Volatile private var root: String? = null

@@ -87,6 +87,11 @@ internal class ControlBridge(
                     try {
                         val method = obj.optString("method")
                         val target = obj.optString("target")
+                        // Streaming native media never travels through the JSON bridge.
+                        if (target.substringBefore('?') == "api/homecam/native") {
+                            send(reply,id,EngineControl.Reply(400,"Native stream requires native player",null))
+                            return@addWebMessageListener
+                        }
                         if (method == "GET" && target == "api/homecam/cameras") android.util.Log.i("HomeCam", "Web control handshake received")
                         val cloud = (target.substringBefore('?') == "api/xiaomi" && (method == "POST" || target.contains("?"))) ||
                             (target.substringBefore('?') == "api/homecam/prepare" && method == "POST")

@@ -2,3 +2,5 @@
 • Hold already-active hidden camera connections for up to 20 seconds without decoding.
 • Experimental native video-only Media3 test over private Unix IPC; normal player retained.
 • Preserve existing audio, PTZ, encrypted sessions and signed updates.
+• Engine connection, codec probe, packet and keyframe timing in advanced diagnostics.
+• CI dependency inventory and vulnerability reports for embedded Go binaries and Android runtime dependencies.
