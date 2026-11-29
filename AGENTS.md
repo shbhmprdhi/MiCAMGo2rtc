@@ -1,0 +1,46 @@
+# AGENTS.md — start here
+
+MiCamGo2RTC is a local-first Android viewer for Xiaomi/Mi Home cameras: native Kotlin host, bundled WebView dashboard, embedded pinned go2rtc (Go), private control/vault IPC, and an opt-in native Media3 video benchmark. The goal is immediate SD home previews and maximum-quality fullscreen without repetitive login or routine cloud traffic. The public repo has one canonical branch, main, and a signed testing release channel.
+
+## Five-minute startup (in this order)
+1. Verify repository identity, current remote main SHA, your checkout/base SHA, working tree and other open branches/PRs. Never assume a previous chat's head is current.
+2. Run `python3 scripts/agent-context.py` (read-only live GitHub report), or use the equivalent connector/API calls in [PLAYBOOK.md](docs/agent/PLAYBOOK.md). If access fails, label state unknown; never substitute an old snapshot.
+3. Read [README.md](README.md) for product requirements, hardware, architecture and measured behavior, [SECURITY.md](SECURITY.md) for security boundaries, and [DECISIONS.md](docs/agent/DECISIONS.md) for rationale.
+4. Review open [issues](https://github.com/shbhmprdhi/MiCAMGo2rtc/issues) and [PRs](https://github.com/shbhmprdhi/MiCAMGo2rtc/pulls), including claim/handoff comments. Fix relevant red CI before new work.
+5. Choose/claim one work order; use a short-lived topic branch from verified main. Read only the relevant implementation and tests. Confirm scope, acceptance criteria, overlapping files and dependencies.
+
+## Sources of truth (never copy live facts into a second status file)
+| Fact | Authority |
+| --- | --- |
+| Current source | Remote main SHA + files at that SHA |
+| APK version and engine pin | [gradle.properties](gradle.properties) at the inspected SHA |
+| Build status and artifacts | [Actions](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions), exact run/head SHA/job results |
+| Published signed APK | [Releases](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases), numeric homecam-build-* tag, assets, update.json and signer |
+| Active tasks/owners/blockers | GitHub issues, comments and PRs (not chat memory) |
+| Intent and enduring constraints | README, SECURITY, decisions; implementation and tests for actual behavior |
+| Physical measurements | Dated, sanitized evidence in README and [EVIDENCE.md](docs/agent/EVIDENCE.md); not inferred from CI |
+| Changes over time | Git history, release notes, releases, [EVIDENCE.md](docs/agent/EVIDENCE.md) |
+
+## Non-negotiable safeguards
+- Keep package/signing identity, existing secret, encrypted vault and in-place updates. Never print/access signing material, camera keys or raw configuration; public issues/PRs/logs must contain sanitized data only.
+- Local LAN first. Never add routine cloud fallback, scheduled credential probes, public HTTP/RTSP or public STUN. Do not weaken private IPC, media ticket, exact identity checks or cloud guard.
+- Preserve 20 s normal, 15 min failure, 24 h security cooldowns unless maintainer explicitly approves a measured change. These are local safeguards, not documented Xiaomi API limits. Respect Retry-After and account consent.
+- Current session experiment is bounded; preserve original issuance age; unknown/timeout failures are not auth rejection. Read code for exact policies.
+- Keep two primary destinations (Home and Settings), SD home, actual maximum 2K fullscreen, audio/PTZ/zoom/mute behavior, independent cameras and the working player until native parity is verified.
+- Do not claim CI proves camera hardware behavior, buffer duration equals live latency, or an incomplete audit is clean. No speculative protocol commands.
+- No force pushes, history rewriting, destructive cleanup, signing-key changes, unapproved dependency bulk upgrades or release asset replacement.
+
+## Parallel work
+- Issues are work orders; use [the work-order template](.github/ISSUE_TEMPLATE/work-order.md). Post a claim with unique session ID, base SHA, branch, file scope, acceptance criteria and UTC lease expiry; re-read issue/PR comments before editing. Claims are advisory, not a lock. If ownership overlaps or is ambiguous, coordinate before writing.
+- Branch: `agent/<issue-number>-<short-slug>` (add session suffix if needed). Keep changes scoped; use separate worktrees/checkouts. Never alter another agent's branch or working tree.
+- Shared hotspots: workflow, gradle.properties, release-notes, README, bridge/IPC, registry/offline, frontend player. Coordinate before changing these. Only the integration owner assigns a final version code and release notes when merging; parallel agents do not reserve the same release number.
+- Use PRs for parallel work. Recheck remote main before publishing; use non-force updates with expected SHA, or normal git fast-forward. On conflict, inspect and reconcile, not overwrite. Main is the only trusted signing/publishing branch.
+- Finish by posting evidence and remaining risks in issue/PR, link commit and CI, and explicitly release/extend the claim. No promises of future background work.
+
+## Build and handoff
+- The single [Android workflow](.github/workflows/android.yml) is the authoritative full build/test recipe; see [PLAYBOOK.md](docs/agent/PLAYBOOK.md).
+- Add focused regression tests; report commands/results and any not run. Inspect actual CI jobs, not just a queued run.
+- Code/dependency changes that affect APK require increasing version code and updating release-notes at integration; docs/tooling-only changes do not create a new APK. Never replace an existing immutable testing release.
+- Update durable docs only when behavior/decisions change; timestamp historical evidence and link exact source. Do not write a static "latest" dashboard or regenerate a tracked context snapshot.
+- Use the [PR/handoff template](.github/pull_request_template.md); record base/head, files, what changed, validation, release impact, physical evidence, blockers, and next concrete action.
+- For agent context tooling changes run `python3 scripts/agent-context.py --self-test`; this is an offline fixture, not a live health check.

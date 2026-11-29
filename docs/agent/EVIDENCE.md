@@ -1,0 +1,17 @@
+# Evidence and history index
+
+Not a live status page. The items below are historical anchors verified or reported on 29 November 2026. Use the live context helper for current state. Physical observations come from maintainer-provided sanitized logs/confirmation recorded in README, not an independent lab benchmark. Never publish raw camera credentials or full raw logs.
+
+| Milestone | Evidence | Limits |
+| --- | --- | --- |
+| Original legacy signed Android build | [run 46033551408](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46033551408) | Historic upgrade test, temporary artifact may expire. |
+| Foundation and v2 work | [PR 1](https://github.com/shbhmprdhi/MiCAMGo2rtc/pull/1), [PR 2](https://github.com/shbhmprdhi/MiCAMGo2rtc/pull/2), [main consolidation](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/6169db45087057e9c362f2a5380d25c3ba866851) | Old refs are not authoritative. |
+| Alpha07 signed regression baseline | [homecam-build-17](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-17) | Keep APK for future signed upgrade tests. |
+| Alpha13 core | [release](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-23), [CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46245496371) | Maintainer confirmed audible audio in both modes and physical PTZ; SD/2K and session restoration logged. |
+| Alpha15 native benchmark | [release](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-25), [CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46250211440) | Both cameras native hardware true; video-only, startup still waited for keyframe. |
+| Alpha16 keyframe replay | [release](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-26), [CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46251843038), [dated measured README](https://github.com/shbhmprdhi/MiCAMGo2rtc/blob/c1bf69a321dd67bef6b5035d9853717d3dec1b85/README.md) | Six fresh connections logged replay hits; measured SD 289/461 ms, fresh 2K 594/360 ms; not total app launch or glass-to-glass. Warm return can still wait. |
+| Alpha17 two-screen redesign | [release](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-27), [CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46254632158) | CI passes; complete physical visual/gesture matrix unverified. |
+| Alpha18 demand-driven retention | [release](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-28), [CI](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46260357163), [source](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/f4a101dc7db5db6f74461d798009409dce12f804) | Verified signed CI and publication; actual multi-day credential validity and camera rejection response not yet measured. |
+| Security audit | Alpha15/16 Security-Audit artifacts and CI logs (14-day retention); [SECURITY.md](../../SECURITY.md), README security section | Go and Maven findings reported, not fixed by the audit; inspect newest report and exact advisory. |
+
+Reference hardware and complete measurements are in README. For new evidence record date, app/version code and source/run, device/OS, camera model (not serial/IP), scenario, sample count, observed timing/result and limitations. Link exact immutable commit/run/release; include only minimal sanitized log excerpts. State whether CI, physical observation or inference. Update current product behavior in README, not a second live status table here.
