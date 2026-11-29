@@ -47,7 +47,7 @@ body.focus-mode .card.expanded .meta>.row+.row{margin-top:6px}
 <div id="signedIn" class="signed" hidden><span>Signed in</span><button id="reauth" type="button">Sign in again</button></div>
 <label class="settingLabel">Mi Home region<select id="region"><option value="i2">India</option><option value="cn">China</option><option value="sg">Singapore</option><option value="de">Europe</option><option value="us">US</option><option value="ru">Russia</option></select></label>
 <label class="check"><span>Renew expired sessions on Wi-Fi</span><input id="auto" type="checkbox" checked></label>
-<p class="muted">Renewal uses Xiaomi cloud. Account protection and cooldowns always apply.</p>
+<p class="muted">Saved local keys are tried first. Standard MISS credentials are retained encrypted for up to 7 days while we measure their real validity. Renewal uses Xiaomi cloud only when needed; account protection always applies.</p>
 <form id="login" hidden><label>Xiaomi email / phone<input name="username" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="off"></label><button class="primary">Sign in</button></form>
 <form id="challenge" hidden><img id="captcha" alt="CAPTCHA" hidden><span id="hint"></span><label>Verification code<input id="code" required autocomplete="off"></label><button class="primary">Verify</button></form>
 <form id="discover" hidden><label>Saved account<select name="id" id="accounts" required></select></label><button class="primary">Sync all cameras</button></form>

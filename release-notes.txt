@@ -1,5 +1,5 @@
-• Redesigned video-first home dashboard with only Home and Settings navigation.
-• New grouped Settings for cameras, account, playback, diagnostics and updates.
-• New adaptive launcher icon, themed icon, Android splash and native loading/recovery shell.
-• Consistent system light/dark design and refreshed fullscreen overlays.
-• Preserve Alpha16 sub-second startup optimization, local audio/PTZ, zoom and signed updates.
+• Reuse existing encrypted standard MISS camera credentials locally for up to seven days before renewal.
+• Preserve original credential age and track last successful connection; sanitized age/result diagnostics.
+• Stop repeated stale-key attempts across profiles; renew automatically only on explicit rejection, missing keys or retention limit, not ambiguous network errors.
+• Per-camera renewal countdowns, guard-aware scheduling and native notifications.
+• Keep all Xiaomi cloud protection intervals and Alpha17 UI/playback behavior.

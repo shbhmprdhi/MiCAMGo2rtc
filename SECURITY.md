@@ -27,3 +27,7 @@ Never port-forward the embedded engine or expose private camera URLs. No cloud f
 ### Alpha15 dependency audit
 
 Trusted builds now produce a separate Security-Audit artifact with Go binary scans for both ABIs and OSV lookup for resolved Android release runtime Maven dependencies. Report-only until findings are reviewed; scanner failure is explicitly recorded, not interpreted as clean. Binary symbol reachability may be incomplete for stripped builds. Build-time tooling, source-level reachability, full history secret scanning and device penetration testing remain separate work.
+
+### Alpha18 session retention experiment
+
+Standard MISS CS2/TUTK credentials may remain encrypted for seven days from original issuance (legacy/unknown one hour). This increases retention exposure on a compromised device; no longer-lived cloud login is requested. Exact identity/address and private IPC restrictions remain. A single stale validation per engine generation avoids alias/transport retry amplification; explicit rate-limited local retry is allowed. A typed explicit local authentication rejection removes the stored key; ambiguous failures retain it and do not request automatic cloud renewal. Last accepted timestamp is independent of issuance. Logs contain only age buckets and fixed outcomes. Cloud consent and cooldowns unchanged. Physical credential validity is still unknown.

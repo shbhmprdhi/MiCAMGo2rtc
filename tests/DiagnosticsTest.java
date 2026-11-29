@@ -34,6 +34,9 @@ public class DiagnosticsTest {
         Diagnostics.engine("homecam_miss_first 15 keyframe 1200 ms");
         Diagnostics.engine("homecam_miss_first 15 packet 100 ms secret");
         if(!Diagnostics.snapshot().contains("Engine first 15 keyframe 1200 ms")||Diagnostics.snapshot().contains("ms secret"))throw new AssertionError("Engine timing allowlist");
+        Diagnostics.engine("homecam_session 1-2d accepted");
+        Diagnostics.engine("homecam_session 1-2d accepted privateToken");
+        if(!Diagnostics.snapshot().contains("Session age 1-2d accepted")||Diagnostics.snapshot().contains("privateToken"))throw new AssertionError("Session diagnostic allowlist");
         Diagnostics.setVerbose(false);
         Diagnostics.frontend("Playback C3 home start sd mse");
         if(Diagnostics.snapshot().contains("C3 home")) throw new AssertionError("Playback verbosity");

@@ -37,6 +37,12 @@ final class Diagnostics {
         return "unclassified (details withheld)";
     }
     static void engine(String line) {
+        if (line.startsWith("homecam_session ")) {
+            if (line.matches("homecam_session (0-1h|1-6h|6-12h|12-24h|1-2d|2-7d|unknown) (attempt|accepted|rejected|unreachable|failed)") &&
+                (verbose || line.endsWith(" rejected") || line.endsWith(" unreachable")))
+                add("Session age " + line.substring("homecam_session ".length()));
+            return;
+        }
         if (line.startsWith("homecam_miss_")) {
             if (verbose && (line.matches("homecam_miss_timing [0-9]{1,10} connect [0-9]{1,8} media [0-9]{1,8} probe [0-9]{1,8} ms") ||
                 line.matches("homecam_miss_first [0-9]{1,10} (packet|video|keyframe) [0-9]{1,8} ms") ||
@@ -86,7 +92,7 @@ final class Diagnostics {
             return;
         }
         if (event.matches("Upstream (cs2\\+tcp|cs2\\+udp|tutk\\+udp|other) (private|public|loopback|link-local|unknown) bytes [0-9]{1,16}") || event.equals("Upstream not connected") || event.equals("Upstream sample unavailable") || event.matches("Player (playing|waiting|stalled|pause|ended)")) { if (verbose) add(event); return; }
-        if (event.matches("API (GET|PUT|POST|DELETE) (xiaomi|streams|preload|homecam/prepare|homecam/cameras|homecam/warm) [1-5][0-9]{2}") ||
+        if (event.matches("API (GET|PUT|POST|DELETE) (xiaomi|streams|preload|homecam/prepare|homecam/cameras|homecam/warm|homecam/session-retry) [1-5][0-9]{2}") ||
             event.matches("(Saved accounts|Discovered cameras) [0-9]{1,5}") ||
             event.matches("Connect (HD|SD) (mse|webrtc|webrtc,mse)") ||
             event.matches("(Camera first frame|First frame) [0-9]{1,8} ms") ||

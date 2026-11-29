@@ -58,6 +58,18 @@ internal class ControlBridge(
                     val ok = nativeVideo(obj.optString("source"))
                     send(reply,id,EngineControl.Reply(if(ok) 200 else 400,"",null))
                 }
+                "session-toast" -> {
+                    val text = when (obj.optString("status")) {
+                        "renewing" -> "Refreshing camera session securely…"
+                        "renewed" -> "Camera credentials refreshed"
+                        "rejected" -> "Camera session rejected. Renewal may be needed."
+                        "unreachable" -> "Camera unreachable. Saved credentials retained."
+                        "paused" -> "Camera renewal paused for account protection."
+                        else -> null
+                    }
+                    if (text != null && view.isShown && view.hasWindowFocus()) android.widget.Toast.makeText(view.context, text, android.widget.Toast.LENGTH_SHORT).show()
+                    send(reply,id,EngineControl.Reply(if(text!=null)200 else 400,"",null))
+                }
                 "media-ticket" -> send(reply, id, EngineControl.Reply(200, mediaTicket, null))
                 "event" -> {
                     Diagnostics.frontend(obj.optString("event").take(200))
