@@ -43,3 +43,7 @@ The supervisor opens a filesystem Unix socket in the app-private engine director
 The legacy player's three static assets are also packaged in the APK and served by WebView interception at the existing per-process origin. The page starts its private-control handshake after document commit. The Android smoke test checks the private socket, blocked TCP control routes, WebView handshake and crash recovery.
 
 The Keystore-backed credential vault component and Android instrumentation tests are present, but the engine still uses its existing private YAML until the next migration step. Do not interpret this intermediate build as encrypted credential persistence.
+
+## Encrypted engine configuration (v0.1.9)
+
+The service migrates legacy private YAML into the AES-256-GCM Keystore vault, commits ciphertext before unlinking the old file, and transfers the initial configuration over a dedicated mode-0600 filesystem Unix socket. Go loads it into RAM before initializing modules. Each configuration mutation sends a bounded snapshot over that channel and waits for the Android vault write acknowledgement. Losing the channel stops the engine and restores the last committed snapshot on restart. No plaintext configuration file is created on normal starts; the cloud cooldown state remains a separate non-credential file. Legacy deletion is not forensic secure erase. Only app-owned YAML sections are accepted; a missing or invalid key fails closed. TCP media transport remains transitional. Real camera login and device-upgrade migration still need validation.

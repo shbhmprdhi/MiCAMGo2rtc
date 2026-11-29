@@ -1,6 +1,7 @@
 package main
 
 import (
+    "os"
     "github.com/AlexxIT/go2rtc/internal/app"
     "github.com/AlexxIT/go2rtc/internal/api"
     "github.com/AlexxIT/go2rtc/internal/api/ws"
@@ -14,6 +15,9 @@ import (
 var engineVersion = "dev" // Set from gradle.properties by the Android build.
 
 func main() {
+    config, err := openHomeCamConfig()
+    if err != nil { os.Exit(1) }
+    defer config.Close()
     app.Version = engineVersion
     app.Init()
     api.Init()

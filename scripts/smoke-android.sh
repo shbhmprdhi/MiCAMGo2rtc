@@ -22,6 +22,11 @@ wait_for_ready() {
   return 1
 }
 wait_for_ready 1
+adb logcat -d -s HomeCam:I | grep 'Encrypted configuration channel ready'
+if [[ "$APK_PATH" == *-debug.apk ]]; then
+  adb shell run-as com.homecam.local ls no_backup/credentials.v1
+  adb shell run-as com.homecam.local test ! -e no_backup/engine/go2rtc.yaml
+fi
 adb logcat -d -s HomeCam:I | grep 'Private control ready; TCP control blocked'
 adb logcat -d -s HomeCam:I | grep 'Web control handshake received'
 echo 'PASS: installed APK, foreground engine and login screen ready'

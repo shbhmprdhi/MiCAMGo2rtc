@@ -15,7 +15,6 @@ import javax.crypto.spec.GCMParameterSpec
 /**
  * Versioned, authenticated, atomic storage. The Android Keystore holds only the
  * non-exportable AES key. Call off the UI thread. Never log payloads or errors.
- * Integration with engine persistence and legacy migration is a separate step.
  */
 internal class CredentialVault(
     private val file: File,

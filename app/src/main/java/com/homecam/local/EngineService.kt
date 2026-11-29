@@ -69,6 +69,8 @@ class EngineService : Service() {
     @Volatile private var active = false
     private var process: Process? = null
     private var socketFile: File? = null
+    private var vaultSocketFile: File? = null
+    private var vaultSocket: android.net.LocalSocket? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -179,8 +181,9 @@ class EngineService : Service() {
         val dir = File(noBackupFilesDir, "engine")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Private directory unavailable")
         val config = File(dir, "go2rtc.yaml")
-        ConfigMigration.prepare(config)
-        Diagnostics.add("Private configuration prepared")
+        val channel = VaultChannel(CredentialVault(this), config)
+        val initial = channel.initial()
+        Diagnostics.add("Encrypted configuration prepared")
         val (port, rtcPort) = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { http ->
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { rtc ->
                 http.localPort to rtc.localPort
@@ -191,15 +194,18 @@ class EngineService : Service() {
         val endpoint = "http://127.0.0.1:" + port + base + "/"
         val socket = File(dir, "ctl-" + base.substring(1, 9) + ".sock")
         socketFile = socket
+        val vaultPath = File(dir, "vlt-" + base.substring(1, 9) + ".sock")
+        vaultSocketFile = vaultPath
         // Preserve the previously validated Java override format exactly. Only generated
         // numeric ports and a hex path are interpolated; no user inputs are included.
         val overrideConfig = """{"app":{"modules":["api","ws","mp4","webrtc","xiaomi"]},"api":{"listen":"127.0.0.1:$port","unix_listen":"${socket.absolutePath}","tls_listen":"","base_path":"$base","allow_paths":["$base/","$base/api","$base/api/ws","$base/api/xiaomi","$base/api/homecam/prepare","$base/api/streams","$base/api/preload"]},"webrtc":{"listen":"127.0.0.1:$rtcPort","candidates":["127.0.0.1:$rtcPort"],"ice_servers":[],"filters":{"loopback":true,"ips":["127.0.0.1"],"networks":["udp4","tcp4"]}},"log":{"level":"info"}}"""
         val binary = File(applicationInfo.nativeLibraryDir, "libgo2rtc.so")
         if (!binary.canExecute()) throw IOException("Packaged engine is not executable")
         Diagnostics.add("Engine executable verified")
-        val builder = ProcessBuilder(binary.absolutePath, "-config", config.absolutePath, "-config", overrideConfig)
+        val builder = ProcessBuilder(binary.absolutePath, "-config", overrideConfig)
         builder.directory(dir)
         builder.redirectErrorStream(true)
+        builder.environment()["HOMECAM_VAULT_SOCKET"] = vaultPath.absolutePath
         builder.environment()["HOME"] = dir.absolutePath
         builder.environment()["TMPDIR"] = cacheDir.absolutePath
         val child = synchronized(processLock) {
@@ -217,6 +223,16 @@ class EngineService : Service() {
                 Diagnostics.add("Engine output interrupted")
             }
         }.apply { isDaemon = true; start() }
+        val connection = try { channel.connect(vaultPath.absolutePath, initial) } finally { initial.fill(0) }
+        vaultSocket = connection
+        Thread {
+            try { channel.serve(connection) }
+            catch (_: Exception) {
+                // If persistence is lost, stop this child. Supervisor restores last acknowledged state.
+                child.destroyForcibly()
+            }
+        }.apply { isDaemon = true; start() }
+        Log.i("HomeCam", "Encrypted configuration channel ready")
         return Launch(child, endpoint, socket.absolutePath, base)
     }
 
@@ -255,6 +271,10 @@ class EngineService : Service() {
         val child = synchronized(processLock) {
             process.also { process = null }
         }
+        try { vaultSocket?.close() } catch (_: IOException) { }
+        vaultSocket = null
+        vaultSocketFile?.delete()
+        vaultSocketFile = null
         if (child == null) { socketFile?.delete(); socketFile = null; return }
         child.destroy()
         try {

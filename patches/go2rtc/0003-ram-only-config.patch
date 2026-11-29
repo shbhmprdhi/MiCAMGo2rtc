@@ -1,0 +1,46 @@
+diff --git a/internal/app/config.go b/internal/app/config.go
+--- a/internal/app/config.go
++++ b/internal/app/config.go
+@@ -22,7 +22,10 @@
+ var configMu sync.Mutex
+ 
+-func PatchConfig(path []string, value any) error {
+-	if ConfigPath == "" {
++func PatchConfig(path []string, value any) error {
++	if homecamPersist != nil {
++		return patchHomeCamConfig(path, value)
++	}
++	if ConfigPath == "" {
+ 		return errors.New("config file disabled")
+ 	}
+ 
+@@ -54,7 +57,12 @@
+ var configs [][]byte
+ 
+-func initConfig(confs flagConfig) {
+-	if confs == nil {
++func initConfig(confs flagConfig) {
++	if homecamPersist != nil {
++		initStorage()
++		loadEnv(homecamConfig)
++		configs = append(configs, creds.ReplaceVars(homecamConfig))
++	}
++	if confs == nil && homecamPersist == nil {
+ 		confs = []string{"go2rtc.yaml"}
+ 	}
+ 
+@@ -68,8 +76,11 @@
+ 		} else if data := parseConfString(conf); data != nil {
+ 			configs = append(configs, data)
+-		} else {
+-			// config as file
+-			if ConfigPath == "" {
++		} else {
++			// config as file
++			if homecamPersist != nil {
++				continue // HomeCam must never load credentials from a file.
++			}
++			if ConfigPath == "" {
+ 				ConfigPath = conf
+ 				initStorage()
+ 			}
