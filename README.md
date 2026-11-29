@@ -97,7 +97,7 @@ Evaluate direct MediaCodec with framed H.264/H.265 access units and private IPC,
 | Multi-camera registry and independent RAM sessions | CI validated |
 | Two-camera dashboard, autoplay when prepared, transport fallback | CI validated on emulator/synthetic tests |
 | Adaptive higher-resolution probe and fallback | Alpha03 CI passed; actual MJSXJ18CM resolution unverified |
-| Stable update signing and in-place upgrade regression | Alpha04 workflow added; check signed push run before installing |
+| Stable update signing and in-place upgrade regression | Alpha04 workflow added; first signed run blocked by Maven HTTP 429, not a missing secret; check newest signed push |
 | Session reuse/Instant View after process death | Pending |
 | Native decoder, Compose, complete TCP removal | Pending |
 | Real-device benchmark, battery/lifecycle hardening and optional features | Pending |
@@ -135,7 +135,7 @@ Keep upstream customizations in [versioned patches](patches/go2rtc/README.md) an
 
 ## 6. Validation and troubleshooting
 
-CI covers wrapper integrity, JS syntax and per-camera policy, legacy migration/diagnostics, Go registration/RAM persistence/media routes/cloud guard/offline sessions, two ABIs, APK signing, API 35 startup/engine recovery, vault instrumentation on debug jobs and signed upgrade on trusted jobs. CI logs are the build record; do not duplicate all commit history in README.
+CI covers wrapper integrity, JS syntax and per-camera policy, legacy migration/diagnostics, Go registration/RAM persistence/media routes/cloud guard/offline sessions, two ABIs, APK signing, API 35 startup/engine recovery, vault instrumentation and signed upgrade on trusted jobs. Trusted pushes run debug instrumentation on a disposable emulator, then remove that test install before installing the older signed baseline and updating in place. PR jobs run debug validation only and publish no APK. The same trusted v2 push is not rebuilt as a duplicate PR job. CI logs are the build record; do not duplicate all commit history in README.
 
 Physical acceptance checklist:
 
