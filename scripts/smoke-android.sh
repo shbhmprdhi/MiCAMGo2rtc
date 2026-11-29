@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 VERSION=$(sed -n 's/^homecamVersionName=//p' gradle.properties)
-APK_PATH="${APK:-HomeCam-v${VERSION}-debug.apk}"
+APK_PATH="${APK:-MiCamGo2RTC-v${VERSION}-debug.apk}"
 adb install -r "$APK_PATH"
 adb logcat -c
 adb shell am start -W -n com.homecam.local/.MainActivity

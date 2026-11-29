@@ -1,10 +1,13 @@
-name: Build HomeCam APK
+name: Build MiCamGo2RTC APK
 on:
   push:
     branches: [main, v2/instant-view]
   pull_request:
     branches: [main]
   workflow_dispatch:
+concurrency:
+  group: micamgo2rtc-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   actions: read
@@ -152,13 +155,13 @@ jobs:
               if [ "$attempt" -eq 4 ]; then exit 1; fi
               sleep "$((attempt * 20))"
             done
-            python3 scripts/sign-apk.py app/build/outputs/apk/release/app-release-unsigned.apk HomeCam-v${HOMECAM_VERSION}.apk
-            APK=HomeCam-v${HOMECAM_VERSION}.apk
+            python3 scripts/sign-apk.py app/build/outputs/apk/release/app-release-unsigned.apk MiCamGo2RTC-v${HOMECAM_VERSION}.apk
+            APK=MiCamGo2RTC-v${HOMECAM_VERSION}.apk
             echo "DEBUG_APK=$PWD/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
           else
-            echo "::notice::PR/CI-only debug APK. Do not install it over the normal signed HomeCam app."
+            echo "::notice::PR/CI-only debug APK. Do not install it over the normal signed MiCamGo2RTC app."
             ./gradlew --no-daemon :app:assembleDebug
-            APK=HomeCam-v${HOMECAM_VERSION}-debug.apk
+            APK=MiCamGo2RTC-v${HOMECAM_VERSION}-debug.apk
             cp app/build/outputs/apk/debug/app-debug.apk "$APK"
           fi
           echo "APK=$APK" >> "$GITHUB_ENV"
@@ -205,10 +208,11 @@ jobs:
         with:
           name: HomeCam-Android-Update
           path: |
-            HomeCam-v*.apk
+            MiCamGo2RTC-v*.apk
             SHA256SUMS.txt
             SIGNING-CERTIFICATE.txt
           if-no-files-found: error
+          retention-days: 14
 
   publish:
     needs: apk
@@ -236,7 +240,7 @@ jobs:
           code=$(sed -n 's/^homecamVersionCode=//p' gradle.properties)
           [[ "$code" =~ ^[1-9][0-9]{0,8}$ && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]
           tag="homecam-build-$code"
-          apk="HomeCam-v$version.apk"
+          apk="MiCamGo2RTC-v$version.apk"
           cd release
           sha256sum -c SHA256SUMS.txt
           grep -Fx 'Signer #1 certificate SHA-256 digest: 2338c560e1520bea50f2d4d4ec20f03bd35f4ec1c409f1957a7e319014d4ffe2' SIGNING-CERTIFICATE.txt
@@ -258,4 +262,4 @@ jobs:
           fi
           gh release create "$tag" "$apk" update.json SHA256SUMS.txt SIGNING-CERTIFICATE.txt \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
-            --title "HomeCam $version (testing)" --notes-file ../release-notes.txt
+            --title "MiCamGo2RTC $version (testing)" --notes-file ../release-notes.txt

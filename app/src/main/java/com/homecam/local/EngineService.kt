@@ -106,7 +106,7 @@ class EngineService : Service() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_homecam)
-            .setContentTitle("HomeCam")
+            .setContentTitle(getString(R.string.app_name))
             .setContentText(message)
             .setContentIntent(open)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())

@@ -30,6 +30,7 @@ class UpdatePolicyTest {
             .put("apk","HomeCam-v0.2.0-alpha07.apk").put("size",1000)
             .put("sha256","a".repeat(64)).put("notes","Test notes")
         assertEquals(17,UpdatePolicy.parse(raw,17,16).code)
+        assertEquals(17,UpdatePolicy.parse(JSONObject(raw.toString()).put("apk","MiCamGo2RTC-v0.2.0-alpha07.apk"),17,16).code)
         for (bad in listOf("package" to "wrong", "signer" to "bad", "apk" to "../bad.apk")) {
             try { UpdatePolicy.parse(JSONObject(raw.toString()).put(bad.first,bad.second),17,16); fail("Accepted bad metadata") }
             catch (_: IllegalArgumentException) {}

@@ -1,3 +1,4 @@
-• In-app GitHub testing-channel updates: check, read changes, download and install.
-• Persistent signing and in-place upgrade validation.
-• Improved local dashboard startup and independent camera quality fallback.
+• Renamed the app to MiCamGo2RTC (existing package, credentials and signing identity preserved).
+• GitHub testing-channel updates with signed direct APK downloads and version checks.
+• Improved CI efficiency: superseded builds canceled, short-lived build artifacts, tested releases only.
+• Independent camera quality fallback and improved startup recovery.

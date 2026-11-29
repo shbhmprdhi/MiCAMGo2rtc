@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
                     showWeb(EngineControl(state.socket, state.base))
                 }
             }
-            EngineService.State.Starting -> showEngineMessage("Starting HomeCam…")
+            EngineService.State.Starting -> showEngineMessage("Starting MiCamGo2RTC…")
             is EngineService.State.Retrying -> showEngineMessage("Restarting camera engine…")
             EngineService.State.Failed -> showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
             EngineService.State.Stopped -> showEngineMessage("Camera engine stopped. Tap Retry to start.")
@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
         })
         Diagnostics.add("App launched; Android API " + Build.VERSION.SDK_INT)
         Diagnostics.add("Default network: " + networkType())
-        loading("Starting HomeCam…")
+        loading("Starting MiCamGo2RTC…")
     }
 
     override fun onStart() {
@@ -131,7 +131,7 @@ class MainActivity : ComponentActivity() {
             text = value; textSize = size; setTextColor(Color.WHITE)
             setPadding(8, 12, 8, 12)
         }
-        layout.addView(label("HomeCam", 28f).apply { typeface = Typeface.DEFAULT_BOLD })
+        layout.addView(label(getString(R.string.app_name), 28f).apply { typeface = Typeface.DEFAULT_BOLD })
         layout.addView(label("My cameras", 20f))
         layout.addView(label(message, 16f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
         repeat(2) {
@@ -298,7 +298,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showDiagnostics() {
         Diagnostics.add("Default network: " + networkType())
-        val snapshot = "HomeCam " + BuildConfig.VERSION_NAME + " | go2rtc " + BuildConfig.GO2RTC_VERSION + "\n" + Diagnostics.snapshot()
+        val snapshot = getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME + " | go2rtc " + BuildConfig.GO2RTC_VERSION + "\n" + Diagnostics.snapshot()
         val scroll = ScrollView(this)
         scroll.addView(TextView(this).apply {
             text = snapshot
@@ -312,7 +312,7 @@ class MainActivity : ComponentActivity() {
             .setView(scroll)
             .setPositiveButton("Copy logs") { _, _ ->
                 getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("HomeCam diagnostics", snapshot))
+                    .setPrimaryClip(ClipData.newPlainText("MiCamGo2RTC diagnostics", snapshot))
                 Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show()
             }
             .setNeutralButton("Clear logs") { _, _ -> Diagnostics.clear() }

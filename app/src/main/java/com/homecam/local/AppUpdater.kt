@@ -56,7 +56,7 @@ internal object UpdatePolicy {
         require(raw.getString("package") == "com.homecam.local" && raw.getString("signer") == SIGNER)
         require(code == expected && code > installed)
         require(version.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.]+)?")))
-        require(apk == "HomeCam-v$version.apk" && size in 1..MAX_APK)
+        require(apk in setOf("HomeCam-v$version.apk", "MiCamGo2RTC-v$version.apk") && size in 1..MAX_APK)
         require(sha.matches(Regex("[0-9a-f]{64}")) && notes.length <= 6000)
         return Info(code, version, apk, size, sha, notes)
     }
@@ -84,7 +84,7 @@ internal class AppUpdater(private val activity: MainActivity) {
         val info = permissionPending ?: return
         permissionPending = null
         if (activity.packageManager.canRequestPackageInstalls()) download(info)
-        else toast("Allow HomeCam to install updates, then check again.")
+        else toast("Allow MiCamGo2RTC to install updates, then check again.")
     }
     fun paused() { foreground = false }
     fun close() { closed = true; dialog?.dismiss(); downloadingDialog?.dismiss(); worker.shutdownNow() }
@@ -118,7 +118,7 @@ internal class AppUpdater(private val activity: MainActivity) {
                     busy = false
                     if (!foreground) return@ui
                     if (info != null) show(info)
-                    else if (manual) toast("HomeCam is up to date.")
+                    else if (manual) toast("MiCamGo2RTC is up to date.")
                 }
             } catch (_: Exception) {
                 ui { busy = false; if (manual && foreground) toast("Could not check for updates. Try again later.") }
@@ -130,7 +130,7 @@ internal class AppUpdater(private val activity: MainActivity) {
         if (dialog?.isShowing == true) return
         val size = String.format(java.util.Locale.ROOT, "%.1f MB", info.size / (1024.0 * 1024.0))
         val notice = if (metered()) "\n\nYou are on a metered connection." else ""
-        val message = "HomeCam ${info.version} · $size\nTesting channel$notice\n\nWhat's new\n${info.notes}\n\nYour saved cameras and login are retained by a normal signed update."
+        val message = "MiCamGo2RTC ${info.version} · $size\nTesting channel$notice\n\nWhat's new\n${info.notes}\n\nYour saved cameras and login are retained by a normal signed update."
         dialog = AlertDialog.Builder(activity)
             .setTitle("Update available")
             .setMessage(message)
@@ -156,13 +156,13 @@ internal class AppUpdater(private val activity: MainActivity) {
                 activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.packageName)))
             } catch (_: Exception) {
                 permissionPending = null
-                toast("Enable installation from HomeCam in Android settings, then retry.")
+                toast("Enable installation from MiCamGo2RTC in Android settings, then retry.")
             }
             return
         }
         busy = true
         val progress = android.app.ProgressDialog(activity).apply {
-            setTitle("Downloading HomeCam")
+            setTitle("Downloading MiCamGo2RTC")
             setMessage("Verifying the signed APK before installation…")
             setProgressStyle(android.app.ProgressDialog.STYLE_HORIZONTAL)
             max = 100
@@ -258,7 +258,7 @@ internal class AppUpdater(private val activity: MainActivity) {
             val c = url.openConnection() as HttpsURLConnection
             c.instanceFollowRedirects = false
             c.connectTimeout = 8_000; c.readTimeout = 15_000
-            c.setRequestProperty("User-Agent", "HomeCam-Updater")
+            c.setRequestProperty("User-Agent", "MiCamGo2RTC-Updater")
             c.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream")
             try {
                 val status = c.responseCode

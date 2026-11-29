@@ -1,10 +1,10 @@
-# HomeCam
+# MiCamGo2RTC
 
 Fast, local-first Android viewing for Xiaomi / Mi Home cameras. Open the app, see both cameras live, tap one for a larger view, and leave. No separate server, Termux, root or PC is required.
 
 ## 1. Requirements
 
-The reason for HomeCam is everyday viewing speed: Mi Home works but takes too long to open a feed and has significant live delay even on the same Wi-Fi. HomeCam should not behave like a go2rtc configuration utility.
+The reason for MiCamGo2RTC is everyday viewing speed: Mi Home works but takes too long to open a feed and has significant live delay even on the same Wi-Fi. MiCamGo2RTC should not behave like a go2rtc configuration utility.
 
 ### P0 — core experience
 
@@ -41,7 +41,7 @@ Targets are not measured results. Benchmark on the actual phone and cameras, inc
 
 ## 2. Architecture
 
-### Current implementation — v0.2.0-alpha06
+### Current implementation — v0.2.0-alpha07
 
 ~~~mermaid
 flowchart TD
@@ -108,7 +108,11 @@ Latest validated code before the signing change: [alpha03 CI](https://github.com
 
 ## 4. Install and update
 
-**Preferred:** [GitHub Releases](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases) publishes direct signed APKs on the testing channel after CI passes. Install the first updater-capable version manually once. HomeCam checks GitHub asynchronously after dashboard readiness at most once daily (or Settings → Check for updates); shows version, download size, metered network warning and release notes; downloads only on user approval; verifies SHA-256, package, version and the established signer before handing the APK to the Android installer. Android requires the one-time Install unknown apps permission for HomeCam and normal installer confirmation. No silent install, account data transmission, cloud retry or startup blocking. Offline viewing continues without GitHub. Debug builds disable the updater. A new version code is required for each release; existing release tags/assets are not overwritten by CI. The testing channel is intentional, not a stable production release.
+**Branding:** the app is now called MiCamGo2RTC (formerly HomeCam). Package ID `com.homecam.local`, signing certificate, vault alias, preferences, internal protocol names, and release tags `homecam-build-<versionCode>` remain unchanged for upgrade compatibility. New APK filenames use `MiCamGo2RTC-v<version>.apk`; updater metadata accepts historical HomeCam filenames as well. CI-only artifact identifier remains `HomeCam-Android-Update` for compatibility with build tooling.
+
+**Resource usage:** standard GitHub-hosted runners in this public repository are free under GitHub terms. Run actual software development/build/test work only; newer pushes cancel superseded workflow runs, temporary artifacts expire after 14 days, and GitHub Releases retains versioned signed APKs. Do not run periodic idle jobs or duplicate builds. Release publication requires passing CI. See [Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage) and [release limits](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases).
+
+**Preferred:** [GitHub Releases](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases) publishes direct signed APKs on the testing channel after CI passes. Install the first updater-capable version manually once. MiCamGo2RTC checks GitHub asynchronously after dashboard readiness at most once daily (or Settings → Check for updates); shows version, download size, metered network warning and release notes; downloads only on user approval; verifies SHA-256, package, version and the established signer before handing the APK to the Android installer. Android requires the one-time Install unknown apps permission for MiCamGo2RTC and normal installer confirmation. No silent install, account data transmission, cloud retry or startup blocking. Offline viewing continues without GitHub. Debug builds disable the updater. A new version code is required for each release; existing release tags/assets are not overwritten by CI. The testing channel is intentional, not a stable production release.
 
 **Fallback:** use only the signed user APK from a successful trusted push build. Open [Actions](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions), choose the latest successful push run on the active development branch (currently v2/instant-view), then download **HomeCam-Android-Update**, extract and install the APK over the existing app. GitHub sign-in may be required. Do not uninstall or clear data during normal updates.
 
@@ -157,6 +161,6 @@ One repository: [MiCAMGo2rtc](https://github.com/shbhmprdhi/MiCAMGo2rtc). Keep i
 
 For a new chat:
 
-> Continue HomeCam development at https://github.com/shbhmprdhi/MiCAMGo2rtc. Read the README on the active branch, verify the actual PR/CI head, fix failures first, then implement the next P0 requirement. Preserve local playback, cloud protection, encrypted credentials, private IPC and established signing certificate. Keep the same repository and package, update the README's current status, test incremental commits and report real verification and blockers. Never invent physical-camera results.
+> Continue MiCamGo2RTC development at https://github.com/shbhmprdhi/MiCAMGo2rtc. Read the README on the active branch, verify the actual PR/CI head, fix failures first, then implement the next P0 requirement. Preserve local playback, cloud protection, encrypted credentials, private IPC and established signing certificate. Keep the same repository and package, update the README's current status, test incremental commits and report real verification and blockers. Never invent physical-camera results.
 
 Maintain this README as the canonical requirements, architecture, security, build and handoff document. Update current facts rather than append duplicate historical sections. Git history retains detailed changes.
