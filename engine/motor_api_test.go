@@ -32,3 +32,18 @@ func TestHomeCamMotorStatusRequest(t *testing.T){
         if w.Code!=tc.want{t.Errorf("motor status got %d want %d",w.Code,tc.want)}
     }
 }
+
+func TestHomeCamMotorProtocolRequest(t *testing.T){
+    for _,tc:=range []struct{method,query string;want int}{
+        {"POST","src=homecam_hd",400},
+        {"GET","",400},
+        {"GET","src=homecam_hd&src=homecam_sd",400},
+        {"GET","src=xiaomi%3A%2F%2Fsecret",400},
+        {"GET","src=homecam_hd&extra=1",400},
+        {"GET","src=hc_0123456789abcdef0123456789abcdef_q3",404},
+    }{
+        w:=httptest.NewRecorder()
+        apiHomeCamProtocol(w,httptest.NewRequest(tc.method,"/api/homecam/protocol?"+tc.query,nil))
+        if w.Code!=tc.want{t.Errorf("protocol status got %d want %d",w.Code,tc.want)}
+    }
+}
