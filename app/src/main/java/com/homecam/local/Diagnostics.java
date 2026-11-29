@@ -73,6 +73,7 @@ final class Diagnostics {
                 event.matches(PLAYBACK + "media (playing|waiting|stalled|resize)") ||
                 event.matches(PLAYBACK + "audio (requested|muted|rtc-start|rtc-track|rtc-failed|mse-track|unavailable|embedded-rtc)") ||
                 event.matches(PLAYBACK + "motor (left|right|up|down) (requested|sent|failed)") ||
+                event.matches(PLAYBACK + "motor capability (ready|inactive|unsupported|missing|unavailable)") ||
                 event.matches(PLAYBACK + "stop (switch|failure|pause|refresh|dispose|other)"))) add(event);
             return;
         }

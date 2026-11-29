@@ -13,8 +13,12 @@ func homeCamMotorPayload(operation int) ([]byte,error) {
     return fmt.Appendf(binary.BigEndian.AppendUint32(nil,cmdMotorReq),`{"operation":%d}`,operation),nil
 }
 
+// This describes the implemented command path, not confirmed physical movement.
+func (p *Producer) HomeCamMotorSupported() bool {
+    return p.client!=nil && p.client.model!=ModelDafang && p.client.model!=ModelXiaofang
+}
 func (p *Producer) HomeCamMotor(operation int) error {
-    if p.client==nil || p.client.model==ModelDafang || p.client.model==ModelXiaofang {
+    if !p.HomeCamMotorSupported() {
         return errors.New("motor protocol unavailable")
     }
     payload,err:=homeCamMotorPayload(operation)

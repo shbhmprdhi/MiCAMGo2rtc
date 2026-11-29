@@ -1,4 +1,4 @@
-• Experimental local pan/tilt D-pad in fullscreen for compatible Xiaomi MISS cameras.
-• Translucent auto-hiding movement controls; single tap sends one motor step on the existing stream.
-• Mute/unmute, pinch zoom, Fit/Fill, Reset zoom and Close remain available.
-• No cloud requests or second camera connection for motor control. Hardware movement requires testing.
+• Fix missing private PTZ endpoint allowlist.
+• Show fullscreen D-pad even while motor support is being checked.
+• Detect motor capability from the active camera connection, with visible unavailable/unsupported status and diagnostic logs.
+• No extra camera connection or cloud request; one movement step per tap.

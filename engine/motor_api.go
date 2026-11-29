@@ -35,20 +35,37 @@ func validMotorRequest(r *http.Request) (string,int,bool) {
 // Private Unix control API only. One discrete step per explicit request;
 // no continuous movement, no retries, no cloud fallback.
 func apiHomeCamMotor(w http.ResponseWriter,r *http.Request) {
+    if r.Method==http.MethodGet {
+        q,err:=url.ParseQuery(r.URL.RawQuery)
+        if err!=nil||len(q)!=1||len(q["src"])!=1||r.ContentLength!=0||r.URL.RawPath!=""||!app.IsHomeCamStreamName(q.Get("src")){http.Error(w,"invalid motor status request",400);return}
+        stream:=registeredMotorStream(q.Get("src"))
+        if stream==nil{http.Error(w,"camera unavailable",404);return}
+        motorReply(w,stream.HomeCamMotorStatus())
+        return
+    }
     src,op,ok:=validMotorRequest(r)
     if !ok{http.Error(w,"invalid motor request",400);return}
     if !motorMu.TryLock(){http.Error(w,"motor busy",409);return}
     defer motorMu.Unlock()
     if time.Since(motorLast)<650*time.Millisecond{http.Error(w,"motor cooldown",429);return}
-    stream:=streams.Get(src)
+    stream:=registeredMotorStream(src)
     if stream==nil{http.Error(w,"camera unavailable",404);return}
+    motorLast=time.Now()
+    motorReply(w,stream.HomeCamMotor(op))
+}
+
+func registeredMotorStream(src string) *streams.Stream {
+    stream:=streams.Get(src)
+    if stream==nil{return nil}
     // Only registered, validated local Xiaomi sources may move.
     sources:=stream.Sources()
-    if len(sources)!=1{http.Error(w,"camera unavailable",404);return}
+    if len(sources)!=1{return nil}
     u,err:=url.Parse(sources[0])
-    if err!=nil||!localCamera(u)||!cameraStreamMatches(src,u){http.Error(w,"camera unavailable",404);return}
-    motorLast=time.Now()
-    err=stream.HomeCamMotor(op)
+    if err!=nil||!localCamera(u)||!cameraStreamMatches(src,u){return nil}
+    return stream
+}
+
+func motorReply(w http.ResponseWriter,err error){
     switch {
     case err==nil:w.WriteHeader(http.StatusNoContent)
     case errors.Is(err,streams.ErrHomeCamMotorBusy),errors.Is(err,streams.ErrHomeCamMotorInactive):

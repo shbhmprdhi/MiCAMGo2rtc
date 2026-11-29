@@ -41,7 +41,7 @@ Targets are not measured results. Benchmark on the actual phone and cameras, inc
 
 ## 2. Architecture
 
-### Current implementation — v0.2.0-alpha12
+### Current implementation — v0.2.0-alpha13
 
 ~~~mermaid
 flowchart TD
@@ -184,3 +184,7 @@ Alpha10 signed CI passed and the user confirmed automatic landscape/2K fullscree
 ### Alpha12 — experimental local motor controls
 
 MJSXJ18CM has physical pan/tilt and digital zoom. Exact firmware motor compatibility remains unverified. The pinned upstream declares MISS motor opcode 0x112; [upstream PR #2531](https://github.com/AlexxIT/go2rtc/pull/2531) reports discrete movements on a similar Xiaomi 2K camera. Our minimal overlays use standard MISS commands 1–4 for left/right/up/down on the selected already-active producer, not an extra connection or cloud call. Only compatible prepared CS2/TUTK standard MISS candidates show a translucent fullscreen D-pad. One explicit tap sends a single step, global 650 ms minimum interval and one command in flight; no continuous movement, automatic repeat, calibration, or raw payload endpoint. Private Unix POST only, TCP blocked. A successful write means command sent, not physical movement verified. Existing digital zoom and explicit mute/unmute, Fit/Fill, Reset zoom and Close remain. Advanced diagnostics log only direction/outcome. CI tests validate payload, request filtering, inactive/no-dial behavior and TCP denial. Physical acceptance: close Mi Home live view, open each camera fullscreen, tap one direction at a time and verify movement, correct direction, and uninterrupted video. Alpha12 CI pending; Alpha11 build may be superseded by this change.
+
+### Alpha13 — PTZ visibility and private route fix
+
+Alpha12 [CI passed](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46244740531), but user reported no D-pad. Found missing motor route in the engine runtime allow_paths (the Kotlin allowlist alone was insufficient). Registry-time candidate was also an unreliable UI gate; the exact reason for the absent D-pad on the device is not confirmed. Always show the translucent D-pad in fullscreen while controls are visible, disabled until a read-only Unix GET confirms the actual active producer supports our standard MISS command implementation. No movement on capability checks; at most three checks on transient inactive status. Unsupported/unavailable states are visible and sanitized logs record capability and movement result. Engine readiness tests check private route acceptance (invalid GET must return 400) and TCP denial (404). Existing POST validation, rate limiting, single-step and no-cloud policy retained. A ready status is not physical proof of PTZ; user must test. Alpha13 CI pending.

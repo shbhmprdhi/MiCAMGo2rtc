@@ -13,6 +13,13 @@ var (
 // lock as stop/reconnect during the single command write.
 func (s *Stream) HomeCamMotor(operation int) error {
     if operation<1||operation>4{return ErrHomeCamMotorUnsupported}
+    return s.homeCamMotor(operation)
+}
+
+// Read-only inspection of the existing connection. No command or dial.
+func (s *Stream) HomeCamMotorStatus() error {return s.homeCamMotor(0)}
+
+func (s *Stream) homeCamMotor(operation int) error {
     if !s.mu.TryLock(){return ErrHomeCamMotorBusy}
     if len(s.consumers)==0 || len(s.producers)!=1 {s.mu.Unlock();return ErrHomeCamMotorInactive}
     producer:=s.producers[0]
@@ -20,7 +27,8 @@ func (s *Stream) HomeCamMotor(operation int) error {
     defer producer.mu.Unlock()
     s.mu.Unlock()
     if producer.state!=stateStart||producer.conn==nil{return ErrHomeCamMotorInactive}
-    motor,ok:=producer.conn.(interface{HomeCamMotor(int)error})
-    if !ok{return ErrHomeCamMotorUnsupported}
+    motor,ok:=producer.conn.(interface{HomeCamMotor(int)error;HomeCamMotorSupported()bool})
+    if !ok||!motor.HomeCamMotorSupported(){return ErrHomeCamMotorUnsupported}
+    if operation==0{return nil}
     return motor.HomeCamMotor(operation)
 }

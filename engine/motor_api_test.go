@@ -18,3 +18,17 @@ func TestHomeCamMotorRequest(t *testing.T){
     if _,_,ok:=validMotorRequest(httptest.NewRequest("GET","/api/homecam/motor?src="+src+"&direction=up",nil));ok{t.Fatal("GET accepted")}
     if _,_,ok:=validMotorRequest(httptest.NewRequest("POST","/api/homecam/motor?src="+src+"&direction=up",strings.NewReader("raw")));ok{t.Fatal("body accepted")}
 }
+
+func TestHomeCamMotorStatusRequest(t *testing.T){
+    for _,tc:=range []struct{query string;want int}{
+        {"",400},
+        {"src=homecam_hd&direction=left",400},
+        {"src=homecam_hd&src=homecam_sd",400},
+        {"src=xiaomi%3A%2F%2Fsecret",400},
+        {"src=hc_0123456789abcdef0123456789abcdef_q3",404},
+    }{
+        w:=httptest.NewRecorder()
+        apiHomeCamMotor(w,httptest.NewRequest("GET","/api/homecam/motor?"+tc.query,nil))
+        if w.Code!=tc.want{t.Errorf("motor status got %d want %d",w.Code,tc.want)}
+    }
+}

@@ -92,7 +92,7 @@ class CameraSession {
         this.player=null;this.timer=null;this.frameId=0;
         this.node=el('article','card');this.view=el('div','view');this.overlay=el('div','placeholder','Connecting…');
         this.view.append(this.overlay);
-        this.motorBusy=false;this.motorLast=0;this.motorNotice=el('span','motor-notice');this.motorNotice.setAttribute('role','status');
+        this.motorBusy=false;this.motorLast=0;this.motorState='inactive';this.motorCheck=0;this.motorNotice=el('span','motor-notice');this.motorNotice.setAttribute('role','status');
         this.dpad=el('div','dpad');this.dpad.hidden=true;this.dpad.setAttribute('aria-label','Experimental camera pan and tilt');
         this.dpadButtons=[];
         for(const [direction,arrow] of [['up','↑'],['left','←'],['right','→'],['down','↓']]){
@@ -142,7 +142,7 @@ class CameraSession {
         this.trace("switch "+old+" to "+profileName(this.plan.source)+" "+(value?"fullscreen":"home"));
         this.full.textContent=value?'Close':'Fullscreen';this.full.hidden=false;
         this.node.classList.toggle('expanded',value);
-        this.motorNotice.textContent='';this.updateMotorControls(false);
+        this.motorState='inactive';this.motorNotice.textContent='Connecting…';this.updateMotorControls(false);
         this.fitButton.hidden=this.resetButton.hidden=!value;
         this.fill=false;this.fitButton.textContent='Fill';this.resetZoom();this.clearGestures();
         this.node.classList.remove('controls-hidden');
@@ -188,7 +188,7 @@ class CameraSession {
     }
     frame(){
         const now=performance.now();this.lastFrame=now;
-        if(this.first===null){this.first=now;event('Camera first frame '+Math.round(now-this.started)+' ms');const v=this.player.video;this.trace('first '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' '+metric(now-this.started)+' ms');this.setStatus('Live',true,'');if(this.audioWanted)this.startAudio();}
+        if(this.first===null){this.first=now;event('Camera first frame '+Math.round(now-this.started)+' ms');const v=this.player.video;this.trace('first '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' '+metric(now-this.started)+' ms');this.setStatus('Live',true,'');if(this.expanded)this.checkMotor();if(this.audioWanted)this.startAudio();}
         if(now-this.first>=15000)this.policy.stable();
     }
     tick(){
@@ -234,6 +234,7 @@ class CameraSession {
         this.trace('sample '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' video '+vc+' audio '+ac+' fps '+fps+' frames '+frames+' dropped '+dropped+' buffered '+buffered+' ms');
     }
     stop(reason="other"){
+        this.motorCheck++;this.motorState='inactive';this.updateMotorControls(false);
         if(this.player)this.trace("stop "+reason);
         this.stopAudio();
         if(this.timer!==null){clearTimeout(this.timer);this.timer=null;}
@@ -335,11 +336,30 @@ class CameraSession {
         this.audioWanted=true;this.trace('audio requested');this.startAudio();
     }
     updateMotorControls(live){
-        this.dpad.hidden=!this.expanded||this.card.motorCandidate!==true;
-        for(const b of this.dpadButtons)b.disabled=!live||this.motorBusy;
+        this.dpad.hidden=!this.expanded;
+        for(const b of this.dpadButtons)b.disabled=!live||this.motorBusy||this.motorState!=='ready';
+    }
+    async checkMotor(){
+        const generation=++this.motorCheck,player=this.player,source=this.currentSource;
+        if(!this.expanded||!player||this.first===null)return;
+        this.motorState='inactive';this.motorNotice.textContent='Checking PTZ…';this.updateMotorControls(true);
+        for(let attempt=0;attempt<3;attempt++){
+            if(generation!==this.motorCheck||this.player!==player||!this.expanded||!active||document.hidden)return;
+            let state='unavailable';
+            try{
+                const r=await controlFetch('homecam/motor',{src:source});
+                state=r.status===204?'ready':r.status===409?'inactive':r.status===422?'unsupported':r.status===404?'missing':'unavailable';
+            }catch{}
+            if(generation!==this.motorCheck||this.player!==player||!this.expanded)return;
+            this.trace('motor capability '+state);
+            if(state==='inactive'&&attempt<2){await sleep(500);continue;}
+            this.motorState=state;
+            this.motorNotice.textContent={ready:'PTZ · Experimental',inactive:'Camera not ready',unsupported:'PTZ unsupported',missing:'PTZ route unavailable',unavailable:'PTZ check failed'}[state];
+            this.updateMotorControls(this.first!==null);return;
+        }
     }
     async moveCamera(direction){
-        if(!this.expanded||!active||document.hidden||this.first===null||this.card.motorCandidate!==true||this.motorBusy||performance.now()-this.motorLast<650)return;
+        if(!this.expanded||!active||document.hidden||this.first===null||this.motorState!=='ready'||this.motorBusy||performance.now()-this.motorLast<650)return;
         const player=this.player,source=this.currentSource;
         this.motorLast=performance.now();this.motorBusy=true;this.updateMotorControls(true);this.showControls();
         this.motorNotice.textContent='Sending…';this.trace('motor '+direction+' requested');
