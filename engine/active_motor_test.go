@@ -33,3 +33,8 @@ func TestHomeCamMotorStatus(t *testing.T){
     if !errors.Is(s.HomeCamMotorStatus(),ErrHomeCamMotorUnsupported){t.Fatal("unsupported status")}
     if !errors.Is(s.HomeCamMotor(1),ErrHomeCamMotorUnsupported)||m.calls!=1{t.Fatal("unsupported motor moved")}
 }
+
+func TestHomeCamProtocolInactive(t *testing.T){
+    s:=NewStream("test")
+    if _,_,_,err:=s.HomeCamProtocolInfo();err!=ErrHomeCamMotorInactive{t.Fatal("inactive producer must not dial")}
+}

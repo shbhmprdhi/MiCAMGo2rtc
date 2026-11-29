@@ -91,6 +91,27 @@ internal class ControlBridge(
                     fullscreen(obj.optBoolean("enabled"))
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
+                "protocol-debug" -> {
+                    val prefs = view.context.getSharedPreferences("diagnostics", android.content.Context.MODE_PRIVATE)
+                    if (obj.has("enabled")) {
+                        prefs.edit().putBoolean("protocolDebug", obj.optBoolean("enabled", false)).apply()
+                        Diagnostics.add(if (prefs.getBoolean("protocolDebug", false)) "Camera protocol diagnostics enabled" else "Camera protocol diagnostics disabled")
+                    }
+                    send(reply, id, EngineControl.Reply(200, JSONObject().put("enabled", prefs.getBoolean("protocolDebug", false)).toString(), null))
+                }
+                "protocol-event" -> {
+                    val enabled = view.context.getSharedPreferences("diagnostics", android.content.Context.MODE_PRIVATE).getBoolean("protocolDebug", false)
+                    val camera = obj.optString("camera")
+                    val protocol = obj.optString("protocol")
+                    val scope = obj.optString("scope")
+                    val model = obj.optString("model")
+                    val valid = camera.matches(Regex("C[1-9][0-9]{0,3}")) &&
+                        protocol in setOf("cs2+tcp", "cs2+udp", "tutk+udp", "other", "unavailable") &&
+                        scope in setOf("private", "public", "loopback", "link-local", "unknown") &&
+                        model.matches(Regex("unknown|(?:chuangmi|isa|xiaomi|mijia|lumi)\\.camera\\.[a-z0-9]{1,32}"))
+                    if (enabled && valid) Diagnostics.add("Camera protocol $camera $protocol $scope model $model")
+                    send(reply, id, EngineControl.Reply(if (valid) 200 else 400, "", null))
+                }
                 "verbose" -> {
                     verbose(obj.optBoolean("enabled"))
                     send(reply, id, EngineControl.Reply(200, "", null))
