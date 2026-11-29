@@ -1,11 +1,12 @@
 name: Build HomeCam APK
 on:
   push:
-    branches: [main]
+    branches: [main, v2/instant-view]
   pull_request:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   apk:
     runs-on: ubuntu-24.04
@@ -127,11 +128,16 @@ jobs:
           mv "$ROOT/app/src/main/assets-go2rtc-license.tmp" "$ROOT/app/src/main/assets/go2rtc-LICENSE"
       - name: Build APK (persistent signing when configured)
         env:
-          HOMECAM_SIGNING_KEY: ${{ github.event_name != 'pull_request' && secrets.HOMECAM_SIGNING_KEY || '' }}
+          TRUSTED_UPDATE: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2/instant-view') }}
+          HOMECAM_SIGNING_KEY: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2/instant-view') && secrets.HOMECAM_SIGNING_KEY || '' }}
         shell: bash
         run: |
           set -euo pipefail
-          if [ -n "$HOMECAM_SIGNING_KEY" ]; then
+          if [ "$TRUSTED_UPDATE" = true ]; then
+            if [ -z "$HOMECAM_SIGNING_KEY" ]; then
+              echo "::error::HOMECAM_SIGNING_KEY missing; refusing to publish an incompatible update."
+              exit 1
+            fi
             # Retry transient Maven/Google repository failures without bypassing lint.
             for attempt in 1 2 3 4; do
               if env -u HOMECAM_SIGNING_KEY ./gradlew --no-daemon :app:assembleRelease; then
@@ -143,18 +149,40 @@ jobs:
             python3 scripts/sign-apk.py app/build/outputs/apk/release/app-release-unsigned.apk HomeCam-v${HOMECAM_VERSION}.apk
             APK=HomeCam-v${HOMECAM_VERSION}.apk
           else
-            echo "::warning::No persistent signing secret; this is a temporary debug APK and may not upgrade existing installations."
+            echo "::notice::PR/CI-only debug APK. Do not install it over the normal signed HomeCam app."
             ./gradlew --no-daemon :app:assembleDebug
             APK=HomeCam-v${HOMECAM_VERSION}-debug.apk
             cp app/build/outputs/apk/debug/app-debug.apk "$APK"
           fi
           echo "APK=$APK" >> "$GITHUB_ENV"
+          echo "TRUSTED_UPDATE=$TRUSTED_UPDATE" >> "$GITHUB_ENV"
+          if [ "$TRUSTED_UPDATE" = true ]; then
+            echo "ARTIFACT_NAME=HomeCam-Android-Update" >> "$GITHUB_ENV"
+          else
+            echo "ARTIFACT_NAME=HomeCam-CI-Only-Debug" >> "$GITHUB_ENV"
+          fi
       - name: Verify APK and signature
         run: |
           unzip -l "$APK" | grep 'lib/arm64-v8a/libgo2rtc.so'
           unzip -l "$APK" | grep 'lib/x86_64/libgo2rtc.so'
-          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK"
+          set -euo pipefail
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee SIGNING-CERTIFICATE.txt
+          if [ "$TRUSTED_UPDATE" = true ]; then
+            bash scripts/verify-update-signature.sh "$APK"
+          fi
           sha256sum "$APK" > SHA256SUMS.txt
+      - name: Fetch previous signed APK for upgrade regression
+        if: env.TRUSTED_UPDATE == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/homecam-upgrade"
+          gh run download 46033551408 --repo "$GITHUB_REPOSITORY" --name HomeCam-Android --dir "$RUNNER_TEMP/homecam-upgrade"
+          mapfile -t old < <(find "$RUNNER_TEMP/homecam-upgrade" -type f -name '*.apk')
+          test "${#old[@]}" -eq 1
+          bash scripts/verify-update-signature.sh "${old[0]}"
+          echo "PREVIOUS_SIGNED_APK=${old[0]}" >> "$GITHUB_ENV"
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -168,11 +196,12 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: bash scripts/smoke-android.sh && bash scripts/test-android.sh
+          script: bash scripts/upgrade-android.sh && bash scripts/smoke-android.sh && bash scripts/test-android.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: HomeCam-Android
+          name: ${{ env.ARTIFACT_NAME }}
           path: |
             HomeCam-v*.apk
             SHA256SUMS.txt
+            SIGNING-CERTIFICATE.txt
           if-no-files-found: error
