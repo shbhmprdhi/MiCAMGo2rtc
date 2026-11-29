@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -64,4 +64,14 @@ test('home prefers SD, fullscreen prefers 2K, with independent fallback',()=>{
   assert.equal(fallback.failure(),'next');assert.equal(fallback.source,q3);
   assert.equal(fallback.observe(2304,1296),'stay');
   assert.equal(viewingPlan({...card,sd:''},['mse']).source,q3);
+});
+
+test('fullscreen fit/fill and zoom preserve aspect and constrain panning',()=>{
+    assert.deepEqual(zoomBounds(1600,720,2304,1296,1,false),{x:0,y:0});
+    const fill=zoomBounds(1600,720,2304,1296,1,true);
+    assert.equal(fill.x,0);assert.equal(fill.y,90);
+    assert.deepEqual(zoomBounds(1600,720,2304,1296,2,false),{x:480,y:360});
+    assert.equal(clampZoom(7),5);assert.equal(clampZoom(.1),1);
+    assert.equal(clampPan(-800,480),-480);assert.equal(clampPan(200,0),0);
+    assert.deepEqual(zoomBounds(0,720,2304,1296,2),{x:0,y:0});
 });

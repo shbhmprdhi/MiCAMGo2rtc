@@ -82,3 +82,13 @@ export function viewingPlan(card,modes,fullscreen=false){
     const ordered=fullscreen?candidates:[...new Set([card.sd,...candidates].filter(Boolean))];
     return new ResolutionPlan(ordered,modes,fullscreen?2304*1296:1);
 }
+
+// Transform in viewport-centred coordinates, preserving aspect ratio.
+// Fit shows the entire image. Fill crops to the viewport, never stretches.
+export function zoomBounds(viewWidth,viewHeight,videoWidth,videoHeight,zoom,fill=false){
+    if(![viewWidth,viewHeight,videoWidth,videoHeight].every(n=>Number.isFinite(n)&&n>0))return {x:0,y:0};
+    const ratio=fill?Math.max(viewWidth/videoWidth,viewHeight/videoHeight):Math.min(viewWidth/videoWidth,viewHeight/videoHeight);
+    return {x:Math.max(0,(videoWidth*ratio*zoom-viewWidth)/2),y:Math.max(0,(videoHeight*ratio*zoom-viewHeight)/2)};
+}
+export function clampZoom(value){return Math.min(5,Math.max(1,Number.isFinite(value)?value:1));}
+export function clampPan(value,limit){return Math.min(limit,Math.max(-limit,Number.isFinite(value)?value:0));}

@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -87,6 +87,7 @@ class CameraSession {
     constructor(card){
         this.number=++nextCameraNumber;this.card=card;this.modes=playableModes();this.policy=new PlaybackPolicy(this.modes);
         this.expanded=false;this.audioWanted=false;this.audioPlayer=null;this.audioTimer=null;
+        this.zoom=1;this.panX=0;this.panY=0;this.fill=false;this.pointers=new Map();this.gesture=null;this.controlTimer=null;this.tapTimer=null;this.lastTap=0;
         this.plans=[viewingPlan(card,this.modes,false),viewingPlan(card,this.modes,true)];this.plan=this.plans[0];
         this.player=null;this.timer=null;this.frameId=0;
         this.node=el('article','card');this.view=el('div','view');this.overlay=el('div','placeholder','Connecting…');
@@ -98,14 +99,24 @@ class CameraSession {
         this.retry=el('button',null,'Retry');this.retry.onclick=()=>{this.resetPlan();this.recheck();};
         this.audio=el('button',null,'Unmute');this.audio.onclick=()=>this.toggleAudio();
         this.full=el('button',null,'Fullscreen');this.full.onclick=()=>this.fullscreen();
-        actions.append(this.prepare,this.retry,this.audio,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
-        this.view.onclick=()=>this.fullscreen();this.prepare.hidden=this.retry.hidden=this.audio.hidden=this.full.hidden=true;
+        this.fitButton=el('button',null,'Fill');this.fitButton.hidden=true;this.fitButton.onclick=()=>{this.fill=!this.fill;this.fitButton.textContent=this.fill?'Fit':'Fill';this.resetZoom();this.showControls();};
+        this.resetButton=el('button',null,'Reset zoom');this.resetButton.hidden=true;this.resetButton.onclick=()=>{this.resetZoom();this.showControls();};
+        actions.append(this.prepare,this.retry,this.audio,this.fitButton,this.resetButton,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
+        this.view.onclick=()=>{if(!this.expanded)this.fullscreen();};
+        this.view.addEventListener('pointerdown',e=>this.pointerDown(e));
+        this.view.addEventListener('pointermove',e=>this.pointerMove(e));
+        this.view.addEventListener('pointerup',e=>this.pointerEnd(e,false));
+        this.view.addEventListener('pointercancel',e=>this.pointerEnd(e,true));
+        meta.addEventListener('pointerdown',()=>{if(this.expanded)this.showControls();});
+        this.prepare.hidden=this.retry.hidden=this.audio.hidden=this.full.hidden=true;
     }
     trace(message){event("Playback C"+this.number+" "+(this.expanded?"full":"home")+" "+message);}
     setStatus(text,live=false,overlay=text){
         this.state.textContent=text;this.state.classList.toggle('live',live);
         this.overlay.textContent=overlay;this.overlay.hidden=live;
         this.audio.hidden=!live;this.full.hidden=!live&&!this.expanded;
+        if(this.expanded&&!live)this.showControls();
+        if(this.expanded&&live)this.showControls();
         updateHomeStatus();
     }
     resetPlan(){
@@ -116,11 +127,16 @@ class CameraSession {
     setExpanded(value){
         if(this.expanded===value)return;
         const old=profileName(this.currentSource||this.plan.source);
+        for(const s of sessions.values())s.mute();
         this.stop("switch");this.expanded=value;this.policy.reset();this.retryMode=null;
         this.plan=this.plans[Number(value)];
         this.trace("switch "+old+" to "+profileName(this.plan.source)+" "+(value?"fullscreen":"home"));
         this.full.textContent=value?'Close':'Fullscreen';this.full.hidden=false;
         this.node.classList.toggle('expanded',value);
+        this.fitButton.hidden=this.resetButton.hidden=!value;
+        this.fill=false;this.fitButton.textContent='Fill';this.resetZoom();this.clearGestures();
+        this.node.classList.remove('controls-hidden');
+        if(value)this.showControls();
         this.start();
     }
     update(card){
@@ -149,6 +165,8 @@ class CameraSession {
         const video=p.video;
         video.addEventListener('error',()=>{if(this.player===p)this.fail("media");});
         for(const type of ["playing","waiting","stalled","resize"]){video.addEventListener(type,()=>{if(this.player===p&&verbosePlayback)this.trace("media "+type);});}
+        video.addEventListener('resize',()=>{if(this.player===p)this.applyZoom();});
+        this.applyZoom();
         video.addEventListener('playing',()=>{if(this.player===p&&!video.requestVideoFrameCallback)this.frame();});
         if(video.requestVideoFrameCallback){
             const cb=()=>{if(this.player!==p)return;this.frame();this.frameId=video.requestVideoFrameCallback(cb);};
@@ -251,6 +269,9 @@ class CameraSession {
         try{const cards=await(await api('homecam/cameras')).json();renderCards(cards);if(!this.player&&!this.timer)this.start();}
         catch(e){this.setStatus('Connection unavailable');this.retry.hidden=false;}
     }
+    mute(){
+        this.audioWanted=false;this.stopAudio();this.audio.textContent='Unmute';
+    }
     stopAudio(){
         if(this.audioTimer!==null){clearTimeout(this.audioTimer);this.audioTimer=null;}
         const p=this.audioPlayer;this.audioPlayer=null;
@@ -303,6 +324,62 @@ class CameraSession {
         for(const other of sessions.values())if(other!==this){other.audioWanted=false;other.stopAudio();other.audio.textContent='Unmute';}
         this.audioWanted=true;this.trace('audio requested');this.startAudio();
     }
+    showControls(){
+        if(!this.expanded)return;
+        this.node.classList.remove('controls-hidden');clearTimeout(this.controlTimer);
+        this.controlTimer=setTimeout(()=>{if(this.expanded&&this.first!==null&&!this.pointers.size)this.node.classList.add('controls-hidden');},3500);
+    }
+    resetZoom(){this.zoom=1;this.panX=0;this.panY=0;this.applyZoom();}
+    applyZoom(){
+        const v=this.player?.video;if(!v)return;
+        if(!this.expanded){v.style.transform='';v.style.objectFit='';return;}
+        const b=zoomBounds(this.view.clientWidth,this.view.clientHeight,v.videoWidth,v.videoHeight,this.zoom,this.fill);
+        this.panX=clampPan(this.panX,b.x);this.panY=clampPan(this.panY,b.y);
+        v.style.objectFit=this.fill?'cover':'contain';
+        v.style.transform='translate('+this.panX+'px,'+this.panY+'px) scale('+this.zoom+')';
+    }
+    clearGestures(){
+        clearTimeout(this.controlTimer);clearTimeout(this.tapTimer);this.controlTimer=this.tapTimer=null;
+        this.pointers.clear();this.gesture=null;this.lastTap=0;
+    }
+    gestureBase(){
+        const points=[...this.pointers.values()];if(!points.length){this.gesture=null;return;}
+        const a=points[0],b=points[1];
+        this.gesture={x:b?(a.x+b.x)/2:a.x,y:b?(a.y+b.y)/2:a.y,d:b?Math.hypot(a.x-b.x,a.y-b.y):0,zoom:this.zoom,px:this.panX,py:this.panY,moved:!!b};
+    }
+    pointerDown(e){
+        if(!this.expanded||this.pointers.size>=2)return;
+        e.preventDefault();this.view.setPointerCapture?.(e.pointerId);
+        this.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});this.gestureBase();
+        clearTimeout(this.controlTimer);
+        if(this.pointers.size>1){clearTimeout(this.tapTimer);this.lastTap=0;}
+    }
+    pointerMove(e){
+        if(!this.expanded||!this.pointers.has(e.pointerId)||!this.gesture)return;
+        e.preventDefault();this.pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
+        const [a,b]=this.pointers.values(),g=this.gesture;
+        const x=b?(a.x+b.x)/2:a.x,y=b?(a.y+b.y)/2:a.y;
+        if(b&&g.d>0){
+            this.zoom=clampZoom(g.zoom*Math.hypot(a.x-b.x,a.y-b.y)/g.d);
+            const rect=this.view.getBoundingClientRect(),cx=rect.left+rect.width/2,cy=rect.top+rect.height/2,k=this.zoom/g.zoom;
+            this.panX=x-cx-(g.x-cx-g.px)*k;this.panY=y-cy-(g.y-cy-g.py)*k;g.moved=true;
+        }else if(Math.hypot(x-g.x,y-g.y)>6||g.moved){
+            g.moved=true;this.panX=g.px+x-g.x;this.panY=g.py+y-g.y;
+        }
+        this.applyZoom();
+    }
+    pointerEnd(e,cancelled){
+        if(!this.pointers.has(e.pointerId))return;
+        const moved=this.gesture?.moved||this.pointers.size>1;
+        this.pointers.delete(e.pointerId);
+        if(this.pointers.size){this.gestureBase();this.gesture.moved=true;return;}
+        this.gesture=null;
+        if(cancelled||moved){this.showControls();return;}
+        const now=performance.now();
+        if(this.lastTap&&now-this.lastTap<300){clearTimeout(this.tapTimer);this.lastTap=0;this.zoom=this.zoom>1?1:2;this.panX=this.panY=0;this.applyZoom();this.showControls();return;}
+        this.lastTap=now;
+        this.tapTimer=setTimeout(()=>{this.lastTap=0;if(!this.expanded)return;if(this.node.classList.contains('controls-hidden'))this.showControls();else if(this.first!==null){clearTimeout(this.controlTimer);this.node.classList.add('controls-hidden');}},310);
+    }
     fullscreen(){
         if(this.expanded){exitFullscreen();return;}
         if(!this.player||this.first===null)return;
@@ -313,7 +390,7 @@ class CameraSession {
     }
     dispose(){
         if(focused===this){focused=null;document.body.classList.remove('focus-mode');nativeCall('fullscreen',{enabled:false}).catch(()=>{});}
-        this.stop('dispose');this.node.remove();
+        this.clearGestures();this.stop('dispose');this.node.remove();
     }
 }
 function exitFullscreen(){
@@ -325,6 +402,7 @@ function exitFullscreen(){
     return true;
 }
 window.homecamBack=()=>exitFullscreen();
+window.addEventListener('resize',()=>{if(focused)focused.applyZoom();});
 function renderCards(cards){
     if(!Array.isArray(cards))throw new Error('Invalid camera registry');
     const safe=cards.filter(isCard), ids=new Set(safe.map(c=>c.id));
@@ -503,7 +581,7 @@ function setActive(value){
     const next=!!value&&!document.hidden;
     if(active===next)return;active=next;
     for(const session of sessions.values()){
-        session.stop('pause');session.policy.reset();
+        session.mute();session.stop('pause');session.policy.reset();
         if(active)session.start();else session.setStatus('Paused');
     }
     if(active&&window.homecamReady)refreshCards();

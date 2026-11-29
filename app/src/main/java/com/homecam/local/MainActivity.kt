@@ -269,7 +269,8 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= 30) {
             frame.setOnApplyWindowInsetsListener { view, insets ->
                 val bars = insets.getInsets(WindowInsets.Type.systemBars())
-                view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+                if (priorOrientation != null) view.setPadding(0, 0, 0, 0)
+                else view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
                 insets
             }
         } else frame.fitsSystemWindows = true
@@ -335,13 +336,21 @@ class MainActivity : ComponentActivity() {
             priorOrientation = requestedOrientation
             priorSystemUi = window.decorView.systemUiVisibility
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-            window.decorView.systemUiVisibility = 5894 // immersive sticky, hide system bars
+            if (::frame.isInitialized) { frame.setPadding(0, 0, 0, 0); frame.requestApplyInsets() }
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.insetsController?.let { controller ->
+                    controller.systemBarsBehavior = android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    controller.hide(WindowInsets.Type.systemBars())
+                }
+            } else window.decorView.systemUiVisibility = 5894
             Diagnostics.add("Fullscreen: landscape requested")
         } else {
             val previous = priorOrientation ?: return
             priorOrientation = null
             requestedOrientation = previous
+            if (Build.VERSION.SDK_INT >= 30) window.insetsController?.show(WindowInsets.Type.systemBars())
             window.decorView.systemUiVisibility = priorSystemUi
+            if (::frame.isInitialized) frame.requestApplyInsets()
             Diagnostics.add("Fullscreen: previous orientation restored")
         }
     }

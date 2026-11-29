@@ -1,4 +1,4 @@
-• Fullscreen automatically rotates to landscape and restores orientation on exit.
-• Advanced video logging: quality, transport, codecs, first-frame timings, switches, failures, frames, buffering and audio.
-• SD home previews and maximum-quality fullscreen, with experimental audio fallback.
-• Existing signing identity, saved login and GitHub updater preserved.
+• True immersive fullscreen with edge-to-edge video and auto-hiding overlay controls.
+• Pinch to zoom, drag to pan, double-tap zoom, Fit/Fill and Reset zoom.
+• All feeds muted by default, including entering or leaving fullscreen and reopening the app.
+• Existing SD previews, maximum-quality fullscreen, advanced logging and updater retained.

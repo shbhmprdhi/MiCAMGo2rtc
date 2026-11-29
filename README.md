@@ -41,7 +41,7 @@ Targets are not measured results. Benchmark on the actual phone and cameras, inc
 
 ## 2. Architecture
 
-### Current implementation — v0.2.0-alpha10
+### Current implementation — v0.2.0-alpha11
 
 ~~~mermaid
 flowchart TD
@@ -176,3 +176,7 @@ Physical evidence from the reference phone on Alpha08: both MJSXJ18CM cameras de
 ### Alpha10 — landscape fullscreen and advanced video diagnostics
 
 Fullscreen requests sensor landscape and immersive bars through the existing origin-restricted bridge; Close/Back restores the previous orientation policy and system bars. The Activity already handles orientation/screen-size configuration changes without recreation. Advanced video logging in Settings is opt-in and persisted in native preferences. The existing bounded 250-line sanitized log records dashboard-local camera ordinals, home/fullscreen, attempted quality/transport, first rendered frame, profile switches, fallback reason, audio negotiation and media state. Every 10 seconds while enabled it samples decoded dimensions, observed codec categories (MSE MIME or WebRTC inbound stats), approximate decoded FPS, frame/drop counters and buffered milliseconds. Unknown/unavailable values are not evidence of a working codec or sound; no raw SDP, camera names, IDs, source URLs, tokens or addresses are recorded. No logs are uploaded automatically. Alpha10 CI and Android 16 rotation/audio validation pending; Alpha08 known dual-2K release retained. Alpha09 had not finished CI at the time of this change.
+
+### Alpha11 — immersive zoomable video player
+
+Alpha10 signed CI passed and the user confirmed automatic landscape/2K fullscreen on their phone. Alpha11 makes the video occupy the entire fullscreen viewport with no reserved footer, uses overlay controls that hide after 3.5 seconds, and supports pinch zoom (1–5×), drag to pan, double-tap zoom/reset, Fit/Fill (no stretch; Fill crops), reset zoom and Back/Close. Default Fit preserves the whole 16:9 image, so wider phones may show black side bars; Fill covers the viewport. Fullscreen hides system bars via the modern InsetsController and clears frame padding; exit restores orientation/bars. Audio is muted on initial playback, entering/exiting fullscreen and background/resume; explicitly requested audio may be restored on same-mode automatic reconnect only. No change to credential storage, quality policy or signing identity. Physical gestures, fit/fill and mute validation pending. Zoom math regression tests added.
