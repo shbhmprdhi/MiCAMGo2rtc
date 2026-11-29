@@ -48,6 +48,16 @@ export class ResolutionPlan {
         this.locked=true;
         return this.best?'best':'failed';
     }
+    // If the selected profile later becomes unusable, remove it for this session
+    // and probe remaining profiles. The rejected candidate is not reintroduced
+    // until an explicit retry or a new registry generation.
+    rejectSelected(){
+        const failed=this.source;
+        this.candidates=this.candidates.filter(x=>x!==failed);
+        this.index=0;this.modeIndex=0;this.best=null;
+        this.locked=this.candidates.length===0;
+        return this.locked?'failed':'next';
+    }
     failure(){
         if(this.locked)return 'retry';
         this.modeIndex++;

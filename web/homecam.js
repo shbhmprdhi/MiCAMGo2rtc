@@ -166,7 +166,13 @@ class CameraSession {
         }
         const delay=this.policy.fail();
         this.retryMode=this.modes[(this.modes.indexOf(this.retryMode||this.plan.mode)+1)%this.modes.length];
-        if(delay===null){this.setStatus('Connection unavailable');this.retry.hidden=false;return;}
+        if(delay===null||this.policy.failures>=Math.max(1,this.modes.length)){
+            const action=this.plan.rejectSelected();this.policy.reset();this.retryMode=null;
+            if(action==='failed'){this.setStatus('Connection unavailable');this.retry.hidden=false;return;}
+            this.setStatus('Trying fallback quality…');
+            this.timer=setTimeout(()=>{this.timer=null;this.start();},1000);
+            return;
+        }
         this.timer=setTimeout(()=>{this.timer=null;this.start();},delay);
     }
     async recheck(){

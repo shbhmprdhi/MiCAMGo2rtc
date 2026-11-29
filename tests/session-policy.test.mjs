@@ -42,3 +42,12 @@ test('all candidates fail with finite attempts; plans independent',()=>{
   for(let i=0;i<3;i++)assert.equal(a.failure(),'next');
   assert.equal(a.failure(),'failed');assert.equal(a.source,undefined);assert.equal(b.source,'3');
 });
+
+test('confirmed high profile later fails, lower candidates remain available',()=>{
+  const p=new ResolutionPlan(['3','hd','sd'],['mse','webrtc']);
+  assert.equal(p.observe(2304,1296),'stay');assert.equal(p.locked,true);
+  assert.equal(p.rejectSelected(),'next');assert.equal(p.source,'hd');
+  assert.equal(p.observe(1920,1080),'next');assert.equal(p.observe(640,360),'best');
+  assert.equal(p.source,'hd');assert.equal(p.rejectSelected(),'next');assert.equal(p.source,'sd');
+  assert.equal(p.observe(640,360),'stay');assert.equal(p.rejectSelected(),'failed');
+});
