@@ -20,7 +20,7 @@ function nativeCall(kind,fields={},timeout=6000){
     });
 }
 const event=t=>nativeCall('event',{event:t}).catch(()=>{});
-const setupStatus=t=>$('setupStatus').textContent=t;
+const setupStatus=t=>{$('setupStatus').textContent=t;$('homeStatus').textContent=t;$('homeStatus').hidden=!t;};
 function cloudError(r){
     const seconds=Math.max(1,Number(r.headers.get('Retry-After')||0));
     if(r.status===423)return 'Account protection: Xiaomi requests paused. Check Mi Home. Try again in '+Math.ceil(seconds/60)+' min.';
@@ -44,7 +44,7 @@ async function api(name,params={},options={}){
 }
 const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
 let active=true, cloudBusy=false, challengeType='verify', accountsLoaded=false, loadingAccounts=false;
-let prefs={region:"i2",auto:false,wifi:false}, firstLogin=true, page="home", renewalAttempted=false;
+let prefs={region:"i2",auto:false,wifi:false}, firstLogin=true, page="home", renewalAttempted=false, onboardingAttempted=false;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);return prefs;}
 const sessions=new Map();
@@ -214,12 +214,12 @@ function renderCards(cards){
     $('devices').replaceChildren(...safe.map(card=>{
         const row=el('div','deviceRow');row.append(el('strong',null,card.name),el('p','muted',card.model||'Xiaomi camera'));return row;
     }));
-    if(!safe.length&&!accountsLoaded)openSetup();
+
 }
 let refreshing=false;
 async function refreshCards(){
     if(refreshing)return;refreshing=true;
-    try{renderCards(await(await api('homecam/cameras')).json());window.homecamReady=true;if(sessions.size)automaticRenewal();return true;}
+    try{renderCards(await(await api('homecam/cameras')).json());window.homecamReady=true;if(sessions.size)automaticRenewal();else if(!onboardingAttempted)resumeOnboarding();return true;}
     catch(e){$('connection').textContent='Unavailable';$('empty').hidden=false;$('emptyMessage').textContent=e.message;$('reload').hidden=false;return false;}
     finally{refreshing=false;}
 }
@@ -245,9 +245,19 @@ async function refreshAccounts(){
 }
 async function openSetup(){
     showPage('settings');
-    try{await getPrefs();$('region').value=prefs.region;$('auto').checked=firstLogin||prefs.auto;}catch{}
     if(!accountsLoaded)await refreshAccounts();
+    try{await getPrefs();$('region').value=prefs.region;$('auto').checked=firstLogin||prefs.auto;}catch{}
     $('intro').hidden=!firstLogin;$('setupTitle').hidden=firstLogin;$('advanced').hidden=firstLogin;
+}
+async function resumeOnboarding(){
+    if(onboardingAttempted)return;onboardingAttempted=true;
+    await openSetup();
+    if(!firstLogin&&prefs.auto&&prefs.wifi&&!cloudBusy&&active&&!document.hidden){
+        cloudBusy=true;
+        try{await syncAll();}
+        catch(e){setupStatus(e.message);}
+        finally{cloudBusy=false;}
+    }
 }
 $('settings').onclick=openSetup;
 $('navSettings').onclick=openSetup;
@@ -291,9 +301,10 @@ async function renewAll(waitFirst=false){
 async function automaticRenewal(){
     if(renewalAttempted||cloudBusy||!active||document.hidden||![...sessions.values()].some(s=>!s.card.ready))return;
     try{await getPrefs();}catch{return;}
-    if(!prefs.auto||!prefs.wifi)return;
+    if(renewalAttempted||cloudBusy||!active||document.hidden)return;
+    if(!prefs.auto||!prefs.wifi){for(const s of sessions.values())if(!s.card.ready)s.setStatus('Unavailable',false,'Restore connection when online');return;}
     renewalAttempted=true;cloudBusy=true;
-    try{await renewAll();}
+    try{await renewAll();setupStatus('');}
     catch(e){setupStatus(e.message);}
     finally{cloudBusy=false;}
 }
@@ -325,10 +336,11 @@ async function syncAll(waitFirst=false){
     firstLogin=false;$('nav').hidden=false;showPage('home');
     setupStatus(saved+' cameras synced'+(skipped?' · '+skipped+' unavailable':''));
     await renewAll(true);
+    setupStatus('');
 }
 async function syncRequested(){
     if(cloudBusy)return;cloudBusy=true;
-    try{await getPrefs(true);if(!accountsLoaded)await refreshAccounts();await syncAll();}
+    try{if(page==='cameras'){await getPrefs();$('region').value=prefs.region;}else await getPrefs(true);if(!accountsLoaded)await refreshAccounts();await syncAll();}
     catch(e){setupStatus(e.message);if(!sessions.size)showPage('settings');}
     finally{cloudBusy=false;}
 }

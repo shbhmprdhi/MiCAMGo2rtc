@@ -292,7 +292,7 @@ class MainActivity : ComponentActivity() {
         }
         val manager = getSystemService(ConnectivityManager::class.java)
         val caps = manager.getNetworkCapabilities(manager.activeNetwork)
-        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+        val wifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         return org.json.JSONObject().put("region", prefs.getString("region", "i2"))
             .put("auto", prefs.getBoolean("auto", false)).put("wifi", wifi)

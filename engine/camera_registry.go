@@ -36,7 +36,15 @@ func InitHomeCamRegistry() {
     }
     app.LoadConfig(&cfg)
     if cfg.Names!=nil {cameraNames=cfg.Names}
-    restoreOfflineSessions(cfg.Sessions,streams.GetAllSources(),time.Now())
+    now:=time.Now()
+    restoreOfflineSessions(cfg.Sessions,streams.GetAllSources(),now)
+    // Drop expired entries at startup via the same acknowledged vault channel.
+    // Invalid or unrecognized IDs are never restored.
+    for id,entry:=range cfg.Sessions {
+        if entry.Expires<=now.Unix()&&app.IsHomeCamRegistrationStream("hc_"+id+"_hd") {
+            if err:=app.SaveHomeCamSession(id,nil);err!=nil {log.Warn().Msg("homecam expired session cleanup failed")}
+        }
+    }
     api.HandleFunc("api/homecam/cameras", apiHomeCamCameras)
 }
 

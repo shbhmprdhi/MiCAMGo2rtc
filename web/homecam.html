@@ -9,6 +9,7 @@
 </style></head><body><main>
 <header><h1>MiCamGo2RTC</h1><button id="settings" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="8"/></svg></button></header>
 <section id="home"><div class="row between"><h2>My home</h2><small id="connection" role="status">Connecting…</small></div>
+<p id="homeStatus" class="muted" role="status" hidden></p>
 <div id="cameras" class="grid" aria-label="Saved cameras"></div>
 <div id="empty" class="empty"><p id="emptyMessage">Loading saved cameras…</p><button id="add" class="primary" hidden>Continue setup</button><button id="reload" hidden>Try again</button></div></section>
 <section id="cameraList" hidden><h2>Cameras</h2><div id="devices" class="panel"></div><button id="sync" class="primary">Sync cameras from Xiaomi</button></section>
