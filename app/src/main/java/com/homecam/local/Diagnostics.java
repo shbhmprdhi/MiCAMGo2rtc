@@ -54,7 +54,27 @@ final class Diagnostics {
         } else if (s.contains("[api] listen")) add("Engine HTTP listener started");
         else if (s.contains("[webrtc] listen")) add("Engine WebRTC listener started");
     }
+    // Never accept names, identifiers, URLs, SDP, raw codec strings or exception text.
+    private static final String PLAYBACK = "Playback C[1-9][0-9]{0,3} (home|full) ";
+    private static final String PROFILE = "(3|auto|hd|sd|unknown)";
+    private static final String MODE = "(mse|webrtc|unknown)";
+    private static final String NUMBER = "[0-9]{1,8}";
+    private static final String DIM = "[0-9]{1,5}x[0-9]{1,5}";
+    private static final String VIDEO = "(h264|h265|vp8|vp9|av1|unknown)";
+    private static final String AUDIO = "(aac|flac|opus|pcma|pcmu|none|unknown)";
+    static boolean isVerbose() { return verbose; }
     static void frontend(String event) {
+        if (event.startsWith("Playback ")) {
+            if (verbose && (event.matches(PLAYBACK + "start " + PROFILE + " " + MODE) ||
+                event.matches(PLAYBACK + "first " + PROFILE + " " + MODE + " " + DIM + " " + NUMBER + " ms") ||
+                event.matches(PLAYBACK + "sample " + PROFILE + " " + MODE + " " + DIM + " video " + VIDEO + " audio " + AUDIO + " fps " + NUMBER + " frames " + NUMBER + " dropped " + NUMBER + " buffered " + NUMBER + " ms") ||
+                event.matches(PLAYBACK + "switch " + PROFILE + " to " + PROFILE + " (fullscreen|home|probe|best|fallback)") ||
+                event.matches(PLAYBACK + "failure (socket|negotiation|media|watchdog|unknown) " + PROFILE + " " + MODE) ||
+                event.matches(PLAYBACK + "media (playing|waiting|stalled|resize)") ||
+                event.matches(PLAYBACK + "audio (requested|muted|rtc-start|rtc-track|rtc-failed|mse-track|unavailable|embedded-rtc)") ||
+                event.matches(PLAYBACK + "stop (switch|failure|pause|refresh|dispose|other)"))) add(event);
+            return;
+        }
         if (event.matches("Upstream (cs2\\+tcp|cs2\\+udp|tutk\\+udp|other) (private|public|loopback|link-local|unknown) bytes [0-9]{1,16}") || event.equals("Upstream not connected") || event.equals("Upstream sample unavailable") || event.matches("Player (playing|waiting|stalled|pause|ended)")) { if (verbose) add(event); return; }
         if (event.matches("API (GET|PUT|POST|DELETE) (xiaomi|streams|preload|homecam/prepare|homecam/cameras) [1-5][0-9]{2}") ||
             event.matches("(Saved accounts|Discovered cameras) [0-9]{1,5}") ||

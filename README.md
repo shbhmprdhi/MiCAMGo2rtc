@@ -41,7 +41,7 @@ Targets are not measured results. Benchmark on the actual phone and cameras, inc
 
 ## 2. Architecture
 
-### Current implementation — v0.2.0-alpha09
+### Current implementation — v0.2.0-alpha10
 
 ~~~mermaid
 flowchart TD
@@ -172,3 +172,7 @@ After successful login, the app automatically waits the existing normal cooldown
 ### Alpha09 — SD home / maximum-quality fullscreen
 
 Physical evidence from the reference phone on Alpha08: both MJSXJ18CM cameras decoded 2304×1296 using subtype 3; first-frame diagnostics 3617 ms and 3728 ms (per-player, not entire Activity launch). User reports missing audio with MSE. New default is SD-first home (subtype 1 on standard MISS), first working fallback if SD fails; fullscreen has its own maximum-resolution plan (quality 3 first, then existing HD/auto/SD). Close or Android Back returns to SD; the other camera is not restarted. Independent plans are kept for the current dashboard generation. No additional cloud call for switching profiles. Experimental on-demand receive-only WebRTC audio consumer uses the same stream alias while preserving the MSE video, with bounded timeout and negotiated MSE audio fallback; separate audio/video synchronization and actual sound require physical validation. Home hides outdated setup/cooldown messages when all camera cards are live. Native MediaCodec remains pending. Alpha09 CI and physical testing pending; Alpha08 remains a known working release.
+
+### Alpha10 — landscape fullscreen and advanced video diagnostics
+
+Fullscreen requests sensor landscape and immersive bars through the existing origin-restricted bridge; Close/Back restores the previous orientation policy and system bars. The Activity already handles orientation/screen-size configuration changes without recreation. Advanced video logging in Settings is opt-in and persisted in native preferences. The existing bounded 250-line sanitized log records dashboard-local camera ordinals, home/fullscreen, attempted quality/transport, first rendered frame, profile switches, fallback reason, audio negotiation and media state. Every 10 seconds while enabled it samples decoded dimensions, observed codec categories (MSE MIME or WebRTC inbound stats), approximate decoded FPS, frame/drop counters and buffered milliseconds. Unknown/unavailable values are not evidence of a working codec or sound; no raw SDP, camera names, IDs, source URLs, tokens or addresses are recorded. No logs are uploaded automatically. Alpha10 CI and Android 16 rotation/audio validation pending; Alpha08 known dual-2K release retained. Alpha09 had not finished CI at the time of this change.

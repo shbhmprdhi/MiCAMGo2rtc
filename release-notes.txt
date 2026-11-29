@@ -1,5 +1,4 @@
-• SD-first camera previews for quick glances and lower bandwidth.
-• Tap a camera to switch to maximum quality; Back or Close returns to SD.
-• Experimental receive-only WebRTC audio fallback without switching working video.
-• Hide stale cloud cooldown notices when all cameras are live.
-• Existing login, encrypted sessions, signing identity and updater preserved.
+• Fullscreen automatically rotates to landscape and restores orientation on exit.
+• Advanced video logging: quality, transport, codecs, first-frame timings, switches, failures, frames, buffering and audio.
+• SD home previews and maximum-quality fullscreen, with experimental audio fallback.
+• Existing signing identity, saved login and GitHub updater preserved.

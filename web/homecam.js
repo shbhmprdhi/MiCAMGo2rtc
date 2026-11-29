@@ -47,9 +47,19 @@ const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(par
 let active=true, cloudBusy=false, challengeType='verify', accountsLoaded=false, loadingAccounts=false;
 let prefs={region:"i2",auto:false,wifi:false}, firstLogin=true, page="home", renewalAttempted=false, onboardingAttempted=false;
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);return prefs;}
+async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;return prefs;}
 const sessions=new Map();
-let focused=null, previousScroll=0;
+let focused=null, previousScroll=0, nextCameraNumber=0, verbosePlayback=false;
+const profileName=source=>source?.endsWith('_q3')?'3':source?.endsWith('_qauto')?'auto':source?.endsWith('_sd')?'sd':source?.endsWith('_hd')?'hd':'unknown';
+const metric=n=>Math.max(0,Math.min(99999999,Math.round(Number.isFinite(n)?n:0)));
+function videoCodec(raw){
+    const s=String(raw||'').toLowerCase();
+    return /h265|hevc|hvc1|hev1/.test(s)?'h265':/h264|avc1|avc3/.test(s)?'h264':/vp8/.test(s)?'vp8':/vp9|vp09/.test(s)?'vp9':/av1|av01/.test(s)?'av1':'unknown';
+}
+function audioCodec(raw){
+    const s=String(raw||'').toLowerCase();
+    return /mp4a|aac/.test(s)?'aac':/flac/.test(s)?'flac':/opus/.test(s)?'opus':/pcma/.test(s)?'pcma':/pcmu/.test(s)?'pcmu':'unknown';
+}
 
 class HomeVideo extends VideoRTC {
     oninit(){super.oninit();this.video.muted=true;this.video.autoplay=true;this.video.controls=false;}
@@ -57,9 +67,9 @@ class HomeVideo extends VideoRTC {
     onopen(){
         if(this.disposed)return [];
         const modes=super.onopen();
-        if(!modes.length){this.onFailure?.();return modes;}
+        if(!modes.length){this.onFailure?.('negotiation');return modes;}
         this.onmessage.homecam=msg=>{
-            if(!this.disposed&&msg.type==='error')this.onFailure?.();
+            if(!this.disposed&&msg.type==='error')this.onFailure?.('negotiation');
         };
         return modes;
     }
@@ -67,7 +77,7 @@ class HomeVideo extends VideoRTC {
         // A deliberate MSE/RTC switch or destruction is not a fault.
         if(this.disposed||this.wsState===WebSocket.CLOSED)return false;
         this.ws=null;this.wsState=WebSocket.CLOSED;
-        this.onFailure?.();
+        this.onFailure?.("socket");
         return false; // The per-camera controller is the only reconnect owner.
     }
 }
@@ -75,7 +85,7 @@ customElements.define('homecam-video',HomeVideo);
 
 class CameraSession {
     constructor(card){
-        this.card=card;this.modes=playableModes();this.policy=new PlaybackPolicy(this.modes);
+        this.number=++nextCameraNumber;this.card=card;this.modes=playableModes();this.policy=new PlaybackPolicy(this.modes);
         this.expanded=false;this.audioWanted=false;this.audioPlayer=null;this.audioTimer=null;
         this.plans=[viewingPlan(card,this.modes,false),viewingPlan(card,this.modes,true)];this.plan=this.plans[0];
         this.player=null;this.timer=null;this.frameId=0;
@@ -91,6 +101,7 @@ class CameraSession {
         actions.append(this.prepare,this.retry,this.audio,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
         this.view.onclick=()=>this.fullscreen();this.prepare.hidden=this.retry.hidden=this.audio.hidden=this.full.hidden=true;
     }
+    trace(message){event("Playback C"+this.number+" "+(this.expanded?"full":"home")+" "+message);}
     setStatus(text,live=false,overlay=text){
         this.state.textContent=text;this.state.classList.toggle('live',live);
         this.overlay.textContent=overlay;this.overlay.hidden=live;
@@ -104,8 +115,10 @@ class CameraSession {
     }
     setExpanded(value){
         if(this.expanded===value)return;
-        this.stop();this.expanded=value;this.policy.reset();this.retryMode=null;
+        const old=profileName(this.currentSource||this.plan.source);
+        this.stop("switch");this.expanded=value;this.policy.reset();this.retryMode=null;
         this.plan=this.plans[Number(value)];
+        this.trace("switch "+old+" to "+profileName(this.plan.source)+" "+(value?"fullscreen":"home"));
         this.full.textContent=value?'Close':'Fullscreen';this.full.hidden=false;
         this.node.classList.toggle('expanded',value);
         this.start();
@@ -113,7 +126,7 @@ class CameraSession {
     update(card){
         const changed=cameraCandidates(card).join()!==cameraCandidates(this.card).join(),wasReady=this.card.ready;
         this.card=card;this.title.textContent=card.name;
-        if(changed||wasReady!==card.ready){this.stop();this.resetPlan();}
+        if(changed||wasReady!==card.ready){this.stop("refresh");this.resetPlan();}
         if(!this.player&&!this.timer)this.start();
     }
     start(){
@@ -128,11 +141,14 @@ class CameraSession {
         this.setStatus('Connecting…');this.stats.textContent='';
         const p=document.createElement('homecam-video');this.player=p;
         p.mode=mode;p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;p.visibilityThreshold=0;
-        p.onFailure=()=>{if(this.player===p)this.fail();};
+        p.onFailure=reason=>{if(this.player===p)this.fail(reason);};
         this.view.insertBefore(p,this.overlay);
         this.started=this.lastFrame=performance.now();this.first=null;this.lastMediaTime=-1;
+        this.currentSource=source;this.currentMode=mode;this.lastSample=performance.now();this.lastFrames=0;
+        this.trace("start "+profileName(source)+" "+mode);
         const video=p.video;
-        video.addEventListener('error',()=>{if(this.player===p)this.fail();});
+        video.addEventListener('error',()=>{if(this.player===p)this.fail("media");});
+        for(const type of ["playing","waiting","stalled","resize"]){video.addEventListener(type,()=>{if(this.player===p&&verbosePlayback)this.trace("media "+type);});}
         video.addEventListener('playing',()=>{if(this.player===p&&!video.requestVideoFrameCallback)this.frame();});
         if(video.requestVideoFrameCallback){
             const cb=()=>{if(this.player!==p)return;this.frame();this.frameId=video.requestVideoFrameCallback(cb);};
@@ -144,7 +160,7 @@ class CameraSession {
     }
     frame(){
         const now=performance.now();this.lastFrame=now;
-        if(this.first===null){this.first=now;event('Camera first frame '+Math.round(now-this.started)+' ms');this.setStatus('Live',true,'');if(this.audioWanted)this.startAudio();}
+        if(this.first===null){this.first=now;event('Camera first frame '+Math.round(now-this.started)+' ms');const v=this.player.video;this.trace('first '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' '+metric(now-this.started)+' ms');this.setStatus('Live',true,'');if(this.audioWanted)this.startAudio();}
         if(now-this.first>=15000)this.policy.stable();
     }
     tick(){
@@ -152,18 +168,45 @@ class CameraSession {
         if(!v.requestVideoFrameCallback&&v.currentTime!==this.lastMediaTime&&v.readyState>=2){this.lastMediaTime=v.currentTime;this.frame();}
         const quality=v.getVideoPlaybackQuality?.();
         if(this.first!==null){
+            if(verbosePlayback&&performance.now()-this.lastSample>=10000)this.sample(p,quality);
             this.stats.textContent=(v.videoWidth?v.videoWidth+'×'+v.videoHeight:'Video')+' · Local';
             if(!this.plan.locked&&!this.probeObserved&&v.videoWidth>0&&v.videoHeight>0&&performance.now()-this.first>=(this.expanded?2000:0)){
                 this.probeObserved=true;
                 const profile=this.plan.source.endsWith('_q3')?'3':this.plan.source.endsWith('_qauto')?'auto':this.plan.source.endsWith('_sd')?'sd':'hd';
                 event('Quality '+profile+' '+v.videoWidth+'x'+v.videoHeight);
                 const action=this.plan.observe(v.videoWidth,v.videoHeight);
-                if(action==='next'||action==='best'){this.switchQuality();return;}
+                if(action==='next'||action==='best'){this.trace('switch '+profile+' to '+profileName(this.plan.source)+' '+(action==='best'?'best':'probe'));this.switchQuality();return;}
             }
         }
-        if(active&&!document.hidden&&performance.now()-this.lastFrame>12000)this.fail();
+        if(active&&!document.hidden&&performance.now()-this.lastFrame>12000)this.fail('watchdog');
     }
-    stop(){
+    async sample(p,quality){
+        const now=performance.now(),elapsed=now-this.lastSample;
+        const frames=metric(quality?.totalVideoFrames),dropped=metric(quality?.droppedVideoFrames);
+        const fps=quality?metric((frames-this.lastFrames)*1000/Math.max(1,elapsed)):0;
+        this.lastSample=now;this.lastFrames=frames;
+        const v=p.video;
+        let buffered=0;
+        try{for(let i=0;i<v.buffered.length;i++)if(v.currentTime>=v.buffered.start(i)&&v.currentTime<=v.buffered.end(i))buffered=metric((v.buffered.end(i)-v.currentTime)*1000);}catch{}
+        let vc=videoCodec(p.mseCodecs),ac=audioCodec(p.mseCodecs);
+        if(p.mode==='mse'&&ac==='unknown')ac='none';
+        if(p.pc){
+            try{
+                const reports=await p.pc.getStats();
+                for(const report of reports.values()){
+                    if(report.type!=='inbound-rtp'||!report.codecId)continue;
+                    const mime=reports.get(report.codecId)?.mimeType||'';
+                    if(mime.startsWith('video/'))vc=videoCodec(mime);
+                    if(mime.startsWith('audio/'))ac=audioCodec(mime);
+                }
+                if(!v.srcObject?.getAudioTracks?.().length)ac='none';
+            }catch{}
+        }
+        if(this.player!==p||!verbosePlayback)return;
+        this.trace('sample '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' video '+vc+' audio '+ac+' fps '+fps+' frames '+frames+' dropped '+dropped+' buffered '+buffered+' ms');
+    }
+    stop(reason="other"){
+        if(this.player)this.trace("stop "+reason);
         this.stopAudio();
         if(this.timer!==null){clearTimeout(this.timer);this.timer=null;}
         const p=this.player;this.player=null;
@@ -171,18 +214,21 @@ class CameraSession {
         this.frameId=0;this.first=null;this.audio.textContent=this.audioWanted?'Connecting audio…':'Unmute';
     }
     switchQuality(){
-        this.stop();
+        this.stop("switch");
         if(!active||document.hidden)return;
         this.setStatus('Optimizing quality…');
         this.timer=setTimeout(()=>{this.timer=null;this.start();},750);
     }
-    fail(){
+    fail(reason="unknown"){
         if(!this.player)return;
-        this.stop();
+        this.trace("failure "+reason+" "+profileName(this.currentSource)+" "+this.currentMode);
+        this.stop("failure");
         if(!active||document.hidden)return;
         this.setStatus('Reconnecting…');this.stats.textContent='';
         if(!this.plan.locked){
+            const old=profileName(this.currentSource);
             const action=this.plan.failure();
+            if(action!=='failed')this.trace('switch '+old+' to '+profileName(this.plan.source)+' fallback');
             if(action==='failed'){this.setStatus('Connection unavailable');this.retry.hidden=false;return;}
             this.timer=setTimeout(()=>{this.timer=null;this.start();},1000);
             return;
@@ -190,7 +236,9 @@ class CameraSession {
         const delay=this.policy.fail();
         this.retryMode=this.modes[(this.modes.indexOf(this.retryMode||this.plan.mode)+1)%this.modes.length];
         if(delay===null||this.policy.failures>=Math.max(1,this.modes.length)){
+            const old=profileName(this.currentSource);
             const action=this.plan.rejectSelected();this.policy.reset();this.retryMode=null;
+            if(action!=='failed')this.trace('switch '+old+' to '+profileName(this.plan.source)+' fallback');
             if(action==='failed'){this.setStatus('Connection unavailable');this.retry.hidden=false;return;}
             this.setStatus('Trying fallback quality…');
             this.timer=setTimeout(()=>{this.timer=null;this.start();},1000);
@@ -214,7 +262,7 @@ class CameraSession {
         const video=this.player.video;
         // WebRTC already negotiated an audio track: use that synchronized track.
         if(video.srcObject?.getAudioTracks?.().length){
-            video.muted=false;this.player.play();this.audio.textContent='Mute';return;
+            video.muted=false;this.player.play();this.audio.textContent='Mute';this.trace('audio embedded-rtc');return;
         }
         // MSE can have video but no usable audio. Keep the video and try a
         // receive-only WebRTC audio consumer of the SAME registered stream.
@@ -222,14 +270,15 @@ class CameraSession {
         const p=document.createElement('homecam-video');this.audioPlayer=p;
         p.className='audio-receiver';p.mode='webrtc';p.media='audio';
         p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;p.visibilityThreshold=0;
-        const failed=()=>{if(this.audioPlayer===p){this.stopAudio();this.mseAudioFallback();}};
+        this.trace('audio rtc-start');
+        const failed=()=>{if(this.audioPlayer===p){this.trace('audio rtc-failed');this.stopAudio();this.mseAudioFallback();}};
         p.onFailure=failed;
         this.view.append(p);
         this.audio.textContent='Connecting audio…';
         const ready=()=>{
             if(this.audioPlayer!==p||!this.audioWanted||!p.video.srcObject?.getAudioTracks?.().length)return;
             if(this.audioTimer!==null){clearTimeout(this.audioTimer);this.audioTimer=null;}
-            p.video.muted=false;p.play();this.audio.textContent='Mute';
+            p.video.muted=false;p.play();this.audio.textContent='Mute';this.trace('audio rtc-track');
         };
         p.video.addEventListener('loadeddata',ready);
         p.video.addEventListener('playing',ready);
@@ -243,16 +292,16 @@ class CameraSession {
         if(!this.audioWanted||!this.player)return;
         const codecs=this.player.mseCodecs||'';
         if(/mp4a|flac|opus/i.test(codecs)){
-            this.player.video.muted=false;this.player.play();this.audio.textContent='Mute';
+            this.player.video.muted=false;this.player.play();this.audio.textContent='Mute';this.trace('audio mse-track');
         }else{
-            this.audioWanted=false;this.audio.textContent='Audio unavailable · Retry';
+            this.audioWanted=false;this.audio.textContent='Audio unavailable · Retry';this.trace('audio unavailable');
         }
     }
     toggleAudio(){
         if(!this.player||this.first===null)return;
-        if(this.audioWanted){this.audioWanted=false;this.stopAudio();this.audio.textContent='Unmute';return;}
+        if(this.audioWanted){this.audioWanted=false;this.stopAudio();this.audio.textContent='Unmute';this.trace('audio muted');return;}
         for(const other of sessions.values())if(other!==this){other.audioWanted=false;other.stopAudio();other.audio.textContent='Unmute';}
-        this.audioWanted=true;this.startAudio();
+        this.audioWanted=true;this.trace('audio requested');this.startAudio();
     }
     fullscreen(){
         if(this.expanded){exitFullscreen();return;}
@@ -260,16 +309,18 @@ class CameraSession {
         if(focused)exitFullscreen();
         previousScroll=window.scrollY;focused=this;
         document.body.classList.add('focus-mode');this.setExpanded(true);
+        nativeCall('fullscreen',{enabled:true}).catch(()=>{});
     }
     dispose(){
-        if(focused===this){focused=null;document.body.classList.remove('focus-mode');}
-        this.stop();this.node.remove();
+        if(focused===this){focused=null;document.body.classList.remove('focus-mode');nativeCall('fullscreen',{enabled:false}).catch(()=>{});}
+        this.stop('dispose');this.node.remove();
     }
 }
 function exitFullscreen(){
     if(!focused)return false;
     const session=focused;focused=null;document.body.classList.remove('focus-mode');
     session.setExpanded(false);
+    nativeCall('fullscreen',{enabled:false}).catch(()=>{});
     window.scrollTo(0,previousScroll);
     return true;
 }
@@ -345,7 +396,7 @@ $('add').onclick=openSetup;
 $('reload').onclick=refreshCards;
 $('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
-$('verbose').onchange=()=>nativeCall('verbose',{enabled:$('verbose').checked}).catch(()=>{});
+$('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});};
 $('region').onchange=()=>getPrefs(true).catch(()=>{});
 $('auto').onchange=()=>getPrefs(true).catch(()=>{});
 $('reauth').onclick=()=>{$('login').hidden=false;$('login').elements.username.focus();};
@@ -452,7 +503,7 @@ function setActive(value){
     const next=!!value&&!document.hidden;
     if(active===next)return;active=next;
     for(const session of sessions.values()){
-        session.stop();session.policy.reset();
+        session.stop('pause');session.policy.reset();
         if(active)session.start();else session.setStatus('Paused');
     }
     if(active&&window.homecamReady)refreshCards();
@@ -465,5 +516,6 @@ let bootAttempts=0, nextBoot=0;
 window.homecamStart=async()=>{
     if(window.homecamReady||refreshing||bootAttempts>=3||performance.now()<nextBoot)return;
     bootAttempts++;
+    getPrefs().catch(()=>{});
     if(!await refreshCards())nextBoot=performance.now()+500*bootAttempts;
 };

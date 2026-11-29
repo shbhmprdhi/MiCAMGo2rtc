@@ -3,6 +3,8 @@ package com.homecam.local
 import android.app.AlertDialog
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
 import android.net.ConnectivityManager
@@ -51,10 +53,13 @@ class MainActivity : ComponentActivity() {
     private var firstDrawLogged = false
     private lateinit var updater: AppUpdater
     private var updateCheckScheduled = false
+    private var priorOrientation: Int? = null
+    private var priorSystemUi: Int = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         updater = AppUpdater(this)
+        Diagnostics.setVerbose(getSharedPreferences("diagnostics", MODE_PRIVATE).getBoolean("verbose", false))
         window.statusBarColor = Color.rgb(20, 40, 32)
         window.navigationBarColor = Color.BLACK
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -116,6 +121,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releaseWeb() {
+        setPlaybackFullscreen(false)
         bridge?.close()
         bridge = null
         web?.let {
@@ -186,7 +192,7 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         val pageRoot = checkNotNull(root)
-        val controlBridge = ControlBridge(player, pageRoot, control, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences)
+        val controlBridge = ControlBridge(player, pageRoot, control, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics)
         if (!controlBridge.install()) {
             releaseWeb()
             loading("Update Android System WebView to use secure local control.")
@@ -254,7 +260,7 @@ class MainActivity : ComponentActivity() {
                 fullCallback = callback
                 player.visibility = View.GONE
                 frame.addView(view, FrameLayout.LayoutParams(-1, -1))
-                window.decorView.systemUiVisibility = 5894
+                setPlaybackFullscreen(true)
             }
             override fun onHideCustomView() = hideFull()
         }
@@ -302,6 +308,7 @@ class MainActivity : ComponentActivity() {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         return org.json.JSONObject().put("region", prefs.getString("region", "i2"))
             .put("auto", prefs.getBoolean("auto", false)).put("wifi", wifi)
+            .put("verbose", Diagnostics.isVerbose())
     }
 
     private fun networkType(): String = try {
@@ -316,6 +323,38 @@ class MainActivity : ComponentActivity() {
             else -> "other"
         }
     } catch (_: Exception) { "unknown" }
+
+    private fun setVerboseDiagnostics(enabled: Boolean) {
+        getSharedPreferences("diagnostics", MODE_PRIVATE).edit().putBoolean("verbose", enabled).apply()
+        Diagnostics.setVerbose(enabled)
+    }
+
+    private fun setPlaybackFullscreen(enabled: Boolean) {
+        if (enabled) {
+            if (priorOrientation != null) return
+            priorOrientation = requestedOrientation
+            priorSystemUi = window.decorView.systemUiVisibility
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            window.decorView.systemUiVisibility = 5894 // immersive sticky, hide system bars
+            Diagnostics.add("Fullscreen: landscape requested")
+        } else {
+            val previous = priorOrientation ?: return
+            priorOrientation = null
+            requestedOrientation = previous
+            window.decorView.systemUiVisibility = priorSystemUi
+            Diagnostics.add("Fullscreen: previous orientation restored")
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val orientation = when (newConfig.orientation) {
+            Configuration.ORIENTATION_LANDSCAPE -> "landscape"
+            Configuration.ORIENTATION_PORTRAIT -> "portrait"
+            else -> "other"
+        }
+        Diagnostics.add("Screen orientation: " + orientation)
+    }
 
     private fun showDiagnostics() {
         Diagnostics.add("Default network: " + networkType())
@@ -346,7 +385,7 @@ class MainActivity : ComponentActivity() {
         frame.removeView(view)
         full = null
         web?.visibility = View.VISIBLE
-        window.decorView.systemUiVisibility = 0
+        setPlaybackFullscreen(false)
         fullCallback?.onCustomViewHidden()
         fullCallback = null
     }

@@ -19,7 +19,9 @@ internal class ControlBridge(
     private val control: EngineControl,
     private val diagnostics: () -> Unit,
     private val updates: () -> Unit,
-    private val onboarding: (JSONObject) -> JSONObject
+    private val onboarding: (JSONObject) -> JSONObject,
+    private val fullscreen: (Boolean) -> Unit,
+    private val verbose: (Boolean) -> Unit
 ) {
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
     private val main = Handler(Looper.getMainLooper())
@@ -61,8 +63,12 @@ internal class ControlBridge(
                     updates()
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
+                "fullscreen" -> {
+                    fullscreen(obj.optBoolean("enabled"))
+                    send(reply, id, EngineControl.Reply(200, "", null))
+                }
                 "verbose" -> {
-                    Diagnostics.setVerbose(obj.optBoolean("enabled"))
+                    verbose(obj.optBoolean("enabled"))
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
                 "request" -> {
