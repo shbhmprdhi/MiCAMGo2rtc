@@ -49,9 +49,12 @@ class MainActivity : ComponentActivity() {
     private var closed = false
     private val activityStart = SystemClock.elapsedRealtime()
     private var firstDrawLogged = false
+    private lateinit var updater: AppUpdater
+    private var updateCheckScheduled = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        updater = AppUpdater(this)
         window.statusBarColor = Color.rgb(20, 40, 32)
         window.navigationBarColor = Color.BLACK
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -76,10 +79,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        updater.resumed()
         web?.evaluateJavascript("window.homecamSetActive?.(true)", null)
     }
 
     override fun onPause() {
+        updater.paused()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
         super.onPause()
     }
@@ -139,6 +144,7 @@ class MainActivity : ComponentActivity() {
             layout.addView(Button(this).apply { text = "Retry"; setOnClickListener { startEngineService() } })
         }
         layout.addView(Button(this).apply { text = "Diagnostics"; setOnClickListener { showDiagnostics() } })
+        layout.addView(Button(this).apply { text = "Check for updates"; setOnClickListener { updater.check(true) } })
         if (!firstDrawLogged) {
             layout.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
                 override fun onDraw() {
@@ -174,7 +180,7 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         val pageRoot = checkNotNull(root)
-        val controlBridge = ControlBridge(player, pageRoot, control, ::showDiagnostics)
+        val controlBridge = ControlBridge(player, pageRoot, control, ::showDiagnostics) { updater.check(true) }
         if (!controlBridge.install()) {
             releaseWeb()
             loading("Update Android System WebView to use secure local control.")
@@ -267,6 +273,10 @@ class MainActivity : ComponentActivity() {
                 Diagnostics.add("Web interface ready")
                 Log.i("HomeCam", "Engine and login screen ready")
                 Log.i("HomeCam", "Camera dashboard ready " + (SystemClock.elapsedRealtime() - activityStart) + " ms")
+                if (!updateCheckScheduled) {
+                    updateCheckScheduled = true
+                    view.postDelayed({ if (!closed && view == web) updater.check(false) }, 5000)
+                }
             } else if (attempt < 60) {
                 view.postDelayed({ checkUiReady(view, attempt + 1) }, 500)
             } else Log.w("HomeCam", "Web interface readiness timeout")
@@ -322,6 +332,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         closed = true
+        updater.close()
         releaseWeb()
         if (isFinishing) stopService(android.content.Intent(this, EngineService::class.java))
         super.onDestroy()

@@ -209,3 +209,53 @@ jobs:
             SHA256SUMS.txt
             SIGNING-CERTIFICATE.txt
           if-no-files-found: error
+
+  publish:
+    needs: apk
+    if: github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2/instant-view')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    concurrency:
+      group: homecam-testing-releases
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: HomeCam-Android-Update
+          path: release
+      - name: Publish immutable testing-channel release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^homecamVersionName=//p' gradle.properties)
+          code=$(sed -n 's/^homecamVersionCode=//p' gradle.properties)
+          [[ "$code" =~ ^[1-9][0-9]{0,8}$ && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)?$ ]]
+          tag="homecam-build-$code"
+          apk="HomeCam-v$version.apk"
+          cd release
+          sha256sum -c SHA256SUMS.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 2338c560e1520bea50f2d4d4ec20f03bd35f4ec1c409f1957a7e319014d4ffe2' SIGNING-CERTIFICATE.txt
+          export version code apk
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib
+          p=pathlib.Path(os.environ["apk"])
+          notes=pathlib.Path("../release-notes.txt").read_text(encoding="utf-8").strip()
+          assert 0 < len(notes) <= 6000
+          data={"schema":1,"channel":"testing","package":"com.homecam.local",
+                "versionCode":int(os.environ["code"]),"versionName":os.environ["version"],
+                "apk":p.name,"size":p.stat().st_size,"sha256":hashlib.sha256(p.read_bytes()).hexdigest(),
+                "signer":"2338c560e1520bea50f2d4d4ec20f03bd35f4ec1c409f1957a7e319014d4ffe2","notes":notes}
+          pathlib.Path("update.json").write_text(json.dumps(data,ensure_ascii=False),encoding="utf-8")
+          PY
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "Version code $code already published; never replace an existing update. Increment version code for changes."
+            exit 0
+          fi
+          gh release create "$tag" "$apk" update.json SHA256SUMS.txt SIGNING-CERTIFICATE.txt \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
+            --title "HomeCam $version (testing)" --notes-file ../release-notes.txt

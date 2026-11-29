@@ -41,7 +41,7 @@ Targets are not measured results. Benchmark on the actual phone and cameras, inc
 
 ## 2. Architecture
 
-### Current implementation — v0.2.0-alpha05
+### Current implementation — v0.2.0-alpha06
 
 ~~~mermaid
 flowchart TD
@@ -108,7 +108,9 @@ Latest validated code before the signing change: [alpha03 CI](https://github.com
 
 ## 4. Install and update
 
-**Use only the signed user APK** from a successful trusted push build. Open [Actions](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions), choose the latest successful push run on the active development branch (currently v2/instant-view), then download **HomeCam-Android-Update**, extract and install the APK over the existing app. GitHub sign-in may be required. Do not uninstall or clear data during normal updates.
+**Preferred:** [GitHub Releases](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases) publishes direct signed APKs on the testing channel after CI passes. Install the first updater-capable version manually once. HomeCam checks GitHub asynchronously after dashboard readiness at most once daily (or Settings → Check for updates); shows version, download size, metered network warning and release notes; downloads only on user approval; verifies SHA-256, package, version and the established signer before handing the APK to the Android installer. Android requires the one-time Install unknown apps permission for HomeCam and normal installer confirmation. No silent install, account data transmission, cloud retry or startup blocking. Offline viewing continues without GitHub. Debug builds disable the updater. A new version code is required for each release; existing release tags/assets are not overwritten by CI. The testing channel is intentional, not a stable production release.
+
+**Fallback:** use only the signed user APK from a successful trusted push build. Open [Actions](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions), choose the latest successful push run on the active development branch (currently v2/instant-view), then download **HomeCam-Android-Update**, extract and install the APK over the existing app. GitHub sign-in may be required. Do not uninstall or clear data during normal updates.
 
 - Android package: com.homecam.local. Current app/version code and pinned go2rtc version/commit are in [gradle.properties](gradle.properties); dependency versions in [gradle/libs.versions.toml](gradle/libs.versions.toml).
 - Established persistent signing certificate SHA-256: 2338c560e1520bea50f2d4d4ec20f03bd35f4ec1c409f1957a7e319014d4ffe2 (public fingerprint, not the secret).
@@ -148,6 +150,8 @@ Physical acceptance checklist:
 If login/preparation expires, explain recovery rather than loop on the cloud. If a codec/quality fails, fall back to verified local playback. If WebView is unsupported, update System WebView rather than weaken IPC. If the vault fails authentication, do not overwrite it. If APK update fails, check package, signer and version code first; do not routinely uninstall.
 
 ## 7. Development handoff
+
+Release notes: replace [release-notes.txt](release-notes.txt) when incrementing the canonical version. The separate CI publish job receives contents-write permission only on trusted pushes/manual runs after all APK/upgrade tests pass. No APKs or signing secrets are committed. Release metadata is public and the app verifies the APK against the same fixed certificate and installed signer. Initial updater implementation and Android 16 installer flow require physical testing.
 
 One repository: [MiCAMGo2rtc](https://github.com/shbhmprdhi/MiCAMGo2rtc). Keep its secrets and history. The original main branch contains the legacy signed build, [PR #1](https://github.com/shbhmprdhi/MiCAMGo2rtc/pull/1) is the validated v0.1.9 foundation, [PR #2](https://github.com/shbhmprdhi/MiCAMGo2rtc/pull/2) is the active v2 branch. Consolidate to main after signed-update CI is green and integration is reviewed; keep old commits as rollback references, not parallel development tracks. Never rewrite history or delete the repository/secret. Keep one active development branch/PR at a time; no unnecessary copies, generated APKs or debug downloads in source control.
 

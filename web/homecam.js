@@ -243,6 +243,7 @@ $('add').onclick=()=>{openSetup();$('setup').scrollIntoView({behavior:'smooth'})
 $('setup').addEventListener('toggle',()=>{if($('setup').open&&!accountsLoaded)refreshAccounts();});
 $('reload').onclick=refreshCards;
 $('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
+$('updates').onclick=()=>nativeCall('updates').catch(()=>{});
 $('verbose').onchange=()=>nativeCall('verbose',{enabled:$('verbose').checked}).catch(()=>{});
 $('reauth').onclick=()=>{$('login').hidden=false;$('login').elements.username.focus();};
 async function auth(form){

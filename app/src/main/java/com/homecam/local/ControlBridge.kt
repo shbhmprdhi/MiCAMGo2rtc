@@ -17,7 +17,8 @@ internal class ControlBridge(
     private val view: WebView,
     private val root: String,
     private val control: EngineControl,
-    private val diagnostics: () -> Unit
+    private val diagnostics: () -> Unit,
+    private val updates: () -> Unit
 ) {
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
     private val main = Handler(Looper.getMainLooper())
@@ -49,6 +50,10 @@ internal class ControlBridge(
                 }
                 "diagnostics" -> {
                     diagnostics()
+                    send(reply, id, EngineControl.Reply(200, "", null))
+                }
+                "updates" -> {
+                    updates()
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
                 "verbose" -> {

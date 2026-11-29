@@ -1,0 +1,3 @@
+• In-app GitHub testing-channel updates: check, read changes, download and install.
+• Persistent signing and in-place upgrade validation.
+• Improved local dashboard startup and independent camera quality fallback.
