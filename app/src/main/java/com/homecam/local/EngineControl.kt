@@ -22,6 +22,7 @@ internal class EngineControl(private val socketPath: String, private val base: S
             "api/homecam/cameras" to setOf("GET", "POST"),
             "api/homecam/motor" to setOf("GET", "POST"),
             "api/homecam/protocol" to setOf("GET"),
+            "api/homecam/rdt-test" to setOf("POST"),
             "api/homecam/warm" to setOf("POST"),
             "api/homecam/native" to setOf("GET"),
             "api/homecam/session-retry" to setOf("POST")

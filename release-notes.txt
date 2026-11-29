@@ -1,3 +1,3 @@
-• Fix camera protocol diagnostics: register the existing read-only route on the private engine API and validate its availability and TCP denial at startup.
-• Report sanitized diagnostic status; retry a busy snapshot at most twice without opening a camera connection.
-• Keep Alpha19 session history, playback, credential storage, signing and cloud policy unchanged.
+• Experimental, manually triggered local SD-card RDT compatibility test for chuangmi.camera.029b06, after successful live viewing.
+• Read the index and request at most one completed original MP4; report clip count, timing, structural validation and private-cache candidate hash.
+• No video processing, camera writes, recurring sync, SMB or new cloud calls. Exact-model support remains unverified.

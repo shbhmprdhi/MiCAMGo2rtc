@@ -89,6 +89,11 @@ final class Diagnostics {
         return "unclassified (details withheld)";
     }
     static void engine(String line) {
+        if (line.startsWith("homecam_rdt ")) {
+            if (line.matches("homecam_rdt (auth-failed|index-failed|no-completed-clip|file-failed|save-failed|candidate-saved) clips [0-9]{1,6} index [0-9]{1,8} ms bytes [0-9]{1,8} file [0-9]{1,8} ms mode (none|declared-length|idle-unverified)"))
+                add("RDT " + line.substring("homecam_rdt ".length()));
+            return;
+        }
         if (line.startsWith("homecam_session_detail ")) {
             if (line.matches("homecam_session_detail C[0-8] A[0-9]{1,10} age [0-9]{1,5} min (attempt|accepted|rejected|unreachable|failed) (none|key-material|transport|auth-write|auth-read|auth-unknown|auth-rejected|media-start|media-probe|other) (none|timeout|eof|network|other) [0-9]{1,8} ms"))
                 session("Session " + line.substring("homecam_session_detail ".length()), verbose || line.contains(" rejected ") || line.contains(" unreachable "));
