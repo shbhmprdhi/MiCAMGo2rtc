@@ -1,5 +1,5 @@
 package miss
-import("encoding/binary";"testing";"time")
+import("encoding/binary";"testing";"time";"io")
 func TestHomeCamRDTIndex(t *testing.T){
     now:=time.Unix(1800000000,0)
     b:=make([]byte,4)
@@ -23,4 +23,50 @@ func TestHomeCamRDTMP4(t *testing.T){
     if e!=nil||len(p)!=len(b)||mode!="declared-length"{t.Fatal("valid box structure rejected")}
     if _,_,e=checkedHomeCamMP4(b[:len(b)-1],"idle-unverified");e==nil{t.Fatal("truncated box accepted")}
     if _,_,e=checkedHomeCamMP4(rdtTestBox("ftyp",[]byte("iso50000")),"declared-length");e==nil{t.Fatal("missing moov/mdat accepted")}
+}
+
+func TestHomeCamRDTIndexLength(t *testing.T){
+    now:=time.Unix(1800000000,0)
+    // These are synthetic bodies of the exact lengths observed on the two
+    // cameras, not captured recordings or a hardware test.
+    for _,declared:=range []uint32{81432,92224,81436,92228,0,4}{
+        total,e:=homeCamRDTIndexLength(declared)
+        if e!=nil{t.Fatal(declared,e)}
+        body:=make([]byte,4)
+        for i:=0;i<(total-4)/8;i++{
+            body=binary.LittleEndian.AppendUint32(body,uint32(now.Unix()-600-int64(i)*60))
+            body=binary.LittleEndian.AppendUint32(body,60)
+        }
+        header:=binary.LittleEndian.AppendUint32(nil,rdtIndexCommand)
+        header=binary.LittleEndian.AppendUint32(header,declared)
+        data:=append(header,body...)
+        // Split the last four bytes into their own chunk so the parser must
+        // not finish at the declared entry-only length.
+        var chunks [][]byte
+        for len(data)>4{
+            n:=min(2048,len(data)-4)
+            chunks=append(chunks,data[:n]);data=data[n:]
+        }
+        chunks=append(chunks,data)
+        run:=func(in [][]byte)([]HomeCamRDTClip,error){
+            p:=&HomeCamRDT{}
+            return p.readIndex(func()([]byte,error){
+                if len(in)==0{return nil,io.EOF}
+                b:=in[0];in=in[1:];return b,nil
+            },now)
+        }
+        clips,e:=run(chunks)
+        if e!=nil||len(clips)!=(total-4)/8{t.Fatalf("declared %d: %d clips, %v",declared,len(clips),e)}
+        if _,e=run(chunks[:len(chunks)-1]);e==nil{t.Fatal("missing final bytes accepted")}
+        excess:=append([][]byte(nil),chunks...)
+        excess[len(excess)-1]=append(append([]byte(nil),excess[len(excess)-1]...),0)
+        if _,e=run(excess);e==nil{t.Fatal("arbitrary excess accepted")}
+        if total>=12{
+            bad:=append([]byte(nil),body...);bad[0]=1
+            if _,e=run([][]byte{append(append([]byte(nil),header...),bad...)});e==nil{t.Fatal("invalid header accepted")}
+        }
+    }
+    for _,n:=range []uint32{1,2,7,rdtIndexLimit,rdtIndexLimit+1,^uint32(0)}{
+        if _,e:=homeCamRDTIndexLength(n);e==nil{t.Fatal("invalid length accepted",n)}
+    }
 }
