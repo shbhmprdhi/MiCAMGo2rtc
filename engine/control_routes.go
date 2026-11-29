@@ -17,7 +17,7 @@ func homecamMediaOnly(next http.Handler, base string) http.Handler {
             return
         }
         switch r.URL.Path {
-        case base + "/homecam.html", base + "/homecam.js", base + "/video-rtc.js":
+        case base + "/homecam.html", base + "/homecam.js", base + "/video-rtc.js", base + "/session-policy.js":
             if r.URL.RawQuery == "" {
                 next.ServeHTTP(w, r)
                 return

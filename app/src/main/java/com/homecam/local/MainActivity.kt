@@ -10,6 +10,8 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.ViewTreeObserver
 import android.util.Log
 import android.view.View
 import android.view.WindowInsets
@@ -45,10 +47,11 @@ class MainActivity : ComponentActivity() {
     private var full: View? = null
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
     private var closed = false
+    private val activityStart = SystemClock.elapsedRealtime()
+    private var firstDrawLogged = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.statusBarColor = Color.rgb(20, 40, 32)
         window.navigationBarColor = Color.BLACK
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -69,6 +72,16 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         EngineService.observe(engineObserver)
         startEngineService()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        web?.evaluateJavascript("window.homecamSetActive?.(true)", null)
+    }
+
+    override fun onPause() {
+        web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
+        super.onPause()
     }
 
     override fun onStop() {
@@ -105,16 +118,38 @@ class MainActivity : ComponentActivity() {
     private fun loading(message: String) {
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.rgb(20, 40, 32))
+            setPadding(24, 32, 24, 24)
+            setBackgroundColor(Color.rgb(16, 21, 19))
+            fitsSystemWindows = true
         }
-        layout.addView(TextView(this).apply {
-            text = message
-            textSize = 18f
-            setPadding(30, 60, 30, 30)
-            setTextColor(Color.WHITE)
-        })
-        layout.addView(Button(this).apply { text = "Retry"; setOnClickListener { startEngineService() } })
+        fun label(value: String, size: Float) = TextView(this).apply {
+            text = value; textSize = size; setTextColor(Color.WHITE)
+            setPadding(8, 12, 8, 12)
+        }
+        layout.addView(label("HomeCam", 28f).apply { typeface = Typeface.DEFAULT_BOLD })
+        layout.addView(label("My cameras", 20f))
+        layout.addView(label(message, 16f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE })
+        repeat(2) {
+            layout.addView(TextView(this).apply {
+                text = "Waiting for saved cameras…"; gravity = android.view.Gravity.CENTER
+                setTextColor(Color.LTGRAY); setBackgroundColor(Color.rgb(28, 37, 32))
+            }, LinearLayout.LayoutParams(-1, (110 * resources.displayMetrics.density).toInt()).apply { bottomMargin = 16 })
+        }
+        if (!message.startsWith("Starting") && !message.startsWith("Restarting")) {
+            layout.addView(Button(this).apply { text = "Retry"; setOnClickListener { startEngineService() } })
+        }
         layout.addView(Button(this).apply { text = "Diagnostics"; setOnClickListener { showDiagnostics() } })
+        if (!firstDrawLogged) {
+            layout.viewTreeObserver.addOnDrawListener(object : ViewTreeObserver.OnDrawListener {
+                override fun onDraw() {
+                    if (!firstDrawLogged) {
+                        firstDrawLogged = true
+                        Log.i("HomeCam", "Native shell first draw " + (SystemClock.elapsedRealtime() - activityStart) + " ms")
+                    }
+                    layout.post { if (layout.viewTreeObserver.isAlive) layout.viewTreeObserver.removeOnDrawListener(this) }
+                }
+            })
+        }
         setContentView(layout)
     }
 
@@ -171,6 +206,7 @@ class MainActivity : ComponentActivity() {
                     pageRoot + "homecam.html" -> "homecam.html"
                     pageRoot + "homecam.js" -> "homecam.js"
                     pageRoot + "video-rtc.js" -> "video-rtc.js"
+                    pageRoot + "session-policy.js" -> "session-policy.js"
                     else -> null
                 }
                 if (name != null && request.method == "GET") {
@@ -225,11 +261,12 @@ class MainActivity : ComponentActivity() {
 
     private fun checkUiReady(view: WebView, attempt: Int) {
         if (closed || view != web || !allowed(Uri.parse(view.url ?: ""))) return
-        view.evaluateJavascript("if (typeof window.homecamStart === 'function') window.homecamStart(); Boolean(window.homecamReady === true && document.getElementById('diagnostics') && document.getElementById('setup'))") { value ->
+        view.evaluateJavascript("if (typeof window.homecamStart === 'function') window.homecamStart(); Boolean(window.homecamReady === true && document.getElementById('cameras') && document.getElementById('setup'))") { value ->
             if (closed || view != web) return@evaluateJavascript
             if (value == "true") {
                 Diagnostics.add("Web interface ready")
                 Log.i("HomeCam", "Engine and login screen ready")
+                Log.i("HomeCam", "Camera dashboard ready " + (SystemClock.elapsedRealtime() - activityStart) + " ms")
             } else if (attempt < 60) {
                 view.postDelayed({ checkUiReady(view, attempt + 1) }, 500)
             } else Log.w("HomeCam", "Web interface readiness timeout")

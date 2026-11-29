@@ -1,133 +1,232 @@
 import {VideoRTC} from './video-rtc.js';
+import {PlaybackPolicy,playableModes,isCard} from './session-policy.js';
 const $=id=>document.getElementById(id);
-// Native message channel, restricted to this origin and main frame.
+const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
-const pending=new Map();
-const channel=window.HomeCamNative;
+const pending=new Map(), channel=window.HomeCamNative;
 if(channel)channel.onmessage=e=>{
     let msg;try{msg=JSON.parse(e.data);}catch{return;}
     const entry=pending.get(msg.id);if(!entry)return;
     pending.delete(msg.id);clearTimeout(entry.timer);entry.resolve(msg);
 };
-function nativeCall(kind,fields={}){
-    if(!channel)return Promise.reject(new Error('Secure control unavailable; update Android System WebView.'));
+function nativeCall(kind,fields={},timeout=6000){
+    if(!channel)return Promise.reject(new Error('Secure local control unavailable'));
     const id=String(++sequence);
     return new Promise((resolve,reject)=>{
-        const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Local control timeout'));},95000);
+        const timer=setTimeout(()=>{pending.delete(id);reject(new Error('Request timed out'));},timeout);
         pending.set(id,{resolve,reject,timer});
         try{channel.postMessage(JSON.stringify({id,kind,...fields}));}
         catch{clearTimeout(timer);pending.delete(id);reject(new Error('Local control unavailable'));}
     });
 }
+const event=t=>nativeCall('event',{event:t}).catch(()=>{});
+const setupStatus=t=>$('setupStatus').textContent=t;
+function cloudError(r){
+    const seconds=Math.max(1,Number(r.headers.get('Retry-After')||0));
+    if(r.status===423)return 'Account protection: Xiaomi requests paused. Check Mi Home. Try again in '+Math.ceil(seconds/60)+' min.';
+    if(r.status===429)return 'Cloud cooldown. Try again in '+seconds+' seconds.';
+    if(r.status===409)return 'Another request or verification is in progress.';
+    return '';
+}
 async function controlFetch(name,params={},options={}){
-    const query=new URLSearchParams(params).toString();
-    const msg=await nativeCall('request',{method:options.method||'GET',target:'api/'+name+(query?'?'+query:''),body:options.body?.toString()||''});
+    const query=new URLSearchParams(params).toString(),method=options.method||'GET';
+    const cloud=(name==='xiaomi'&&(method==='POST'||!!params.id))||(name==='homecam/prepare'&&method==='POST');
+    const msg=await nativeCall('request',{method,target:'api/'+name+(query?'?'+query:''),body:options.body?.toString()||''},cloud?95000:6000);
     const headers=new Headers();
     if(msg.retryAfter)headers.set('Retry-After',msg.retryAfter);
     return new Response([204,205,304].includes(msg.status)?null:msg.body,{status:msg.status,headers});
 }
-const event=t=>{nativeCall('event',{event:t}).catch(()=>{});};
-$('diagnostics').onclick=()=>{nativeCall('diagnostics').catch(()=>{});};
-let verbose=false, sampling=false, cloudBusy=false;
-$('verbose').onchange=()=>{
-    verbose=$('verbose').checked;
-    nativeCall('verbose',{enabled:verbose}).catch(()=>{});
-    if(verbose) sampleUpstream();
-};
-function peerClass(address) {
-    // No address or source URI is ever emitted to the diagnostic log.
-    const ip=String(address||'').match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::\d+)?$/);
-    if(!ip)return 'unknown';
-    const [a,b,c,d]=ip.slice(1).map(Number);
-    if([a,b,c,d].some(n=>n>255))return 'unknown';
-    if(a===127)return 'loopback';
-    if(a===10||a===172&&b>=16&&b<=31||a===192&&b===168)return 'private';
-    if(a===169&&b===254)return 'link-local';
-    return 'public';
-}
-async function sampleUpstream(){
-    if(!verbose||sampling||!configured.has($('quality').value))return;
-    sampling=true;
-    try{
-        const r=await controlFetch('streams',{src:$('quality').value});
-        if(!r.ok)throw new Error('sample failed');
-        const stream=await r.json();
-        if(!verbose)return;
-        const active=(stream?.producers||[]).filter(p=>p.remote_addr&&p.format_name?.startsWith('xiaomi'));
-        if(!active.length)event('Upstream not connected');
-        for(const p of active){
-            const protocol=['cs2+tcp','cs2+udp','tutk+udp'].includes(p.protocol)?p.protocol:'other';
-            const bytes=Number(p.bytes_recv||0);
-            if(Number.isSafeInteger(bytes)&&bytes>=0)event('Upstream '+protocol+' '+peerClass(p.remote_addr)+' bytes '+bytes);
-        }
-    }catch{if(verbose)event('Upstream sample unavailable');}
-    finally{sampling=false;}
-}
-setInterval(sampleUpstream,5000);
-const status=t=>$('status').textContent=t;
-const setupStatus=t=>$('setupStatus').textContent=t;
-let prepared=false, player=null, first=null, started=0, lastFrame=0, frameId=0, lastMediaTime=-1, retryAt=0, modeUsed='', configured=new Set(), busy=false, challengeType='verify';
-const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
-function cloudError(r){
-    const seconds=Number(r.headers.get('Retry-After')||0);
-    const minutes=Math.max(1,Math.ceil(seconds/60));
-    if(r.status===423)return 'Xiaomi requests paused for account protection. Check your account in Mi Home. Try again after '+minutes+' min.';
-    if(r.status===429)return 'Cloud cooldown active. Try again after '+minutes+' min.';
-    if(r.status===409)return 'Another Xiaomi request is in progress or verification is required.';
-    return '';
-}
-async function api(name,params={},options={}) {
+async function api(name,params={},options={}){
     const r=await controlFetch(name,params,options);
     event('API '+(options.method||'GET')+' '+name+' '+r.status);
-    if(!r.ok) {
-        const blocked=cloudError(r);if(blocked)throw new Error(blocked);
-        const body=(await r.text()).trim();
-        // Only show recognized diagnostics; never echo source URLs or credentials.
-        let detail='';
-        if(/yaml:|mapping values|did not find expected|cannot unmarshal/i.test(body)) detail=' — configuration format error';
-        else if(body.includes('source not supported')) detail=' — camera source not supported';
-        else if(body.includes('source from insecure producer')) detail=' — source rejected by security policy';
-        else if(body.includes('source with spaces')) detail=' — invalid camera address';
-        else if(body.includes('config file disabled')) detail=' — private configuration unavailable';
-        else if(name==='homecam/prepare') detail=' — check internet and camera address; credentials not refreshed';
-        else if(/permission denied|read-only file system/i.test(body)) detail=' — cannot save private configuration';
-        else if(/stream not found/i.test(body)) detail=' — stream not found';
-        throw new Error(name+' request failed ('+r.status+')'+detail);
-    }
+    if(!r.ok)throw new Error(cloudError(r)||'Local request failed ('+r.status+'). Please try again.');
     return r;
 }
-function showAccountState(count) {
-    $('login').hidden=count>0;
-    $('signedIn').hidden=count===0;
-    $('discover').hidden=count===0;
-    if(count===0) $('setup').open=true;
+const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
+let active=true, cloudBusy=false, challengeType='verify', accountsLoaded=false, loadingAccounts=false;
+const sessions=new Map();
+
+class HomeVideo extends VideoRTC {
+    oninit(){super.oninit();this.video.muted=true;this.video.autoplay=true;this.video.controls=false;}
+    onconnect(){return !this.disposed&&super.onconnect();}
+    onopen(){
+        if(this.disposed)return [];
+        const modes=super.onopen();
+        if(!modes.length){this.onFailure?.();return modes;}
+        this.onmessage.homecam=msg=>{
+            if(!this.disposed&&msg.type==='error')this.onFailure?.();
+        };
+        return modes;
+    }
+    onclose(){
+        // A deliberate MSE/RTC switch or destruction is not a fault.
+        if(this.disposed||this.wsState===WebSocket.CLOSED)return false;
+        this.ws=null;this.wsState=WebSocket.CLOSED;
+        this.onFailure?.();
+        return false; // The per-camera controller is the only reconnect owner.
+    }
 }
-$('reauth').onclick=()=>{ $('login').hidden=false; $('login').elements.username.focus(); };
+customElements.define('homecam-video',HomeVideo);
+
+class CameraSession {
+    constructor(card){
+        this.card=card;this.policy=new PlaybackPolicy(playableModes());this.player=null;this.timer=null;this.frameId=0;
+        this.node=el('article','card');this.view=el('div','view');this.overlay=el('div','placeholder','Connecting…');
+        this.view.append(this.overlay);
+        const meta=el('div','meta'),row=el('div','row between');this.title=el('span','name',card.name);this.state=el('span','state','Connecting');
+        this.state.setAttribute('role','status');row.append(this.title,this.state);
+        this.stats=el('div','stats');const actions=el('div','actions');
+        this.prepare=el('button','primary','Enable local viewing');this.prepare.onclick=()=>prepareCamera(this);
+        this.retry=el('button',null,'Retry');this.retry.onclick=()=>{this.policy.reset();this.recheck();};
+        this.audio=el('button',null,'Unmute');this.audio.onclick=()=>this.toggleAudio();
+        this.full=el('button',null,'Fullscreen');this.full.onclick=()=>this.fullscreen();
+        actions.append(this.prepare,this.retry,this.audio,this.full);meta.append(row,this.stats,actions);this.node.append(this.view,meta);
+        this.view.onclick=()=>this.fullscreen();this.prepare.hidden=this.retry.hidden=this.audio.hidden=this.full.hidden=true;
+    }
+    setStatus(text,live=false,overlay=text){
+        this.state.textContent=text;this.state.classList.toggle('live',live);
+        this.overlay.textContent=overlay;this.overlay.hidden=live;
+        this.audio.hidden=this.full.hidden=!live;
+    }
+    update(card){
+        const changed=card.hd!==this.card.hd||card.sd!==this.card.sd,wasReady=this.card.ready;
+        this.card=card;this.title.textContent=card.name;
+        if(changed||wasReady!==card.ready){this.stop();this.policy.reset();}
+        if(!this.player&&!this.timer)this.start();
+    }
+    start(){
+        if(!active||document.hidden){this.setStatus('Paused');return;}
+        if(this.player||this.timer)return;
+        this.retry.hidden=true;
+        this.prepare.hidden=this.card.ready;
+        if(!this.card.ready){this.setStatus('Setup needed',false,'Enable local viewing once online');return;}
+        const mode=this.policy.mode;
+        if(!mode){this.setStatus('Unsupported device');return;}
+        this.setStatus('Connecting…');this.stats.textContent='';
+        const p=document.createElement('homecam-video');this.player=p;
+        p.mode=mode;p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;p.visibilityThreshold=0;
+        p.onFailure=()=>{if(this.player===p)this.fail();};
+        this.view.insertBefore(p,this.overlay);
+        this.started=this.lastFrame=performance.now();this.first=null;this.lastMediaTime=-1;
+        const video=p.video;
+        video.addEventListener('error',()=>{if(this.player===p)this.fail();});
+        video.addEventListener('playing',()=>{if(this.player===p&&!video.requestVideoFrameCallback)this.frame();});
+        if(video.requestVideoFrameCallback){
+            const cb=()=>{if(this.player!==p)return;this.frame();this.frameId=video.requestVideoFrameCallback(cb);};
+            this.frameId=video.requestVideoFrameCallback(cb);
+        }
+        p.src=endpoint('ws',{src:this.card.hd});
+    }
+    frame(){
+        const now=performance.now();this.lastFrame=now;
+        if(this.first===null){this.first=now;event('Camera first frame '+Math.round(now-this.started)+' ms');this.setStatus('Live',true,'');}
+        if(now-this.first>=15000)this.policy.stable();
+    }
+    tick(){
+        const p=this.player;if(!p)return;const v=p.video;
+        if(!v.requestVideoFrameCallback&&v.currentTime!==this.lastMediaTime&&v.readyState>=2){this.lastMediaTime=v.currentTime;this.frame();}
+        const quality=v.getVideoPlaybackQuality?.();
+        if(this.first!==null)this.stats.textContent=(v.videoWidth?v.videoWidth+'×'+v.videoHeight:'Video')+' · '+Math.round(this.first-this.started)+' ms first frame'+(quality?' · '+quality.droppedVideoFrames+' dropped':'');
+        if(active&&!document.hidden&&performance.now()-this.lastFrame>12000)this.fail();
+    }
+    stop(){
+        if(this.timer!==null){clearTimeout(this.timer);this.timer=null;}
+        const p=this.player;this.player=null;
+        if(p){p.disposed=true;if(this.frameId&&p.video.cancelVideoFrameCallback)p.video.cancelVideoFrameCallback(this.frameId);clearTimeout(p.reconnectTID);clearTimeout(p.disconnectTID);p.ondisconnect();p.remove();}
+        this.frameId=0;this.first=null;this.audio.textContent='Unmute';
+    }
+    fail(){
+        if(!this.player)return;
+        this.stop();
+        if(!active||document.hidden)return;
+        this.setStatus('Reconnecting…');this.stats.textContent='';
+        const delay=this.policy.fail();
+        if(delay===null){this.setStatus('Connection unavailable');this.retry.hidden=false;this.prepare.hidden=false;return;}
+        this.timer=setTimeout(()=>{this.timer=null;this.start();},delay);
+    }
+    async recheck(){
+        this.stop();this.setStatus('Checking…');
+        try{const r=await api('homecam/prepare',{src:this.card.hd});this.card.ready=(await r.json()).ready===true;this.start();}
+        catch(e){this.setStatus('Connection unavailable');this.retry.hidden=false;}
+    }
+    toggleAudio(){
+        if(!this.player)return;const video=this.player.video;
+        if(video.muted){for(const other of sessions.values())if(other.player){other.player.video.muted=true;other.audio.textContent='Unmute';}video.muted=false;this.audio.textContent='Mute';}
+        else {video.muted=true;this.audio.textContent='Unmute';}
+        this.player.play();
+    }
+    fullscreen(){
+        if(!this.player||this.first===null)return;
+        const v=this.player.video;
+        if(v.requestFullscreen)v.requestFullscreen().catch(()=>{});
+        else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen();
+    }
+    dispose(){this.stop();this.node.remove();}
+}
+function renderCards(cards){
+    if(!Array.isArray(cards))throw new Error('Invalid camera registry');
+    const safe=cards.filter(isCard), ids=new Set(safe.map(c=>c.id));
+    for(const [id,session] of sessions)if(!ids.has(id)){session.dispose();sessions.delete(id);}
+    for(const card of safe){
+        let session=sessions.get(card.id);
+        if(!session){session=new CameraSession(card);sessions.set(card.id,session);$('cameras').append(session.node);session.start();}
+        else session.update(card);
+    }
+    $('empty').hidden=safe.length>0;
+    $('emptyMessage').textContent='No cameras yet. Add your Xiaomi cameras once.';
+    $('add').hidden=false;$('reload').hidden=true;
+    $('connection').textContent=safe.length+' saved · LAN';
+    if(!safe.length)openSetup();
+}
+let refreshing=false;
+async function refreshCards(){
+    if(refreshing)return;refreshing=true;
+    try{renderCards(await(await api('homecam/cameras')).json());window.homecamReady=true;}
+    catch(e){$('connection').textContent='Unavailable';$('empty').hidden=false;$('emptyMessage').textContent=e.message;$('reload').hidden=false;}
+    finally{refreshing=false;}
+}
+async function prepareCamera(session){
+    if(cloudBusy){setupStatus('Another online action is in progress.');openSetup();return;}
+    cloudBusy=true;session.prepare.disabled=true;session.stop();session.setStatus('Preparing…');
+    try{
+        await api('homecam/prepare',{src:session.card.hd},{method:'POST'});
+        session.card.ready=true;session.policy.reset();session.start();
+    }catch(e){session.setStatus('Setup needed',false,e.message);session.prepare.hidden=false;setupStatus(e.message);}
+    finally{session.prepare.disabled=false;cloudBusy=false;}
+}
 async function refreshAccounts(){
-    const ids=await (await api('xiaomi')).json();
-    $('accounts').replaceChildren(...ids.map((id,i)=>new Option('Saved account '+(i+1),id)));
-    event('Saved accounts '+ids.length);
-    showAccountState(ids.length);
-    return ids.length;
+    if(loadingAccounts)return;loadingAccounts=true;
+    try{
+        const ids=await(await api('xiaomi')).json();
+        $('accounts').replaceChildren(...ids.map((id,i)=>new Option('Saved account '+(i+1),id)));
+        $('login').hidden=ids.length>0;$('signedIn').hidden=ids.length===0;$('discover').hidden=ids.length===0;accountsLoaded=true;
+    }catch(e){setupStatus(e.message);}
+    finally{loadingAccounts=false;}
 }
+function openSetup(){
+    $('setup').open=true;
+    if(!accountsLoaded)refreshAccounts();
+}
+$('settings').onclick=()=>{if($('setup').open)$('setup').open=false;else{openSetup();$('setup').scrollIntoView({behavior:'smooth'});}};
+$('add').onclick=()=>{openSetup();$('setup').scrollIntoView({behavior:'smooth'});};
+$('setup').addEventListener('toggle',()=>{if($('setup').open&&!accountsLoaded)refreshAccounts();});
+$('reload').onclick=refreshCards;
+$('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
+$('verbose').onchange=()=>nativeCall('verbose',{enabled:$('verbose').checked}).catch(()=>{});
+$('reauth').onclick=()=>{$('login').hidden=false;$('login').elements.username.focus();};
 async function auth(form){
     if(cloudBusy)return;cloudBusy=true;
     try{
         setupStatus('Contacting Xiaomi…');
         const r=await controlFetch('xiaomi',{},{method:'POST',body:form});
-        event('API POST xiaomi '+r.status);
         if(r.status===401){
-            const data=await r.json();
-            challengeType=data.captcha?'captcha':'verify';
-            $('challenge').hidden=false;
-            $('captcha').hidden=!data.captcha;
+            const data=await r.json();challengeType=data.captcha?'captcha':'verify';
+            $('challenge').hidden=false;$('captcha').hidden=!data.captcha;
             if(data.captcha)$('captcha').src='data:image/jpeg;base64,'+data.captcha;
-            $('hint').textContent=data.captcha?'Enter the CAPTCHA':(data.verify_email||data.verify_phone||'Enter verification code');
-            setupStatus('Verification required');return;
+            $('hint').textContent=data.captcha?'Enter CAPTCHA':'Enter verification code';setupStatus('Verification required');return;
         }
-        if(!r.ok)throw new Error(cloudError(r)||'Xiaomi login failed ('+r.status+'). Do not repeatedly retry.');
-        $('challenge').hidden=true; $('login').reset(); await refreshAccounts(); setupStatus('Signed in. Select your region and find cameras.');
-        $('setup').open=true;
+        if(!r.ok)throw new Error(cloudError(r)||'Sign-in failed. Do not repeatedly retry.');
+        $('challenge').hidden=true;$('login').reset();await refreshAccounts();setupStatus('Signed in. Select your region and find cameras after the cooldown.');
     }catch(e){setupStatus(e.message);}
     finally{cloudBusy=false;}
 }
@@ -136,148 +235,37 @@ $('challenge').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams([[
 $('discover').onsubmit=async e=>{
     e.preventDefault();if(cloudBusy)return;cloudBusy=true;$('devices').replaceChildren();setupStatus('Finding cameras…');
     try{
-        const params=Object.fromEntries(new FormData(e.target));
-        const data=await(await api('xiaomi',params)).json();
-        event('Discovered cameras '+(data.sources||[]).length);
+        const data=await(await api('xiaomi',Object.fromEntries(new FormData(e.target)))).json();
         for(const camera of data.sources||[]){
-            const button=document.createElement('button');button.textContent=camera.name+' — '+camera.info;
-            button.onclick=()=>selectCamera(camera.url);$('devices').append(button);
+            const button=el('button',null,'Add '+String(camera.name||'Camera'));
+            button.onclick=async()=>{
+                if(cloudBusy)return;cloudBusy=true;button.disabled=true;
+                try{
+                    const body=new URLSearchParams({source:camera.url,name:camera.name||'Camera'});
+                    renderCards(await(await api('homecam/cameras',{},{method:'POST',body})).json());
+                    button.textContent='Added '+String(camera.name||'Camera');setupStatus('Camera saved. Add another or enable local viewing on its card.');
+                }catch(err){button.disabled=false;setupStatus(err.message);}
+                finally{cloudBusy=false;}
+            };
+            $('devices').append(button);
         }
-        setupStatus('Select your camera.');
+        setupStatus('Choose the cameras you want to add.');
     }catch(e){setupStatus(e.message);}
     finally{cloudBusy=false;}
 };
-async function refreshPrepared(){
-    if(!configured.has($('quality').value)){prepared=false;return;}
-    const r=await api('homecam/prepare',{src:$('quality').value});
-    prepared=(await r.json()).ready===true;
-    $('prepare').textContent=prepared?'Refresh offline credentials (online)':'Prepare offline camera (online)';
-}
-$('prepare').onclick=async()=>{
-    if(busy||cloudBusy)return;busy=true;cloudBusy=true;
-    try{
-        disconnect();
-        if(!configured.has($('quality').value))throw new Error('Find and select a camera first.');
-        setupStatus('Requesting Xiaomi connection credentials…');
-        await api('homecam/prepare',{src:$('quality').value},{method:'POST'});
-        await refreshPrepared();
-        if(!prepared)throw new Error('Camera credentials not prepared.');
-        setupStatus('Prepared. You can now turn off mobile data.');
-        $('setup').open=false;
-        connect();
-    }catch(e){setupStatus(e.message);$('setup').open=true;}
-    finally{busy=false;cloudBusy=false;}
-};
-async function selectCamera(source){
-    if(busy)return;busy=true;
-    try{
-        const url=new URL(source);
-        if(url.protocol!=='xiaomi:')throw new Error('Unexpected source');
-        disconnect();
-        await clearPreloads();
-        for(const [name,quality] of [['homecam_hd','hd'],['homecam_sd','sd']]){
-            url.searchParams.set('subtype',quality);
-            await api('streams',{name,src:url.toString()},{method:'PUT'});
-            configured.add(name);
-        }
-        event('Camera registered');
-        $('setup').open=true;setupStatus('Camera saved. Tap Prepare offline camera while online.');$('warm').checked=false;
-        $('quality').value='homecam_hd';await refreshPrepared();connect();
-    }catch(e){setupStatus(e.message);}
-    finally{busy=false;}
-}
-async function clearPreloads(){
-    const active=await(await api('preload')).json();
-    for(const name of ['homecam_hd','homecam_sd'])if(active[name])await api('preload',{src:name},{method:'DELETE'});
-}
-async function updatePreload(){
-    if(busy)return;busy=true;
-    try{
-        const name=$('quality').value;
-        if($('warm').checked&&(!configured.has(name)||!prepared))throw new Error('Prepare the camera first');
-        const active=await(await api('preload')).json();
-        for(const n of ['homecam_hd','homecam_sd'])if(active[n]&&(! $('warm').checked||n!==name))await api('preload',{src:n},{method:'DELETE'});
-        if($('warm').checked&&!active[name])await api('preload',{src:name,video:'',audio:''},{method:'PUT'});
-    }catch(e){$('warm').checked=false;status('Preload: '+e.message);}
-    finally{busy=false;}
-}
-class HomeVideo extends VideoRTC {
-    oninit(){super.oninit();this.video.muted=true;this.video.autoplay=true;}
-    onconnect(){const ok=super.onconnect();if(ok){started=performance.now();lastFrame=started;lastMediaTime=-1;first=null;status('Connecting…');}return ok;}
-    onopen(){const modes=super.onopen();this.onmessage.homecam=msg=>{
-        if(this!==player)return;
-        if(msg.type==='error'){
-            const raw=String(msg.value);
-            const kind=/offline credentials|local camera required/i.test(raw)?'offline credentials':/no such host|name resolution|dns/i.test(raw)?'dns':/no video/i.test(raw)?'no video':/no audio/i.test(raw)?'no audio':/timeout|deadline/i.test(raw)?'timeout':/cs2|tutk/i.test(raw)?'camera handshake':/https:|api\.io\.mi\.com/i.test(raw)?'cloud':/codec|unsupported media/i.test(raw)?'codec mismatch':/auth|token|login|sign/i.test(raw)?'authentication':/refused|unreachable|route/i.test(raw)?'network':/stream not found/i.test(raw)?'stream not found':'other';
-            event('Stream error '+kind);
-            status('Stream error: '+kind+' — open Diagnostics for details.');
-        }
-        if(msg.type==='mse'){modeUsed='MSE';event('MSE negotiated');}
-    };return modes;}
-    onpcvideo(video){super.onpcvideo(video);if(this.pcState===WebSocket.OPEN){modeUsed='WebRTC';event('WebRTC negotiated');}}
-    onclose(){const ok=super.onclose();if(ok&&this===player)status('Disconnected; retrying…');return ok;}
-}
-customElements.define('homecam-video',HomeVideo);
-function disconnect(){
-    if(!player)return;
-    const old=player;player=null;
-    if(old.video.cancelVideoFrameCallback&&frameId)old.video.cancelVideoFrameCallback(frameId);
-    clearTimeout(old.reconnectTID);clearTimeout(old.disconnectTID);
-    old.ondisconnect();old.remove();frameId=0;
-}
-function gotFrame(p){
-    if(player!==p)return;
-    lastFrame=performance.now();
-    if(first===null){first=lastFrame-started;event('First frame '+Math.round(first)+' ms');status('Live');}
-}
-function connect(){
-    disconnect();
-    const name=$('quality').value;
-    if(!configured.has(name)){status('Add your Xiaomi camera in Camera setup.');$('setup').open=true;return;}
-    if(!prepared){status('Offline credentials not prepared. Open Camera setup.');$('setup').open=true;return;}
-    first=null;modeUsed='';started=lastFrame=performance.now();lastMediaTime=-1;
-    const p=document.createElement('homecam-video');player=p;
-    event('Connect '+(name==='homecam_hd'?'HD':'SD')+' '+$('mode').value);
-    p.mode=$('mode').value;p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;
-    p.RECONNECT_TIMEOUT=3000;
-    $('view').replaceChildren(p);
-    for(const type of ['playing','waiting','stalled','pause','ended'])p.video.addEventListener(type,()=>{if(verbose&&player===p)event('Player '+type);});
-    p.video.addEventListener('playing',()=>{if(player===p&&!p.video.requestVideoFrameCallback)gotFrame(p);});
-    p.video.addEventListener('error',()=>{if(player===p){event('Video error '+(p.video.error?.code||0));status('Playback error; try another mode or SD.');}});
-    if(p.video.requestVideoFrameCallback){
-        const cb=()=>{if(player!==p)return;gotFrame(p);frameId=p.video.requestVideoFrameCallback(cb);};
-        frameId=p.video.requestVideoFrameCallback(cb);
+setInterval(()=>{for(const session of sessions.values())session.tick();},1000);
+function setActive(value){
+    const next=!!value&&!document.hidden;
+    if(active===next)return;active=next;
+    for(const session of sessions.values()){
+        session.stop();session.policy.reset();
+        if(active)session.start();else session.setStatus('Paused');
     }
-    p.src=endpoint('ws',{src:name});$('mute').textContent='Unmute';
+    if(active&&window.homecamReady)refreshCards();
 }
-$('retry').onclick=()=>{retryAt=performance.now();connect();};
-$('quality').onchange=async()=>{if(busy)return;disconnect();await updatePreload();connect();};
-$('mode').onchange=connect;
-$('warm').onchange=updatePreload;
-$('mute').onclick=()=>{if(!player)return;player.video.muted=!player.video.muted;player.play();$('mute').textContent=player.video.muted?'Unmute':'Mute';};
-$('full').onclick=()=>{if(!player)return;const v=player.video;if(v.requestFullscreen)v.requestFullscreen().catch(()=>status('Use native video controls for full screen.'));else if(v.webkitEnterFullscreen)v.webkitEnterFullscreen();};
-setInterval(async()=>{
-    const p=player;if(!p)return;const v=p.video;
-    if(!v.requestVideoFrameCallback&&v.currentTime!==lastMediaTime&&v.readyState>=2){lastMediaTime=v.currentTime;gotFrame(p);}
-    const q=v.getVideoPlaybackQuality?.();
-    let stats=(modeUsed||p.mode)+' · '+(v.videoWidth?v.videoWidth+'×'+v.videoHeight:'no frame')+' · first frame: '+(first===null?'—':Math.round(first)+' ms')+(q?' · dropped '+q.droppedVideoFrames+'/'+q.totalVideoFrames:'');
-    if(p.pc?.connectionState==='connected'){
-        try{const report=await p.pc.getStats();report.forEach(x=>{if(x.type==='inbound-rtp'&&(x.kind==='video'||x.mediaType==='video'))stats+=' · '+Math.round(x.jitter*1000||0)+' ms jitter · '+(x.packetsLost||0)+' lost';});}catch{}
-    }
-    if(player!==p)return;$('stats').textContent=stats;
-    if(!document.hidden&&(first===null||!v.paused)&&performance.now()-lastFrame>12000&&performance.now()-retryAt>15000){event('Frame timeout; reconnecting');retryAt=performance.now();connect();}
-},1000);
-let initializing=false;
-window.homecamStart=async()=>{
-    if(initializing||window.homecamReady)return;
-    initializing=true;
-    try{
-        const streams=await(await api('streams')).json();configured=new Set(Object.keys(streams));
-        const pre=await(await api('preload')).json();
-        if(pre.homecam_sd)$('quality').value='homecam_sd';
-        $('warm').checked=!!pre[$('quality').value];
-        await refreshAccounts();await refreshPrepared();connect();
-        window.homecamReady=true;
-    }catch(e){status(e.message);$('setup').open=true;}
-    finally{initializing=false;}
-};
+let hostActive=true;
+window.homecamSetActive=value=>{hostActive=!!value;setActive(hostActive);};
+document.addEventListener('visibilitychange',()=>setActive(hostActive));
+window.addEventListener('pagehide',()=>{for(const session of sessions.values())session.stop();});
+let attempted=false;
+window.homecamStart=()=>{if(attempted)return;attempted=true;refreshCards();};

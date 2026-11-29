@@ -70,6 +70,7 @@ jobs:
         run: |
           cp web/homecam.js /tmp/homecam.mjs
           node --check /tmp/homecam.mjs
+          node --test tests/session-policy.test.mjs
       - name: Test legacy configuration migration and stream persistence
         shell: bash
         run: |
@@ -85,10 +86,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cp web/homecam.html web/homecam.js upstream/www/
+          cp web/homecam.html web/homecam.js web/session-policy.js upstream/www/
           sed -i "s/@HOMECAM_VERSION@/$HOMECAM_VERSION/g" upstream/www/homecam.html
           mkdir -p app/src/main/assets/player
-          cp upstream/www/homecam.html upstream/www/homecam.js upstream/www/video-rtc.js app/src/main/assets/player/
+          cp upstream/www/homecam.html upstream/www/homecam.js upstream/www/session-policy.js upstream/www/video-rtc.js app/src/main/assets/player/
           cp engine/main.go upstream/main.go
           cp engine/vault_channel.go upstream/vault_channel.go
           bash scripts/apply-upstream-patches.sh upstream

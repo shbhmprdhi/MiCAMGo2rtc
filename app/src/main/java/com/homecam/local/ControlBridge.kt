@@ -21,7 +21,8 @@ internal class ControlBridge(
 ) {
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
     private val main = Handler(Looper.getMainLooper())
-    private val worker = ThreadPoolExecutor(1, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8))
+    private val localWorker = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8))
+    private val cloudWorker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(1))
     @Volatile private var closed = false
 
     fun install(): Boolean {
@@ -58,11 +59,14 @@ internal class ControlBridge(
                     try {
                         val method = obj.optString("method")
                         val target = obj.optString("target")
-                        if (method == "GET" && target == "api/streams") android.util.Log.i("HomeCam", "Web control handshake received")
-                        worker.execute {
+                        if (method == "GET" && target == "api/homecam/cameras") android.util.Log.i("HomeCam", "Web control handshake received")
+                        val cloud = (target.substringBefore('?') == "api/xiaomi" && (method == "POST" || target.contains("?"))) ||
+                            (target.substringBefore('?') == "api/homecam/prepare" && method == "POST")
+                        val executor = if (cloud) cloudWorker else localWorker
+                        executor.execute {
                             if (closed) return@execute
                             val result = try {
-                                control.request(obj.optString("method"), obj.optString("target"), obj.optString("body"))
+                                control.request(method, target, obj.optString("body"), timeout = if (cloud) 90_000 else 4_000)
                             } catch (_: IllegalArgumentException) {
                                 EngineControl.Reply(400, "Invalid control request", null)
                             } catch (e: Exception) {
@@ -91,7 +95,8 @@ internal class ControlBridge(
 
     fun close() {
         closed = true
-        worker.shutdownNow()
+        localWorker.shutdownNow()
+        cloudWorker.shutdownNow()
         main.removeCallbacksAndMessages(null)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
             WebViewCompat.removeWebMessageListener(view, "HomeCamNative")
