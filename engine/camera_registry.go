@@ -48,6 +48,7 @@ func InitHomeCamRegistry() {
     }
     api.HandleFunc("api/homecam/cameras", apiHomeCamCameras)
     api.HandleFunc("api/homecam/motor", apiHomeCamMotor)
+    api.HandleFunc("api/homecam/protocol", apiHomeCamProtocol)
     api.HandleFunc("api/homecam/warm", apiHomeCamWarm)
     api.HandleFunc("api/homecam/native", apiHomeCamNative)
     api.HandleFunc("api/homecam/session-retry", apiHomeCamSessionRetry)

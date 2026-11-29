@@ -2,3 +2,4 @@
 • Log credential age in minutes, anonymous attempt number, failure stage and coarse error kind, without keys, addresses or raw responses.
 • Track manual/automatic/setup renewal requests and outcomes even with advanced logging off; copy or clear each record independently in Settings.
 • No change to session lifetime, cloud guard, playback or signing policy.
+• Separate default-off Camera protocol diagnostics toggle: logs actual negotiated CS2/TUTK transport, address scope and validated internal model during ordinary playback; no extra camera or cloud requests.

@@ -53,6 +53,13 @@ const needsRenewal=card=>!card.ready&&["missing","expired","rejected"].includes(
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;return prefs;}
 const sessions=new Map();
+let protocolDebug=false;
+async function getProtocolDebug(enabled){
+    try{const r=await nativeCall("protocol-debug",typeof enabled==="boolean"?{enabled}:{});if(r.status!==200)return;
+        const was=protocolDebug;protocolDebug=JSON.parse(r.body).enabled===true;$('protocolDebug').checked=protocolDebug;
+        if(protocolDebug&&!was)for(const s of sessions.values())if(s.first!==null&&s.player)s.sampleProtocol();
+    }catch{}
+}
 let nativeTesting=false;
 let focused=null, previousScroll=0, nextCameraNumber=0, verbosePlayback=false;
 const profileName=source=>source?.endsWith('_q3')?'3':source?.endsWith('_qauto')?'auto':source?.endsWith('_sd')?'sd':source?.endsWith('_hd')?'hd':'unknown';
@@ -225,7 +232,7 @@ class CameraSession {
     }
     frame(){
         const now=performance.now();this.lastFrame=now;
-        if(this.first===null){this.first=now;event('Camera first frame '+Math.round(now-this.started)+' ms');const v=this.player.video;this.trace('first '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' '+metric(now-this.started)+' ms');this.setStatus('Live',true,'');if(this.expanded)this.checkMotor();if(this.audioWanted)this.startAudio();}
+        if(this.first===null){this.first=now;event('Camera first frame '+Math.round(now-this.started)+' ms');const v=this.player.video;this.trace('first '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' '+metric(now-this.started)+' ms');this.setStatus('Live',true,'');if(protocolDebug)this.sampleProtocol();if(this.expanded)this.checkMotor();if(this.audioWanted)this.startAudio();}
         if(now-this.first>=15000)this.policy.stable();
     }
     tick(){
@@ -245,6 +252,13 @@ class CameraSession {
             }
         }
         if(active&&!document.hidden&&performance.now()-this.lastFrame>12000)this.fail('watchdog');
+    }
+    async sampleProtocol(){
+        if(!protocolDebug||!this.player||!this.currentSource)return;
+        const player=this.player,source=this.currentSource;
+        let info={protocol:"unavailable",scope:"unknown",model:"unknown"};
+        try{const r=await controlFetch("homecam/protocol",{src:source});if(r.ok)info=await r.json();}catch{}
+        if(protocolDebug&&this.player===player&&this.currentSource===source)nativeCall("protocol-event",{camera:"C"+this.number,protocol:info.protocol,scope:info.scope,model:info.model}).catch(()=>{});
     }
     async sample(p,quality){
         const now=performance.now(),elapsed=now-this.lastSample;
@@ -596,6 +610,7 @@ $('add').onclick=openSetup;
 $('reload').onclick=refreshCards;
 $('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
+$('protocolDebug').onchange=()=>getProtocolDebug($('protocolDebug').checked);
 $('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});};
 $('region').onchange=()=>getPrefs(true).catch(()=>{});
 $('auto').onchange=()=>getPrefs(true).catch(()=>{});
@@ -754,7 +769,7 @@ let bootAttempts=0, nextBoot=0, bootBusy=false;
 window.homecamStart=async()=>{
     if(window.homecamReady||refreshing||bootBusy||bootAttempts>=3||performance.now()<nextBoot)return;
     bootAttempts++;bootBusy=true;
-    getPrefs().catch(()=>{});
+    getPrefs().catch(()=>{});getProtocolDebug();
     try{const r=await nativeCall('media-ticket');if(r.status!==200||!/^[0-9a-f]{64}$/.test(r.body))throw Error('Media authorization unavailable');mediaTicket=r.body;}
     catch{nextBoot=performance.now()+500*bootAttempts;bootBusy=false;return;}
     try{if(!await refreshCards())nextBoot=performance.now()+500*bootAttempts;}finally{bootBusy=false;}
