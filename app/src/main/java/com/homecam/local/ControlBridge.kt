@@ -22,7 +22,9 @@ internal class ControlBridge(
     private val updates: () -> Unit,
     private val onboarding: (JSONObject) -> JSONObject,
     private val fullscreen: (Boolean) -> Unit,
-    private val verbose: (Boolean) -> Unit
+    private val verbose: (Boolean) -> Unit,
+    private val hints: (JSONObject) -> JSONObject,
+    private val nativeVideo: (String) -> Boolean
 ) {
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
     private val main = Handler(Looper.getMainLooper())
@@ -48,6 +50,14 @@ internal class ControlBridge(
             val id = obj.optString("id")
             if (!id.matches(Regex("[0-9]{1,12}"))) return@addWebMessageListener
             when (obj.optString("kind")) {
+                "playback-hint" -> {
+                    val result = try { EngineControl.Reply(200, hints(obj).toString(), null) } catch (_: Exception) { EngineControl.Reply(400, "Invalid hint", null) }
+                    send(reply,id,result)
+                }
+                "native-video" -> {
+                    val ok = nativeVideo(obj.optString("source"))
+                    send(reply,id,EngineControl.Reply(if(ok) 200 else 400,"",null))
+                }
                 "media-ticket" -> send(reply, id, EngineControl.Reply(200, mediaTicket, null))
                 "event" -> {
                     Diagnostics.frontend(obj.optString("event").take(200))

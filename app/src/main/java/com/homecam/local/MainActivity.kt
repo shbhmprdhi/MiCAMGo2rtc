@@ -24,6 +24,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import java.io.ByteArrayInputStream
 
+@androidx.media3.common.util.UnstableApi
 @Suppress("DEPRECATION")
 class MainActivity : ComponentActivity() {
     @Volatile private var root: String? = null
@@ -34,7 +35,7 @@ class MainActivity : ComponentActivity() {
                 if (root != state.root || web == null) {
                     releaseWeb()
                     root = state.root
-                    showWeb(EngineControl(state.socket, state.base), state.mediaTicket)
+                    showWeb(EngineControl(state.socket, state.base), state.mediaTicket, state.socket, state.base)
                 }
             }
             EngineService.State.Starting -> showEngineMessage("Starting MiCamGo2RTC…")
@@ -53,6 +54,8 @@ class MainActivity : ComponentActivity() {
     private var firstDrawLogged = false
     private lateinit var updater: AppUpdater
     private var updateCheckScheduled = false
+    private var nativeBenchmark: NativeVideoTest? = null
+    private val playbackHints by lazy { PlaybackHints(this) }
     private var priorOrientation: Int? = null
     private var priorSystemUi: Int = 0
 
@@ -96,6 +99,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         updater.paused()
+        nativeBenchmark?.close()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
         super.onPause()
     }
@@ -121,6 +125,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releaseWeb() {
+        nativeBenchmark?.close()
         setPlaybackFullscreen(false)
         bridge?.close()
         bridge = null
@@ -176,7 +181,7 @@ class MainActivity : ComponentActivity() {
         return uri?.toString()?.startsWith(endpoint) == true
     }
 
-    private fun showWeb(control: EngineControl, mediaTicket: String) {
+    private fun showWeb(control: EngineControl, mediaTicket: String, socket: String, base: String) {
         frame = FrameLayout(this)
         WebView.setWebContentsDebuggingEnabled(false)
         val player = WebView(this)
@@ -193,7 +198,17 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         val pageRoot = checkNotNull(root)
-        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics)
+        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request) { source ->
+            if (priorOrientation == null || nativeBenchmark != null || !NativeVideoTest.validSource(source)) false
+            else {
+                nativeBenchmark = NativeVideoTest(this, socket, base, source) {
+                    nativeBenchmark = null
+                    web?.evaluateJavascript("window.homecamNativeClosed?.()", null)
+                }
+                nativeBenchmark?.show()
+                true
+            }
+        }
         if (!controlBridge.install()) {
             releaseWeb()
             loading("Update Android System WebView to use secure local control.")

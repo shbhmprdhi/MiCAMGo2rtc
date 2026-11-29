@@ -48,6 +48,8 @@ func InitHomeCamRegistry() {
     }
     api.HandleFunc("api/homecam/cameras", apiHomeCamCameras)
     api.HandleFunc("api/homecam/motor", apiHomeCamMotor)
+    api.HandleFunc("api/homecam/warm", apiHomeCamWarm)
+    api.HandleFunc("api/homecam/native", apiHomeCamNative)
 }
 
 // Identity does not include the mutable LAN address or selected stream quality.

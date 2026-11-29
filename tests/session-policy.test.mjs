@@ -91,3 +91,11 @@ test('bounded adaptive latency and interval frame counters',()=>{
     assert.equal(livePlaybackRate(20),2);
     assert.deepEqual(frameDelta(300,80,100,10,10000),{frames:200,dropped:70,fps:13});
 });
+
+test('persisted hints cannot bypass SD or select unknown streams',()=>{
+    const id='0123456789abcdef0123456789abcdef',hd='hc_'+id+'_hd',sd='hc_'+id+'_sd',q3='hc_'+id+'_q3';
+    const card={id,hd,sd,candidates:[q3,hd,sd]};
+    assert.equal(viewingPlan(card,['mse','webrtc'],true,{source:hd,mode:'webrtc',pixels:2304*1296}).mode,'webrtc');
+    assert.equal(viewingPlan(card,['mse','webrtc'],false,{source:q3,mode:'webrtc',pixels:2304*1296}).source,sd);
+    assert.equal(viewingPlan(card,['mse'],true,{source:'other',mode:'mse',pixels:2304*1296}).source,q3);
+});

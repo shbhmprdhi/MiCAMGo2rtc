@@ -1,6 +1,4 @@
-• Suspend hidden camera decoders in fullscreen and settings; resume on return.
-• Experimental adaptive MSE buffering (~650 ms target, relaxes on repeated stalls).
-• Correct interval frame/drop and displayed FPS diagnostics.
-• Stronger per-engine media authorization; disable WebView debugging and local storage.
-• Existing verified audio, PTZ, signing and encrypted account configuration retained.
-• Pin CI action revisions and limit signing-secret exposure to the signing step.
+• Persist successful SD and maximum-quality playback hints between launches.
+• Hold already-active hidden camera connections for up to 20 seconds without decoding.
+• Experimental native video-only Media3 test over private Unix IPC; normal player retained.
+• Preserve existing audio, PTZ, encrypted sessions and signed updates.

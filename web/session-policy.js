@@ -77,10 +77,14 @@ export class ResolutionPlan {
 
 // Home accepts the first working SD stream (or its first working fallback).
 // Fullscreen independently searches for the maximum decoded resolution.
-export function viewingPlan(card,modes,fullscreen=false){
+export function viewingPlan(card,modes,fullscreen=false,hint=null){
     const candidates=cameraCandidates(card);
     const ordered=fullscreen?candidates:[...new Set([card.sd,...candidates].filter(Boolean))];
-    return new ResolutionPlan(ordered,modes,fullscreen?2304*1296:1);
+    const preferred=hint&&modes.includes(hint.mode)&&ordered.includes(hint.source)&&
+        (fullscreen?hint.pixels>=2304*1296:hint.source===card.sd&&hint.pixels<=640*360);
+    const sources=preferred?[hint.source,...ordered.filter(s=>s!==hint.source)]:ordered;
+    const transports=preferred?[hint.mode,...modes.filter(m=>m!==hint.mode)]:modes;
+    return new ResolutionPlan(sources,transports,fullscreen?2304*1296:1);
 }
 
 // Transform in viewport-centred coordinates, preserving aspect ratio.

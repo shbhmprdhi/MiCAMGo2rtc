@@ -110,10 +110,10 @@ jobs:
           cp engine/control_routes.go engine/control_routes_test.go upstream/internal/api/
           (cd upstream && go test ./internal/api -run TestHomeCamMediaOnly -v)
           cp engine/miss_motor.go engine/miss_motor_test.go upstream/pkg/xiaomi/miss/
-          cp engine/active_motor.go engine/active_motor_test.go upstream/internal/streams/
-          (cd upstream && go test ./pkg/xiaomi/miss ./internal/streams -run TestHomeCamMotor -v)
-          cp engine/offline.go engine/offline_test.go engine/cloud_guard.go engine/cloud_guard_test.go engine/camera_registry.go engine/camera_registry_test.go engine/motor_api.go engine/motor_api_test.go upstream/internal/xiaomi/
-          (cd upstream && go test ./internal/xiaomi -run 'TestHomeCam(Offline|CloudGuard|Registry|Motor)' -v)
+          cp engine/active_motor.go engine/active_motor_test.go engine/warm_stream.go engine/warm_stream_test.go upstream/internal/streams/
+          (cd upstream && go test ./pkg/xiaomi/miss ./internal/streams -run 'TestHomeCam(Motor|Warm)' -v)
+          cp engine/offline.go engine/offline_test.go engine/cloud_guard.go engine/cloud_guard_test.go engine/camera_registry.go engine/camera_registry_test.go engine/motor_api.go engine/motor_api_test.go engine/private_media.go engine/private_media_test.go upstream/internal/xiaomi/
+          (cd upstream && go test ./internal/xiaomi -run 'TestHomeCam(Offline|CloudGuard|Registry|Motor|PrivateMedia)' -v)
           # Avoid compiling unused hardware/capture integrations on Android.
           # Keep this child tied to the Android app process without modifying the Go standard library.
           cat > upstream/homecam_android.go <<'EOF'

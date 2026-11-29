@@ -50,6 +50,7 @@ let prefs={region:"i2",auto:false,wifi:false}, firstLogin=true, page="home", ren
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;return prefs;}
 const sessions=new Map();
+let nativeTesting=false;
 let focused=null, previousScroll=0, nextCameraNumber=0, verbosePlayback=false;
 const profileName=source=>source?.endsWith('_q3')?'3':source?.endsWith('_qauto')?'auto':source?.endsWith('_sd')?'sd':source?.endsWith('_hd')?'hd':'unknown';
 const metric=n=>Math.max(0,Math.min(99999999,Math.round(Number.isFinite(n)?n:0)));
@@ -90,7 +91,8 @@ class CameraSession {
         this.number=++nextCameraNumber;this.card=card;this.modes=playableModes();this.policy=new PlaybackPolicy(this.modes);
         this.expanded=false;this.audioWanted=false;this.audioPlayer=null;this.audioTimer=null;
         this.zoom=1;this.panX=0;this.panY=0;this.fill=false;this.pointers=new Map();this.gesture=null;this.controlTimer=null;this.tapTimer=null;this.lastTap=0;
-        this.plans=[viewingPlan(card,this.modes,false),viewingPlan(card,this.modes,true)];this.plan=this.plans[0];
+        this.hints=[null,null];this.plans=[viewingPlan(card,this.modes,false),viewingPlan(card,this.modes,true)];this.plan=this.plans[0];
+        this.hintsLoaded=false;this.hintsLoading=false;
         this.player=null;this.timer=null;this.frameId=0;
         this.node=el('article','card');this.view=el('div','view');this.overlay=el('div','placeholder','Connecting…');
         this.view.append(this.overlay);
@@ -111,7 +113,8 @@ class CameraSession {
         this.full=el('button',null,'Fullscreen');this.full.onclick=()=>this.fullscreen();
         this.fitButton=el('button',null,'Fill');this.fitButton.hidden=true;this.fitButton.onclick=()=>{this.fill=!this.fill;this.fitButton.textContent=this.fill?'Fit':'Fill';this.resetZoom();this.showControls();};
         this.resetButton=el('button',null,'Reset zoom');this.resetButton.hidden=true;this.resetButton.onclick=()=>{this.resetZoom();this.showControls();};
-        actions.append(this.prepare,this.retry,this.audio,this.fitButton,this.resetButton,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
+        this.nativeButton=el('button',null,'Native test');this.nativeButton.hidden=true;this.nativeButton.onclick=()=>this.nativeTest();
+        actions.append(this.prepare,this.retry,this.audio,this.fitButton,this.resetButton,this.nativeButton,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
         this.view.onclick=()=>{if(!this.expanded)this.fullscreen();};
         this.view.addEventListener('pointerdown',e=>this.pointerDown(e));
         this.view.addEventListener('pointermove',e=>this.pointerMove(e));
@@ -130,9 +133,20 @@ class CameraSession {
         if(this.expanded&&live)this.showControls();
         updateHomeStatus();
     }
+    async loadHints(){
+        if(this.hintsLoaded||this.hintsLoading)return;
+        this.hintsLoading=true;
+        await Promise.all(['home','full'].map(async(slot,i)=>{try{const r=await nativeCall('playback-hint',{camera:this.card.id,slot},800);if(r.status===200)this.hints[i]=JSON.parse(r.body);}catch{}}));
+        this.hintsLoading=false;this.hintsLoaded=true;this.resetPlan();this.start();
+    }
+    saveHint(source,mode,pixels){
+        if(!(this.expanded?pixels>=2304*1296:source===this.card.sd&&pixels<=640*360))return;
+        const i=Number(this.expanded);this.hints[i]={source,mode,pixels};
+        nativeCall('playback-hint',{camera:this.card.id,slot:this.expanded?'full':'home',save:true,source,mode,pixels}).catch(()=>{});
+    }
     resetPlan(){
         this.policy.reset();this.retryMode=null;
-        this.plans=[viewingPlan(this.card,this.modes,false),viewingPlan(this.card,this.modes,true)];
+        this.plans=[viewingPlan(this.card,this.modes,false,this.hints[0]),viewingPlan(this.card,this.modes,true,this.hints[1])];
         this.plan=this.plans[Number(this.expanded)];
     }
     setExpanded(value){
@@ -145,7 +159,7 @@ class CameraSession {
         this.full.textContent=value?'Close':'Fullscreen';this.full.hidden=false;
         this.node.classList.toggle('expanded',value);
         this.motorState='inactive';this.motorNotice.textContent='Connecting…';this.updateMotorControls(false);
-        this.fitButton.hidden=this.resetButton.hidden=!value;
+        this.fitButton.hidden=this.resetButton.hidden=this.nativeButton.hidden=!value;
         this.fill=false;this.fitButton.textContent='Fill';this.resetZoom();this.clearGestures();
         this.node.classList.remove('controls-hidden');
         if(value)this.showControls();
@@ -157,11 +171,18 @@ class CameraSession {
         if(changed||wasReady!==card.ready){this.stop("refresh");this.resetPlan();}
         if(!this.player&&!this.timer)this.start();
     }
-    eligible(){return shouldPlay(active,document.hidden,page,focused?.card.id||null,this.card.id);}
+    eligible(){return !nativeTesting&&shouldPlay(active,document.hidden,page,focused?.card.id||null,this.card.id);}
     suspend(){this.mute();this.stop('hidden');this.setStatus('Paused');}
+    async warmSuspend(){
+        const p=this.player,source=this.currentSource;
+        this.mute();
+        if(p&&this.first!==null&&source){try{await controlFetch('homecam/warm',{src:source},{method:'POST'});}catch{}}
+        if(!this.eligible()&&this.player===p)this.suspend();
+    }
     start(){
         if(!this.eligible()){this.setStatus('Paused');return;}
         if(this.player||this.timer)return;
+        if(!this.hintsLoaded){this.loadHints();return;}
         this.retry.hidden=true;
         this.prepare.hidden=this.card.ready;
         if(!this.card.ready){this.setStatus('Connecting',false,'Waiting for local session');return;}
@@ -208,6 +229,7 @@ class CameraSession {
                 const profile=this.plan.source.endsWith('_q3')?'3':this.plan.source.endsWith('_qauto')?'auto':this.plan.source.endsWith('_sd')?'sd':'hd';
                 event('Quality '+profile+' '+v.videoWidth+'x'+v.videoHeight);
                 const action=this.plan.observe(v.videoWidth,v.videoHeight);
+                if(action==='stay'&&this.plan.locked)this.saveHint(this.currentSource,this.currentMode,v.videoWidth*v.videoHeight);
                 if(action==='next'||action==='best'){this.trace('switch '+profile+' to '+profileName(this.plan.source)+' '+(action==='best'?'best':'probe'));this.switchQuality();return;}
             }
         }
@@ -438,12 +460,19 @@ class CameraSession {
         this.lastTap=now;
         this.tapTimer=setTimeout(()=>{this.lastTap=0;if(!this.expanded)return;if(this.node.classList.contains('controls-hidden'))this.showControls();else if(this.first!==null){clearTimeout(this.controlTimer);this.node.classList.add('controls-hidden');}},310);
     }
+    async nativeTest(){
+        if(!this.expanded||!this.player||this.first===null||nativeTesting)return;
+        const source=this.currentSource;nativeTesting=true;
+        for(const s of sessions.values())s.suspend();
+        try{const r=await nativeCall('native-video',{source});if(r.status!==200)throw Error('Native test unavailable');}
+        catch{window.homecamNativeClosed();}
+    }
     fullscreen(){
         if(this.expanded){exitFullscreen();return;}
         if(!this.player||this.first===null)return;
         if(focused)exitFullscreen();
         previousScroll=window.scrollY;focused=this;
-        for(const other of sessions.values())if(other!==this)other.suspend();
+        for(const other of sessions.values())if(other!==this)other.warmSuspend();
         document.body.classList.add('focus-mode');this.setExpanded(true);
         nativeCall('fullscreen',{enabled:true}).catch(()=>{});
     }
@@ -462,6 +491,7 @@ function exitFullscreen(){
     return true;
 }
 window.homecamBack=()=>exitFullscreen();
+window.homecamNativeClosed=()=>{nativeTesting=false;for(const s of sessions.values())if(s.eligible())s.start();};
 window.addEventListener('resize',()=>{if(focused)focused.applyZoom();});
 function renderCards(cards){
     if(!Array.isArray(cards))throw new Error('Invalid camera registry');
@@ -645,6 +675,7 @@ function setActive(value){
         session.mute();session.stop('pause');session.policy.reset();
         if(active)session.start();else session.setStatus('Paused');
     }
+    if(!active)controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>{});
     if(active&&window.homecamReady)refreshCards();
 }
 let hostActive=true;
