@@ -1,6 +1,12 @@
 package api
 
-import "net/http"
+import (
+    "net/http"
+    "github.com/AlexxIT/go2rtc/internal/app"
+)
+
+// Set before listeners initialize; the callback only accepts registered streams.
+var HomeCamRegisteredStream func(string) bool
 
 // The legacy WebView needs static assets and one media WebSocket. All
 // configuration, account, discovery and preparation APIs are Unix-only.
@@ -18,7 +24,8 @@ func homecamMediaOnly(next http.Handler, base string) http.Handler {
             }
         case base + "/api/ws":
             q := r.URL.Query()
-            if len(q) == 1 && len(q["src"]) == 1 && (q.Get("src") == "homecam_hd" || q.Get("src") == "homecam_sd") &&
+            if len(q) == 1 && len(q["src"]) == 1 && app.IsHomeCamStreamName(q.Get("src")) &&
+                HomeCamRegisteredStream != nil && HomeCamRegisteredStream(q.Get("src")) &&
                 r.Header.Get("Origin") == "http://" + r.Host {
                 next.ServeHTTP(w, r)
                 return

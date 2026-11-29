@@ -198,7 +198,7 @@ class EngineService : Service() {
         vaultSocketFile = vaultPath
         // Preserve the previously validated Java override format exactly. Only generated
         // numeric ports and a hex path are interpolated; no user inputs are included.
-        val overrideConfig = """{"app":{"modules":["api","ws","mp4","webrtc","xiaomi"]},"api":{"listen":"127.0.0.1:$port","unix_listen":"${socket.absolutePath}","tls_listen":"","base_path":"$base","allow_paths":["$base/","$base/api","$base/api/ws","$base/api/xiaomi","$base/api/homecam/prepare","$base/api/streams","$base/api/preload"]},"webrtc":{"listen":"127.0.0.1:$rtcPort","candidates":["127.0.0.1:$rtcPort"],"ice_servers":[],"filters":{"loopback":true,"ips":["127.0.0.1"],"networks":["udp4","tcp4"]}},"log":{"level":"info"}}"""
+        val overrideConfig = """{"app":{"modules":["api","ws","mp4","webrtc","xiaomi"]},"api":{"listen":"127.0.0.1:$port","unix_listen":"${socket.absolutePath}","tls_listen":"","base_path":"$base","allow_paths":["$base/","$base/api","$base/api/ws","$base/api/xiaomi","$base/api/homecam/prepare","$base/api/homecam/cameras","$base/api/streams","$base/api/preload"]},"webrtc":{"listen":"127.0.0.1:$rtcPort","candidates":["127.0.0.1:$rtcPort"],"ice_servers":[],"filters":{"loopback":true,"ips":["127.0.0.1"],"networks":["udp4","tcp4"]}},"log":{"level":"info"}}"""
         val binary = File(applicationInfo.nativeLibraryDir, "libgo2rtc.so")
         if (!binary.canExecute()) throw IOException("Packaged engine is not executable")
         Diagnostics.add("Engine executable verified")

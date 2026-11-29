@@ -1,0 +1,107 @@
+package xiaomi
+
+import (
+    "crypto/sha256"
+    "encoding/hex"
+    "net/http"
+    "net/url"
+    "sort"
+    "strings"
+    "sync"
+    "unicode/utf8"
+
+    "github.com/AlexxIT/go2rtc/internal/api"
+    "github.com/AlexxIT/go2rtc/internal/app"
+    "github.com/AlexxIT/go2rtc/internal/streams"
+)
+
+type cameraCard struct {
+    ID string `json:"id"`
+    Name string `json:"name"`
+    Model string `json:"model"`
+    HD string `json:"hd"`
+    SD string `json:"sd"`
+    Ready bool `json:"ready"`
+}
+
+var registryMu sync.Mutex
+var cameraNames = map[string]string{}
+
+func InitHomeCamRegistry() {
+    var cfg struct { Names map[string]string `yaml:"homecam"` }
+    app.LoadConfig(&cfg)
+    if cfg.Names!=nil {cameraNames=cfg.Names}
+    api.HandleFunc("api/homecam/cameras", apiHomeCamCameras)
+}
+
+// Identity does not include the mutable LAN address or selected stream quality.
+func cameraID(u *url.URL) string {
+    region,_:=u.User.Password()
+    sum:=sha256.Sum256([]byte(u.User.Username()+"\x00"+region+"\x00"+u.Query().Get("did")+"\x00"+u.Query().Get("model")))
+    return hex.EncodeToString(sum[:16])
+}
+
+func cameraStreamMatches(name string,u *url.URL) bool {
+    if name=="homecam_hd" || name=="homecam_sd" {return true}
+    return name=="hc_"+cameraID(u)+"_hd" || name=="hc_"+cameraID(u)+"_sd"
+}
+
+func cameraProfiles(u *url.URL) (string,string) {
+    identity,_:=url.Parse(offlineKey(u))
+    q:=identity.Query()
+    q.Set("subtype","hd");identity.RawQuery=q.Encode();hd:=identity.String()
+    q.Set("subtype","sd");identity.RawQuery=q.Encode();return hd,identity.String()
+}
+
+func registeredCameraCards() []cameraCard {
+    all:=streams.GetAllSources()
+    cards:=make([]cameraCard,0)
+    ids:=make(map[string]bool)
+    add:=func(hd,sd string){
+        src:=all[hd];if len(src)!=1{return}
+        u,err:=url.Parse(src[0]);if err!=nil||!localCamera(u)||!cameraStreamMatches(hd,u){return}
+        id:=cameraID(u);if ids[id]{return}
+        if len(all[sd])!=1 {sd=""} else {
+            other,e:=url.Parse(all[sd][0])
+            if e!=nil||!localCamera(other)||offlineKey(other)!=offlineKey(u){sd=""}
+        }
+        name:=cameraNames[id];if name==""{name="Camera"}
+        _,err=offlineSource(u)
+        cards=append(cards,cameraCard{ID:id,Name:name,Model:u.Query().Get("model"),HD:hd,SD:sd,Ready:err==nil})
+        ids[id]=true
+    }
+    keys:=make([]string,0,len(all))
+    for name:=range all {if strings.HasPrefix(name,"hc_")&&strings.HasSuffix(name,"_hd")&&app.IsHomeCamStreamName(name){keys=append(keys,name)}}
+    sort.Strings(keys)
+    for _,name:=range keys {add(name,strings.TrimSuffix(name,"_hd")+"_sd")}
+    add("homecam_hd","homecam_sd")
+    return cards
+}
+
+func apiHomeCamCameras(w http.ResponseWriter,r *http.Request) {
+    registryMu.Lock();defer registryMu.Unlock()
+    switch r.Method {
+    case http.MethodGet:
+        api.ResponseJSON(w,registeredCameraCards())
+    case http.MethodPost:
+        r.Body=http.MaxBytesReader(w,r.Body,64*1024)
+        if err:=r.ParseForm();err!=nil {http.Error(w,"invalid camera registration",400);return}
+        u,err:=url.Parse(r.PostForm.Get("source"))
+        name:=strings.TrimSpace(r.PostForm.Get("name"))
+        if err!=nil||!localCamera(u)||name==""||!utf8.ValidString(name)||len([]rune(name))>80 {http.Error(w,"invalid camera registration",400);return}
+        id:=cameraID(u)
+        cards:=registeredCameraCards()
+        exists:=false
+        for _,card:=range cards {if card.ID==id {exists=true}}
+        if !exists&&len(cards)>=maxCameraSessions {http.Error(w,"camera limit reached",409);return}
+        hd,sd:=cameraProfiles(u)
+        if !streams.HasProducer(hd)||!streams.HasProducer(sd)||streams.Validate(hd)!=nil||streams.Validate(sd)!=nil {http.Error(w,"camera source rejected",400);return}
+        if err=app.SaveHomeCamCamera(id,name,hd,sd);err!=nil {http.Error(w,"camera persistence failed",500);return}
+        if _,err=streams.New("hc_"+id+"_hd",hd);err!=nil {http.Error(w,"camera registration failed",500);return}
+        if _,err=streams.New("hc_"+id+"_sd",sd);err!=nil {http.Error(w,"camera registration failed",500);return}
+        cameraNames[id]=name
+        api.ResponseJSON(w,registeredCameraCards())
+    default:
+        http.Error(w,"method not allowed",405)
+    }
+}

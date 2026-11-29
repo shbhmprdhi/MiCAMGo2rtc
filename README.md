@@ -4,6 +4,11 @@ A standalone, local-first Android viewer for Xiaomi / Mi Home cameras, powered b
 
 ## 1. Requirements
 
+### V2 product reset — instant viewing (highest priority)
+
+The user has two Xiaomi cameras. Mi Home is feature-rich but perceived slow on local Wi-Fi, with long startup, manual play and significant live delay. HomeCam exists to solve that everyday problem: open the app, see both live feeds automatically, tap one for a larger view, and leave. A responsive UI must not wait for a camera or cloud call. Automatic player selection, real maximum supported resolution (investigate 640×360 despite HD), independent recovery, and a polished native UI are P0. Preserve verified backend/security infrastructure; rebuild the frontend and session management cleanly on v2/instant-view. Treat v0.1.9 as rollback. Do not claim instant view after process death until safe session reuse or opt-in warm policy is validated. Do not bypass cloud protections. Native player and Compose are the target, with an interim compatibility player allowed while validating.
+
+
 ### 1.1 Product goals and non-negotiable constraints
 
 - Run entirely on an Android phone or tablet: no Termux, root, PC, separate server, or cloud relay required for normal local viewing.
@@ -355,3 +360,7 @@ Suggested prompt for a new chat:
 > Continue developing https://github.com/shbhmprdhi/MiCAMGo2rtc. Read README.md on the current working PR branch first, check the latest PR and CI results, inspect the relevant code, fix any failures, then implement the next uncompleted requirement. Preserve local-only playback, Xiaomi account protection, encrypted credentials and private IPC. Keep the README and tests updated, commit incremental changes, and report the exact validation status. Do not claim real-device performance without measurements.
 
 **Documentation maintenance rule:** Every material change should update the relevant architecture, requirement status, decision, validation evidence or next action in this README (or clearly linked supporting docs). Keep the README the entry point and remove obsolete contradictory statements. Record proposed targets as targets, not achieved results.
+
+## V2 development snapshot — 0.2.0-alpha01
+
+First incremental backend change: stable per-camera hashed IDs (account/region/device/model), private camera registry endpoint, one acknowledged vault write for both HD/SD profiles and label, independent bounded RAM-only sessions, and strict registered media names. Existing legacy registration is read as a fallback without deleting it. The user-facing native two-camera dashboard, automatic playback and persistent/warm session policy are **not yet delivered**. The prior v0.1.9 branch remains unchanged. CI and physical-camera tests are required before claiming two live feeds. Next: native shell, independent auto-connect/player adapters, physical model-specific resolution investigation and safe opt-in instant view.

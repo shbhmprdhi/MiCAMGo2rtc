@@ -8,6 +8,8 @@ import (
 
 func TestHomeCamMediaOnly(t *testing.T) {
     next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(204) })
+    HomeCamRegisteredStream=func(name string)bool{return name=="homecam_hd"||name=="homecam_sd"||name=="hc_0123456789abcdef0123456789abcdef_hd"}
+    defer func(){HomeCamRegisteredStream=nil}()
     handler := homecamMediaOnly(next, "/private")
     for _, tc := range []struct{ method, path, origin string; want int }{
         {"GET", "/private/homecam.html", "", 204},
@@ -16,6 +18,9 @@ func TestHomeCamMediaOnly(t *testing.T) {
         {"GET", "/private/api/ws?src=homecam_sd", "http://127.0.0.1:1234", 204},
         {"GET", "/private/api/ws?src=homecam_hd", "", 404},
         {"GET", "/private/api/ws?src=other", "http://127.0.0.1:1234", 404},
+        {"GET", "/private/api/ws?src=hc_0123456789abcdef0123456789abcdef_hd", "http://127.0.0.1:1234", 204},
+        {"GET", "/private/api/ws?src=hc_0123456789abcdef0123456789abcdef_sd", "http://127.0.0.1:1234", 404},
+        {"GET", "/private/api/ws?src=hc_0123456789abcdef0123456789abcdef_hd&dst=other", "http://127.0.0.1:1234", 404},
         {"GET", "/private/api/ws?src=homecam_hd&dst=other", "http://127.0.0.1:1234", 404},
         {"GET", "/private/api", "", 404},
         {"GET", "/private/api/xiaomi?id=1", "", 404},

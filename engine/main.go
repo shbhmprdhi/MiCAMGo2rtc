@@ -20,11 +20,13 @@ func main() {
     defer config.Close()
     app.Version = engineVersion
     app.Init()
+    api.HomeCamRegisteredStream = func(name string) bool { return streams.Get(name)!=nil }
     api.Init()
     ws.Init()
     streams.Init()
     mp4.Init()
     webrtc.Init()
     xiaomi.Init()
+    xiaomi.InitHomeCamRegistry()
     shell.RunUntilSignal()
 }

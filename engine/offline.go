@@ -9,6 +9,7 @@ import (
     "time"
 
     "github.com/AlexxIT/go2rtc/internal/api"
+    "github.com/AlexxIT/go2rtc/internal/app"
     "github.com/AlexxIT/go2rtc/internal/streams"
 )
 
@@ -18,6 +19,7 @@ type preparedCamera struct {
 }
 
 var offlineMu sync.RWMutex
+const maxCameraSessions = 8
 var offlineCache = map[string]preparedCamera{}
 var errOffline = errors.New("offline credentials not prepared; use Prepare while online")
 
@@ -66,21 +68,27 @@ func prepareOffline(u *url.URL, resolver func(*url.URL)(string,error)) error {
     resolved,err := url.Parse(raw)
     if err != nil || !localCamera(resolved) || offlineKey(resolved)!=key { return errOffline }
     offlineMu.Lock()
-    // Keep only the latest prepared camera's credentials in RAM, never YAML or logs.
-    offlineCache=map[string]preparedCamera{key:{source:raw,expires:time.Now().Add(time.Hour)}}
+    // Keep independent, bounded, RAM-only sessions; refreshing one never evicts another.
+    now:=time.Now()
+    for k,v:=range offlineCache { if !now.Before(v.expires) { delete(offlineCache,k) } }
+    if _,exists:=offlineCache[key]; !exists && len(offlineCache)>=maxCameraSessions {
+        offlineMu.Unlock()
+        return errors.New("camera session limit reached")
+    }
+    offlineCache[key]=preparedCamera{source:raw,expires:now.Add(time.Hour)}
     offlineMu.Unlock()
     return nil
 }
 
 func apiPrepareOffline(w http.ResponseWriter,r *http.Request) {
     name:=r.URL.Query().Get("src")
-    if name!="homecam_hd" && name!="homecam_sd" { http.Error(w,"invalid stream",400);return }
+    if !app.IsHomeCamStreamName(name) { http.Error(w,"invalid stream",400);return }
     stream:=streams.Get(name)
     if stream==nil { http.Error(w,"stream not found",404);return }
     sources:=stream.Sources()
     if len(sources)!=1 { http.Error(w,"invalid stream source",400);return }
     u,err:=url.Parse(sources[0])
-    if err!=nil || !localCamera(u) { http.Error(w,"local camera required",400);return }
+    if err!=nil || !localCamera(u) || !cameraStreamMatches(name,u) { http.Error(w,"local camera required",400);return }
     switch r.Method {
     case http.MethodGet:
         _,err=offlineSource(u)

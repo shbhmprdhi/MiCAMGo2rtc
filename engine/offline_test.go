@@ -31,3 +31,19 @@ func TestHomeCamOffline(t *testing.T) {
     offlineMu.Lock();c:=offlineCache[offlineKey(u)];c.expires=time.Now().Add(-time.Second);offlineCache[offlineKey(u)]=c;offlineMu.Unlock()
     if _,err:=offlineSource(u);err==nil {t.Fatal("expired credentials allowed")}
 }
+
+func TestHomeCamOfflineIndependentSessions(t *testing.T) {
+    offlineMu.Lock(); offlineCache=map[string]preparedCamera{}; offlineMu.Unlock()
+    defer func(){offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()}()
+    a,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=hd")
+    b,_:=url.Parse("xiaomi://123:i2@192.168.1.10?did=two&model=test.camera.two&subtype=sd")
+    resolve:=func(v *url.URL)(string,error){q:=v.Query();q.Set("client_private",q.Get("did"));v.RawQuery=q.Encode();return v.String(),nil}
+    for _,u:=range []*url.URL{a,b,a} {if err:=prepareOffline(u,resolve);err!=nil{t.Fatal(err)}}
+    for _,u:=range []*url.URL{a,b} {
+        got,err:=offlineSource(u)
+        if err!=nil||!strings.Contains(got,"client_private="+u.Query().Get("did")){t.Fatal("camera session lost or crossed")}
+    }
+    offlineMu.Lock();c:=offlineCache[offlineKey(a)];c.expires=time.Now().Add(-time.Second);offlineCache[offlineKey(a)]=c;offlineMu.Unlock()
+    if _,err:=offlineSource(a);err==nil{t.Fatal("expired camera accepted")}
+    if _,err:=offlineSource(b);err!=nil{t.Fatal("other camera session lost")}
+}

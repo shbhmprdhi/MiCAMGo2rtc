@@ -92,12 +92,12 @@ jobs:
           cp engine/main.go upstream/main.go
           cp engine/vault_channel.go upstream/vault_channel.go
           bash scripts/apply-upstream-patches.sh upstream
-          cp engine/ram_config.go engine/ram_config_test.go upstream/internal/app/
+          cp engine/ram_config.go engine/ram_config_test.go engine/stream_names.go upstream/internal/app/
           (cd upstream && go test ./internal/app -run TestHomeCamRAMConfig -v)
           cp engine/control_routes.go engine/control_routes_test.go upstream/internal/api/
           (cd upstream && go test ./internal/api -run TestHomeCamMediaOnly -v)
-          cp engine/offline.go engine/offline_test.go engine/cloud_guard.go engine/cloud_guard_test.go upstream/internal/xiaomi/
-          (cd upstream && go test ./internal/xiaomi -run 'TestHomeCam(Offline|CloudGuard)' -v)
+          cp engine/offline.go engine/offline_test.go engine/cloud_guard.go engine/cloud_guard_test.go engine/camera_registry.go engine/camera_registry_test.go upstream/internal/xiaomi/
+          (cd upstream && go test ./internal/xiaomi -run 'TestHomeCam(Offline|CloudGuard|Registry)' -v)
           # Avoid compiling unused hardware/capture integrations on Android.
           # Keep this child tied to the Android app process without modifying the Go standard library.
           cat > upstream/homecam_android.go <<'EOF'
