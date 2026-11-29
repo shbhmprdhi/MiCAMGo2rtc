@@ -51,7 +51,7 @@ func OpenHomeCamRDT(ctx context.Context,raw string)(*HomeCamRDT,error){
 }
 func(p *HomeCamRDT) Close(){
     if p.cancelStop!=nil{p.cancelStop()}
-    _=p.conn.Close()
+    p.conn.Finish()
     clear(p.key)
 }
 func(p *HomeCamRDT) send(cmd uint32,payload []byte)error{

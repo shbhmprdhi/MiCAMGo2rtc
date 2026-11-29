@@ -90,7 +90,7 @@ final class Diagnostics {
     }
     static void engine(String line) {
         if (line.startsWith("homecam_rdt ")) {
-            if (line.matches("homecam_rdt (auth-failed|index-failed|no-completed-clip|file-failed|save-failed|candidate-saved) clips [0-9]{1,6} index [0-9]{1,8} ms bytes [0-9]{1,8} file [0-9]{1,8} ms mode (none|declared-length|idle-unverified)"))
+            if (line.matches("homecam_rdt (auth-failed|index-failed|no-completed-clip|file-failed|save-failed|candidate-saved) clips [0-9]{1,6} index [0-9]{1,8} ms bytes [0-9]{1,8} file [0-9]{1,8} ms mode (none|declared-length|idle-unverified) reason (none|cancelled|timeout|closed|truncated|limit|framing|index-format|mp4-format|key-material|transport|auth-write|auth-read|auth-unknown|auth-rejected|storage|other)"))
                 add("RDT " + line.substring("homecam_rdt ".length()));
             return;
         }

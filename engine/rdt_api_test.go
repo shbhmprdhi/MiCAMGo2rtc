@@ -1,5 +1,5 @@
 package xiaomi
-import("net/http/httptest";"os";"path/filepath";"testing")
+import("net/http/httptest";"os";"path/filepath";"testing";"errors";"context")
 func TestHomeCamRDTRequest(t *testing.T){
     for _,v:=range []struct{method,path string;status int}{
         {"GET","?src=homecam_hd",400},{"POST","",400},{"POST","?src=homecam_hd&src=homecam_sd",400},
@@ -13,4 +13,8 @@ func TestHomeCamRDTSample(t *testing.T){
     if e:=saveRDTProbe(dir,[]byte{4,5});e!=nil{t.Fatal(e)}
     b,e:=os.ReadFile(filepath.Join(dir,"sample.mp4"));if e!=nil||len(b)!=2||b[0]!=4{t.Fatal("sample not replaced")}
     entries,e:=os.ReadDir(dir);if e!=nil||len(entries)!=1{t.Fatal("partial file remained")}
+}
+
+func TestHomeCamRDTReason(t *testing.T){
+    if rdtReason(errors.New("rdt invalid frame"))!="framing"||rdtReason(context.DeadlineExceeded)!="timeout"||rdtReason(errors.New("privateToken"))!="other"{t.Fatal("unsafe result category")}
 }

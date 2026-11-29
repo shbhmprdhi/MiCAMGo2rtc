@@ -641,7 +641,8 @@ $('rdtTest').onclick=async()=>{
         const stage=stages[a.stage]||'Unknown result';
         const count=metric(a.clips),bytes=metric(a.bytes),index=metric(a.indexMs),file=metric(a.fileMs);
         const mode=a.mode==='declared-length'?'declared length':a.mode==='idle-unverified'?'idle terminated; completeness not proven':'';
-        $('rdtStatus').textContent=stage+' · '+count+' clips · index '+index+' ms · '+bytes+' bytes · file '+file+' ms'+(mode?' · '+mode:'')+(typeof a.sha256==='string'&&/^[a-f0-9]{64}$/.test(a.sha256)?' · SHA-256 '+a.sha256:'');
+        const reason=['cancelled','timeout','closed','truncated','limit','framing','index-format','mp4-format','key-material','transport','auth-write','auth-read','auth-unknown','auth-rejected','storage','other'].includes(a.reason)?' · '+a.reason:'';
+        $('rdtStatus').textContent=stage+' · '+count+' clips · index '+index+' ms · '+bytes+' bytes · file '+file+' ms'+(mode?' · '+mode:'')+reason+(typeof a.sha256==='string'&&/^[a-f0-9]{64}$/.test(a.sha256)?' · SHA-256 '+a.sha256:'');
     }catch{$('rdtStatus').textContent='Local test interrupted or timed out. No automatic retry.';}
     finally{rdtBusy=false;cloudBusy=false;$('rdtCamera').disabled=false;$('rdtTest').disabled=!$('rdtCamera').options.length;}
 };

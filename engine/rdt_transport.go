@@ -58,6 +58,11 @@ func(c *HomeCamRDTConn) Close()error{
     c.closeOnce.Do(func(){close(c.closed);_ = c.tcp.Close()})
     return nil
 }
+// Best-effort normal session release; cancellation still closes the socket immediately.
+func(c *HomeCamRDTConn) Finish(){
+    _=c.write([]byte{magic,msgClose,0,0})
+    _=c.Close()
+}
 func(c *HomeCamRDTConn) Protocol()string{return "cs2+tcp"}
 func(c *HomeCamRDTConn) Version()string{return "CS2"}
 func(c *HomeCamRDTConn) RemoteAddr()net.Addr{return c.tcp.RemoteAddr()}
