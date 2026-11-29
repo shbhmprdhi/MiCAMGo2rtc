@@ -109,9 +109,9 @@ jobs:
           (cd upstream && go test ./internal/app -run TestHomeCamRAMConfig -v)
           cp engine/control_routes.go engine/control_routes_test.go upstream/internal/api/
           (cd upstream && go test ./internal/api -run TestHomeCamMediaOnly -v)
-          cp engine/miss_motor.go engine/miss_motor_test.go upstream/pkg/xiaomi/miss/
+          cp engine/miss_motor.go engine/miss_motor_test.go engine/probe_replay.go engine/probe_replay_test.go upstream/pkg/xiaomi/miss/
           cp engine/active_motor.go engine/active_motor_test.go engine/warm_stream.go engine/warm_stream_test.go upstream/internal/streams/
-          (cd upstream && go test ./pkg/xiaomi/miss ./internal/streams -run 'TestHomeCam(Motor|Warm)' -v)
+          (cd upstream && go test ./pkg/xiaomi/miss ./internal/streams -run 'TestHomeCam(Motor|Warm|ProbeReplay)' -v)
           cp engine/offline.go engine/offline_test.go engine/cloud_guard.go engine/cloud_guard_test.go engine/camera_registry.go engine/camera_registry_test.go engine/motor_api.go engine/motor_api_test.go engine/private_media.go engine/private_media_test.go upstream/internal/xiaomi/
           (cd upstream && go test ./internal/xiaomi -run 'TestHomeCam(Offline|CloudGuard|Registry|Motor|PrivateMedia)' -v)
           # Avoid compiling unused hardware/capture integrations on Android.
@@ -178,6 +178,8 @@ jobs:
             for abi in arm64-v8a x86_64; do
               "$(go env GOPATH)/bin/govulncheck" -mode=binary "app/src/main/jniLibs/$abi/libgo2rtc.so" >"security-report/go-$abi.txt" 2>&1
               echo "go_$abi=$?" >>security-report/status.txt
+              # Scan output contains package/symbol names, not credentials.
+              tail -n 100 "security-report/go-$abi.txt"
             done
           fi
           ./gradlew --no-daemon :app:writeReleaseDependencyInventory >security-report/gradle-inventory.txt 2>&1

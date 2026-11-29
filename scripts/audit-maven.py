@@ -32,4 +32,6 @@ finally:
     root.mkdir(exist_ok=True)
     (root/"maven-osv.json").write_text(json.dumps(report,indent=2))
     print("Maven OSV: complete="+str(report["complete"])+" advisory matches="+str(len(report["findings"])))
+    for finding in report["findings"]:
+        print("Advisory:",finding["package"]["name"],finding["package"]["version"],finding["id"])
 sys.exit(0 if report["complete"] else 2)

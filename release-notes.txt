@@ -1,6 +1,4 @@
-• Persist successful SD and maximum-quality playback hints between launches.
-• Hold already-active hidden camera connections for up to 20 seconds without decoding.
-• Experimental native video-only Media3 test over private Unix IPC; normal player retained.
-• Preserve existing audio, PTZ, encrypted sessions and signed updates.
-• Engine connection, codec probe, packet and keyframe timing in advanced diagnostics.
-• CI dependency inventory and vulnerability reports for embedded Go binaries and Android runtime dependencies.
+• Preserve recent keyframes consumed during camera codec discovery instead of unnecessarily waiting for the next one.
+• Bounded RAM-only startup replay, with hit/miss diagnostics and existing fallback.
+• Warm connection handoff for native video test and diagnostic status for warm leases.
+• Expose dependency advisory identifiers and Go scan summaries for triage.

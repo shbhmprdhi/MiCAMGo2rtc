@@ -176,7 +176,7 @@ class CameraSession {
     async warmSuspend(){
         const p=this.player,source=this.currentSource;
         this.mute();
-        if(p&&this.first!==null&&source){try{await controlFetch('homecam/warm',{src:source},{method:'POST'});}catch{}}
+        if(p&&this.first!==null&&source){try{await api('homecam/warm',{src:source},{method:'POST'});}catch{}}
         if(!this.eligible()&&this.player===p)this.suspend();
     }
     start(){
@@ -463,6 +463,8 @@ class CameraSession {
     async nativeTest(){
         if(!this.expanded||!this.player||this.first===null||nativeTesting)return;
         const source=this.currentSource;nativeTesting=true;
+        // Retain the active 2K connection briefly across the explicit native handoff.
+        try{await api('homecam/warm',{src:source},{method:'POST'});}catch{}
         for(const s of sessions.values())s.suspend();
         try{const r=await nativeCall('native-video',{source});if(r.status!==200)throw Error('Native test unavailable');}
         catch{window.homecamNativeClosed();}
