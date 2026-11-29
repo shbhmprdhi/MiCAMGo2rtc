@@ -212,8 +212,8 @@ function renderCards(cards){
 let refreshing=false;
 async function refreshCards(){
     if(refreshing)return;refreshing=true;
-    try{renderCards(await(await api('homecam/cameras')).json());window.homecamReady=true;}
-    catch(e){$('connection').textContent='Unavailable';$('empty').hidden=false;$('emptyMessage').textContent=e.message;$('reload').hidden=false;}
+    try{renderCards(await(await api('homecam/cameras')).json());window.homecamReady=true;return true;}
+    catch(e){$('connection').textContent='Unavailable';$('empty').hidden=false;$('emptyMessage').textContent=e.message;$('reload').hidden=false;return false;}
     finally{refreshing=false;}
 }
 async function prepareCamera(session){
@@ -298,5 +298,9 @@ let hostActive=true;
 window.homecamSetActive=value=>{hostActive=!!value;setActive(hostActive);};
 document.addEventListener('visibilitychange',()=>setActive(hostActive));
 window.addEventListener('pagehide',()=>{for(const session of sessions.values())session.stop();});
-let attempted=false;
-window.homecamStart=()=>{if(attempted)return;attempted=true;refreshCards();};
+let bootAttempts=0, nextBoot=0;
+window.homecamStart=async()=>{
+    if(window.homecamReady||refreshing||bootAttempts>=3||performance.now()<nextBoot)return;
+    bootAttempts++;
+    if(!await refreshCards())nextBoot=performance.now()+500*bootAttempts;
+};

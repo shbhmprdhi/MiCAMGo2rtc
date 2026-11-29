@@ -34,9 +34,10 @@ internal class EngineControl(private val socketPath: String, private val base: S
             socket.soTimeout = timeout
             val output = socket.outputStream
             val header = "$method $base/$target HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " + payload.size + "\r\n\r\n"
-            output.write(header.toByteArray(Charsets.US_ASCII))
-            output.write(payload)
-            output.flush()
+            // One complete request; no empty second write or LocalSocket.flush()
+            // (which polls the kernel send queue and can race a fast peer close).
+            // This socket stream is unbuffered; the server knows Content-Length.
+            output.write(header.toByteArray(Charsets.US_ASCII) + payload)
             val input = BufferedInputStream(socket.inputStream)
             val status = line(input).split(' ', limit = 3)
             if (status.size < 2 || !status[0].startsWith("HTTP/1.")) throw IOException("Invalid engine response")

@@ -66,11 +66,20 @@ internal class ControlBridge(
                         executor.execute {
                             if (closed) return@execute
                             val result = try {
-                                control.request(method, target, obj.optString("body"), timeout = if (cloud) 90_000 else 4_000)
+                                val body = obj.optString("body")
+                                // Retry only read-only local requests, never cloud or mutations.
+                                try {
+                                    control.request(method, target, body, timeout = if (cloud) 90_000 else 1_800)
+                                } catch (first: java.io.IOException) {
+                                    if (cloud || method != "GET" || body.isNotEmpty()) throw first
+                                    Thread.sleep(100)
+                                    control.request(method, target, body, timeout = 1_800)
+                                }
                             } catch (_: IllegalArgumentException) {
                                 EngineControl.Reply(400, "Invalid control request", null)
                             } catch (e: Exception) {
-                                android.util.Log.w("HomeCam", "Web control failure: " + Diagnostics.classify(e.message))
+                                // Exception type and fixed categories only; no request or source values.
+                                android.util.Log.w("HomeCam", "Web control failure: " + e.javaClass.simpleName + " / " + Diagnostics.classify(e.message))
                                 EngineControl.Reply(503, "Local control unavailable", null)
                             }
                             main.post { if (!closed) send(reply, id, result) }
