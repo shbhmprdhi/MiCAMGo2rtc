@@ -59,10 +59,16 @@ class MainActivity : ComponentActivity() {
         window.navigationBarColor = Color.BLACK
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (full != null) hideFull() else {
+                if (full != null) { hideFull(); return }
+                val current = web
+                fun leave() {
                     isEnabled = false
                     onBackPressedDispatcher.onBackPressed()
                     isEnabled = true
+                }
+                if (current == null) leave()
+                else current.evaluateJavascript("Boolean(window.homecamBack?.())") { handled ->
+                    if (!closed && current === web && handled != "true") leave()
                 }
             }
         })

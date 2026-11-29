@@ -1,5 +1,5 @@
-• One-time Xiaomi sign-in, automatic camera discovery and registration.
-• Encrypted, time-limited camera session restoration across app restarts and signed updates.
-• Optional foreground Wi-Fi renewal for expired sessions, respecting account cooldowns.
-• Clean home dashboard, live camera cards and separate Cameras/Settings navigation.
-• Existing signing identity, account data and GitHub updater preserved.
+• SD-first camera previews for quick glances and lower bandwidth.
+• Tap a camera to switch to maximum quality; Back or Close returns to SD.
+• Experimental receive-only WebRTC audio fallback without switching working video.
+• Hide stale cloud cooldown notices when all cameras are live.
+• Existing login, encrypted sessions, signing identity and updater preserved.

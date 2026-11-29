@@ -74,3 +74,11 @@ export class ResolutionPlan {
         return result;
     }
 }
+
+// Home accepts the first working SD stream (or its first working fallback).
+// Fullscreen independently searches for the maximum decoded resolution.
+export function viewingPlan(card,modes,fullscreen=false){
+    const candidates=cameraCandidates(card);
+    const ordered=fullscreen?candidates:[...new Set([card.sd,...candidates].filter(Boolean))];
+    return new ResolutionPlan(ordered,modes,fullscreen?2304*1296:1);
+}

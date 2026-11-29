@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -50,4 +50,18 @@ test('confirmed high profile later fails, lower candidates remain available',()=
   assert.equal(p.observe(1920,1080),'next');assert.equal(p.observe(640,360),'best');
   assert.equal(p.source,'hd');assert.equal(p.rejectSelected(),'next');assert.equal(p.source,'sd');
   assert.equal(p.observe(640,360),'stay');assert.equal(p.rejectSelected(),'failed');
+});
+
+test('home prefers SD, fullscreen prefers 2K, with independent fallback',()=>{
+  const id='0123456789abcdef0123456789abcdef',hd='hc_'+id+'_hd',sd='hc_'+id+'_sd',q3='hc_'+id+'_q3';
+  const card={id,hd,sd,candidates:[q3,hd,sd]};
+  const home=viewingPlan(card,['mse','webrtc']),full=viewingPlan(card,['mse','webrtc'],true);
+  assert.equal(home.source,sd);assert.equal(full.source,q3);
+  assert.equal(home.observe(640,360),'stay');assert.equal(home.locked,true);
+  assert.equal(full.observe(2304,1296),'stay');assert.equal(full.locked,true);
+  assert.equal(full.rejectSelected(),'next');assert.equal(full.source,hd);assert.equal(home.source,sd);
+  const fallback=viewingPlan(card,['mse']);
+  assert.equal(fallback.failure(),'next');assert.equal(fallback.source,q3);
+  assert.equal(fallback.observe(2304,1296),'stay');
+  assert.equal(viewingPlan({...card,sd:''},['mse']).source,q3);
 });

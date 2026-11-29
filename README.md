@@ -41,7 +41,7 @@ Targets are not measured results. Benchmark on the actual phone and cameras, inc
 
 ## 2. Architecture
 
-### Current implementation — v0.2.0-alpha08
+### Current implementation — v0.2.0-alpha09
 
 ~~~mermaid
 flowchart TD
@@ -168,3 +168,7 @@ Maintain this README as the canonical requirements, architecture, security, buil
 ### Alpha08 onboarding and dashboard
 
 After successful login, the app automatically waits the existing normal cooldown, discovers all compatible local cameras (up to the current eight-camera registry limit), registers them and prepares each sequentially with the normal cooldown between operations. No per-camera selection is required. The dashboard opens as soon as cameras are registered and each ready feed starts independently; cooldown progress is visible on Home. An interrupted initial sign-in with saved account and enabled renewal can resume discovery once on validated Wi-Fi. Saved accounts and camera cards survive upgrades; normal opening does not show setup. Consent and selected region are stored in native non-secret preferences, not changing WebView origins. The reference screenshot drives the clean 16:9 card layout and separate Home/Cameras/Settings navigation; Gallery is deferred until it is functional. This is still the compatibility WebView, not Compose. Initial setup may take a minute due to required account safety cooldowns. Network/firmware/auth failures can still require a recovery action. Alpha07 [signed CI passed](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46237333824) and published [testing release 17](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-17). Alpha08 validation pending.
+
+### Alpha09 — SD home / maximum-quality fullscreen
+
+Physical evidence from the reference phone on Alpha08: both MJSXJ18CM cameras decoded 2304×1296 using subtype 3; first-frame diagnostics 3617 ms and 3728 ms (per-player, not entire Activity launch). User reports missing audio with MSE. New default is SD-first home (subtype 1 on standard MISS), first working fallback if SD fails; fullscreen has its own maximum-resolution plan (quality 3 first, then existing HD/auto/SD). Close or Android Back returns to SD; the other camera is not restarted. Independent plans are kept for the current dashboard generation. No additional cloud call for switching profiles. Experimental on-demand receive-only WebRTC audio consumer uses the same stream alias while preserving the MSE video, with bounded timeout and negotiated MSE audio fallback; separate audio/video synchronization and actual sound require physical validation. Home hides outdated setup/cooldown messages when all camera cards are live. Native MediaCodec remains pending. Alpha09 CI and physical testing pending; Alpha08 remains a known working release.
