@@ -90,7 +90,7 @@ final class Diagnostics {
     }
     static void engine(String line) {
         if (line.startsWith("homecam_rdt_wire ")) {
-            if (line.matches("homecam_rdt_wire frames [0-9]{1,9} rdt [0-9]{1,9} wirebytes [0-9]{1,12} messages [0-9]{1,9} variants [0-9]{1,9} skipped [0-9]{1,9} expected [0-9]{1,10} received [0-9]{1,10}"))
+            if (line.matches("homecam_rdt_wire frames [0-9]{1,9} rdt [0-9]{1,9} wirebytes [0-9]{1,12} messages [0-9]{1,9} variants [0-9]{1,9} skipped [0-9]{1,9} expected [0-9]{1,10} received [0-9]{1,10} file-expected [0-9]{1,10} file-received [0-9]{1,10}"))
                 add("RDT wire " + line.substring("homecam_rdt_wire ".length()));
             return;
         }

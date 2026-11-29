@@ -1,3 +1,3 @@
-• Refine experimental RDT receive framing using the established CS2 outer TCP length, while retaining bounds and magic validation.
-• Distinguish specific framing failures and record sanitized wire counts, skipped messages and expected/received index bytes.
-• No new commands, cloud requests, camera writes, video processing or automatic archive. Exact-model RDT support still under test.
+• Correct experimental RDT catalogue length handling for both header-inclusive and entry-only declarations observed on local cameras.
+• Preserve all complete eight-byte recording entries; validate the zero header and full bounded length before requesting a file.
+• Add sanitized file transfer byte counters and synthetic regression fixtures for the observed index sizes. No camera writes, cloud or archive automation.

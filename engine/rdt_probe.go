@@ -28,12 +28,14 @@ type HomeCamRDT struct{
     key []byte
     cancelStop func()bool
     skipped, expected, received int
+    fileExpected, fileReceived int
 }
 type HomeCamRDTStats struct{
     Wire cs2.HomeCamRDTWireStats
     Skipped, Expected, Received int
+    FileExpected, FileReceived int
 }
-func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{p.conn.WireStats(),p.skipped,p.expected,p.received}}
+func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{Wire:p.conn.WireStats(),Skipped:p.skipped,Expected:p.expected,Received:p.received,FileExpected:p.fileExpected,FileReceived:p.fileReceived}}
 var errRDTShortEncrypted=errors.New("rdt encrypted chunk too short")
 
 type HomeCamRDTClip struct{Start uint32; Duration uint32}
@@ -81,10 +83,30 @@ func(p *HomeCamRDT) chunk(ctx context.Context,until time.Time)([]byte,error){
 func(p *HomeCamRDT) Index(ctx context.Context)([]HomeCamRDTClip,error){
     if err:=p.send(rdtIndexCommand,make([]byte,24));err!=nil{return nil,err}
     until:=time.Now().Add(35*time.Second)
+    return p.readIndex(func()([]byte,error){return p.chunk(ctx,until)},time.Now())
+}
+
+// The known index consists of a four-byte zero header and eight-byte records.
+// A declared length of 4 mod 8 includes the header. Alpha22's 029b06 hardware
+// reported lengths of 81432 and 92224 but delivered exactly four extra bytes
+// in each case. Those aligned declarations count the entries, not the header.
+// Do not truncate those bytes or accept arbitrary excess.
+func homeCamRDTIndexLength(declared uint32)(int,error){
+    if declared>rdtIndexLimit{return 0,errors.New("rdt index size")}
+    n:=int(declared)
+    switch n%8{
+    case 0:n+=4
+    case 4:
+    default:return 0,errors.New("rdt index format")
+    }
+    if n<4||n>rdtIndexLimit{return 0,errors.New("rdt index size")}
+    return n,nil
+}
+func(p *HomeCamRDT) readIndex(next func()([]byte,error),now time.Time)([]HomeCamRDTClip,error){
     var data []byte
     want:=0
     for {
-        b,err:=p.chunk(ctx,until)
+        b,err:=next()
         if err!=nil{
             if want==0&&errors.Is(err,errRDTShortEncrypted){p.skipped++;continue}
             return nil,err
@@ -93,15 +115,16 @@ func(p *HomeCamRDT) Index(ctx context.Context)([]HomeCamRDTClip,error){
             // Complete short/unrelated messages before the index header are
             // not a catalogue. The reference skips them while awaiting cmd 6.
             if len(b)<8||binary.LittleEndian.Uint32(b)!=rdtIndexCommand{p.skipped++;continue}
-            want=int(binary.LittleEndian.Uint32(b[4:]))
-            p.expected=want
-            if want<4||want>rdtIndexLimit{return nil,errors.New("rdt index size")}
+            declared:=binary.LittleEndian.Uint32(b[4:])
+            p.expected=int(declared)
+            want,err=homeCamRDTIndexLength(declared)
+            if err!=nil{return nil,err}
             b=b[8:]
         }
         p.received=len(data)+len(b)
         if p.received>want{return nil,errors.New("rdt index excess")}
         data=append(data,b...)
-        if len(data)==want{return parseHomeCamRDTIndex(data,time.Now())}
+        if len(data)==want{return parseHomeCamRDTIndex(data,now)}
     }
 }
 func parseHomeCamRDTIndex(b []byte,now time.Time)([]HomeCamRDTClip,error){
@@ -154,12 +177,15 @@ func(p *HomeCamRDT) File(ctx context.Context,clip HomeCamRDTClip)([]byte,string,
         if want<0{
             if len(b)<8{return nil,"",errors.New("rdt short file header")}
             if binary.LittleEndian.Uint32(b)!=rdtFileCommand{continue}
-            want=int(binary.LittleEndian.Uint32(b[4:]))
-            if want>rdtLimit{return nil,"",errors.New("rdt file limit")}
+            declared:=binary.LittleEndian.Uint32(b[4:])
+            p.fileExpected=int(declared)
+            if declared>rdtLimit{return nil,"",errors.New("rdt file limit")}
+            want=int(declared)
             b=b[8:]
             if want<=16{want=0}
         }
-        if len(data)+len(b)>rdtLimit{return nil,"",errors.New("rdt file limit")}
+        p.fileReceived=len(data)+len(b)
+        if p.fileReceived>rdtLimit{return nil,"",errors.New("rdt file limit")}
         data=append(data,b...)
         if want>0&&len(data)>=want{
             if len(data)!=want{return nil,"",errors.New("rdt file excess")}

@@ -80,7 +80,7 @@ func apiHomeCamRDT(w http.ResponseWriter,r *http.Request){
     p:=producer.(*rdtProbeProducer).p
     defer func(){
         s:=p.Stats()
-        fmt.Printf("homecam_rdt_wire frames %d rdt %d wirebytes %d messages %d variants %d skipped %d expected %d received %d\n",s.Wire.Frames,s.Wire.RDTFrames,s.Wire.RDTBytes,s.Wire.Messages,s.Wire.HeaderVariants,s.Skipped,s.Expected,s.Received)
+        fmt.Printf("homecam_rdt_wire frames %d rdt %d wirebytes %d messages %d variants %d skipped %d expected %d received %d file-expected %d file-received %d\n",s.Wire.Frames,s.Wire.RDTFrames,s.Wire.RDTBytes,s.Wire.Messages,s.Wire.HeaderVariants,s.Skipped,s.Expected,s.Received,s.FileExpected,s.FileReceived)
     }()
     started:=time.Now()
     clips,err:=p.Index(ctx)
