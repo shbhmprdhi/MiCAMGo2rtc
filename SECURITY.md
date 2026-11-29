@@ -1,0 +1,25 @@
+# Security
+
+MiCamGo2RTC is a local-first personal camera viewer, currently a testing release. Please do not post camera credentials, private keys, raw stream URLs or unredacted configuration in public issues. Report suspected vulnerabilities privately through GitHub's private vulnerability reporting if enabled, or contact the repository maintainer privately.
+
+## Trust boundaries
+
+- Xiaomi credentials and prepared session material are encrypted by Android Keystore AES-GCM in app-private storage. Keys are not shipped in APKs; backup is disabled. Rooted/compromised devices and malicious code executing inside the app remain outside this boundary.
+- Control and vault IPC use app-private filesystem Unix sockets. The transitional media WebSocket is loopback-only, with a random per-engine URL and separate 256-bit media ticket, strict registered stream names and Origin check. This is defense in depth, not complete OS-level media isolation. Native private media IPC remains the goal.
+- Updater checks HTTPS origin/redirect hosts, size/hash, package/version and both installed and candidate signing certificates. Android still validates installation. The original private signing key remains in the existing Actions secret; only a public certificate fingerprint is committed.
+- CI pins action SHAs observed in successful Alpha13, checks APK signing and in-place upgrade, and publishes only after tests pass. Gradle no longer receives the signing secret in its step. The signing step still runs in the same job, so a compromised earlier build step could affect it; a separate hardened signing job and protected release branches are future work.
+- Diagnostics use fixed categories and bounded allowlists. Advanced diagnostics are opt-in and not uploaded automatically. Never share raw go2rtc logs.
+
+## Initial review, 2026-11-29
+
+Reviewed active source tree, app manifest, WebView bridge, vault, local source validation, engine listener overrides, update verification, signing script and workflow. No private key/keystore or plaintext camera config file was visible in the tracked active tree. This is not a complete Git-history secret scan or a proof that all secrets are absent. No device penetration test, dependency CVE scan, key hardware attestation, or GitHub security settings verification was completed. Upstream go2rtc is pinned to 1.9.15; historical advisory classes include CSRF and cross-site scripting, so retain our restricted private controls and do not assume the upstream version alone is sufficient.
+
+## Maintainer checklist
+
+- Enable GitHub secret scanning/push protection and Dependabot alerts where available, and review existing alerts; use account 2FA/passkey and keep a secure offline signing key backup.
+- Protect main and the trusted release branch against unauthorized writes, deletion and force-push; review workflow changes before allowing release builds. Do not change the signing certificate merely to pass a build.
+- Scan full Git history for secrets and rotate any actual leaked secret (not the APK signing key casually, because update compatibility depends on it).
+- Run dependency vulnerability analysis of the actual embedded Go modules and Android libraries, including transitive dependencies. Review updates before merging.
+- Complete local-media cross-app attack testing, WebSocket message limits/signaling hardening, and eventual removal of loopback media exposure.
+
+Never port-forward the embedded engine or expose private camera URLs. No cloud fallback on playback failure.

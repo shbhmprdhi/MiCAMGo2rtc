@@ -3,3 +3,4 @@
 • Correct interval frame/drop and displayed FPS diagnostics.
 • Stronger per-engine media authorization; disable WebView debugging and local storage.
 • Existing verified audio, PTZ, signing and encrypted account configuration retained.
+• Pin CI action revisions and limit signing-secret exposure to the signing step.
