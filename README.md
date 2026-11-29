@@ -41,7 +41,7 @@ Targets are not measured results. Benchmark on the actual phone and cameras, inc
 
 ## 2. Architecture
 
-### Current implementation — v0.2.0-alpha11
+### Current implementation — v0.2.0-alpha12
 
 ~~~mermaid
 flowchart TD
@@ -180,3 +180,7 @@ Fullscreen requests sensor landscape and immersive bars through the existing ori
 ### Alpha11 — immersive zoomable video player
 
 Alpha10 signed CI passed and the user confirmed automatic landscape/2K fullscreen on their phone. Alpha11 makes the video occupy the entire fullscreen viewport with no reserved footer, uses overlay controls that hide after 3.5 seconds, and supports pinch zoom (1–5×), drag to pan, double-tap zoom/reset, Fit/Fill (no stretch; Fill crops), reset zoom and Back/Close. Default Fit preserves the whole 16:9 image, so wider phones may show black side bars; Fill covers the viewport. Fullscreen hides system bars via the modern InsetsController and clears frame padding; exit restores orientation/bars. Audio is muted on initial playback, entering/exiting fullscreen and background/resume; explicitly requested audio may be restored on same-mode automatic reconnect only. No change to credential storage, quality policy or signing identity. Physical gestures, fit/fill and mute validation pending. Zoom math regression tests added.
+
+### Alpha12 — experimental local motor controls
+
+MJSXJ18CM has physical pan/tilt and digital zoom. Exact firmware motor compatibility remains unverified. The pinned upstream declares MISS motor opcode 0x112; [upstream PR #2531](https://github.com/AlexxIT/go2rtc/pull/2531) reports discrete movements on a similar Xiaomi 2K camera. Our minimal overlays use standard MISS commands 1–4 for left/right/up/down on the selected already-active producer, not an extra connection or cloud call. Only compatible prepared CS2/TUTK standard MISS candidates show a translucent fullscreen D-pad. One explicit tap sends a single step, global 650 ms minimum interval and one command in flight; no continuous movement, automatic repeat, calibration, or raw payload endpoint. Private Unix POST only, TCP blocked. A successful write means command sent, not physical movement verified. Existing digital zoom and explicit mute/unmute, Fit/Fill, Reset zoom and Close remain. Advanced diagnostics log only direction/outcome. CI tests validate payload, request filtering, inactive/no-dial behavior and TCP denial. Physical acceptance: close Mi Home live view, open each camera fullscreen, tap one direction at a time and verify movement, correct direction, and uninterrupted video. Alpha12 CI pending; Alpha11 build may be superseded by this change.

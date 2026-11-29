@@ -72,6 +72,7 @@ final class Diagnostics {
                 event.matches(PLAYBACK + "failure (socket|negotiation|media|watchdog|unknown) " + PROFILE + " " + MODE) ||
                 event.matches(PLAYBACK + "media (playing|waiting|stalled|resize)") ||
                 event.matches(PLAYBACK + "audio (requested|muted|rtc-start|rtc-track|rtc-failed|mse-track|unavailable|embedded-rtc)") ||
+                event.matches(PLAYBACK + "motor (left|right|up|down) (requested|sent|failed)") ||
                 event.matches(PLAYBACK + "stop (switch|failure|pause|refresh|dispose|other)"))) add(event);
             return;
         }

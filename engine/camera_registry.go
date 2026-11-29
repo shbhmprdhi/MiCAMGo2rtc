@@ -24,6 +24,7 @@ type cameraCard struct {
     SD string `json:"sd"`
     Ready bool `json:"ready"`
     Candidates []string `json:"candidates"`
+    MotorCandidate bool `json:"motorCandidate"`
 }
 
 var registryMu sync.Mutex
@@ -46,6 +47,7 @@ func InitHomeCamRegistry() {
         }
     }
     api.HandleFunc("api/homecam/cameras", apiHomeCamCameras)
+    api.HandleFunc("api/homecam/motor", apiHomeCamMotor)
 }
 
 // Identity does not include the mutable LAN address or selected stream quality.
@@ -108,8 +110,10 @@ func registeredCameraCards() []cameraCard {
         name:=cameraNames[id];if name==""{name="Camera"}
         resolved,err:=offlineSource(u)
         candidates:=make([]string,0,4)
+        motorCandidate:=false
         if err==nil {
             variants:=qualityVariants(u,resolved)
+            if v,e:=url.Parse(resolved);e==nil&&len(variants)>0 {vendor:=v.Query().Get("vendor");motorCandidate=vendor=="cs2"||vendor=="tutk"}
             high:="hc_"+id+"_q3"
             if source,ok:=variants[high];ok&&ensureQualityVariant(high,source){candidates=append(candidates,high)}
             candidates=append(candidates,hd)
@@ -117,7 +121,7 @@ func registeredCameraCards() []cameraCard {
             if source,ok:=variants[auto];ok&&ensureQualityVariant(auto,source){candidates=append(candidates,auto)}
             if sd!=""{candidates=append(candidates,sd)}
         }
-        cards=append(cards,cameraCard{ID:id,Name:name,Model:u.Query().Get("model"),HD:hd,SD:sd,Ready:err==nil,Candidates:candidates})
+        cards=append(cards,cameraCard{ID:id,Name:name,Model:u.Query().Get("model"),HD:hd,SD:sd,Ready:err==nil,Candidates:candidates,MotorCandidate:motorCandidate})
         ids[id]=true
     }
     keys:=make([]string,0,len(all))

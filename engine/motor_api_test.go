@@ -1,0 +1,20 @@
+package xiaomi
+
+import (
+    "net/http/httptest"
+    "strings"
+    "testing"
+)
+func TestHomeCamMotorRequest(t *testing.T){
+    src:="hc_0123456789abcdef0123456789abcdef_q3"
+    for direction,expected:=range map[string]int{"left":1,"right":2,"up":3,"down":4}{
+        r:=httptest.NewRequest("POST","/api/homecam/motor?src="+src+"&direction="+direction,nil)
+        got,op,ok:=validMotorRequest(r)
+        if !ok||got!=src||op!=expected{t.Fatal("valid direction rejected")}
+    }
+    for _,query:=range []string{"src=other&direction=left","src="+src+"&direction=stop","src="+src+"&direction=left&direction=right","src="+src+"&direction=up&extra=1","src=xiaomi%3A%2F%2Fsecret&direction=up"}{
+        if _,_,ok:=validMotorRequest(httptest.NewRequest("POST","/api/homecam/motor?"+query,nil));ok{t.Fatal("invalid query accepted")}
+    }
+    if _,_,ok:=validMotorRequest(httptest.NewRequest("GET","/api/homecam/motor?src="+src+"&direction=up",nil));ok{t.Fatal("GET accepted")}
+    if _,_,ok:=validMotorRequest(httptest.NewRequest("POST","/api/homecam/motor?src="+src+"&direction=up",strings.NewReader("raw")));ok{t.Fatal("body accepted")}
+}

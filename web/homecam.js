@@ -92,12 +92,20 @@ class CameraSession {
         this.player=null;this.timer=null;this.frameId=0;
         this.node=el('article','card');this.view=el('div','view');this.overlay=el('div','placeholder','Connecting…');
         this.view.append(this.overlay);
+        this.motorBusy=false;this.motorLast=0;this.motorNotice=el('span','motor-notice');this.motorNotice.setAttribute('role','status');
+        this.dpad=el('div','dpad');this.dpad.hidden=true;this.dpad.setAttribute('aria-label','Experimental camera pan and tilt');
+        this.dpadButtons=[];
+        for(const [direction,arrow] of [['up','↑'],['left','←'],['right','→'],['down','↓']]){
+            const button=el('button','motor-'+direction,arrow);button.type='button';button.setAttribute('aria-label','Move camera '+direction);button.disabled=true;
+            button.onclick=()=>this.moveCamera(direction);this.dpadButtons.push(button);this.dpad.append(button);
+        }
+        this.dpad.append(this.motorNotice);this.node.append(this.dpad);
         const meta=el('div','meta'),row=el('div','row between');this.title=el('span','name',card.name);this.state=el('span','state','Connecting');
         this.state.setAttribute('role','status');row.append(this.title,this.state);
         this.stats=el('div','stats');const actions=el('div','actions');
         this.prepare=el('button','primary','Restore connection');this.prepare.onclick=()=>prepareCamera(this);
         this.retry=el('button',null,'Retry');this.retry.onclick=()=>{this.resetPlan();this.recheck();};
-        this.audio=el('button',null,'Unmute');this.audio.onclick=()=>this.toggleAudio();
+        this.audio=el('button','audio-toggle','Unmute');this.audio.onclick=()=>{this.toggleAudio();if(this.expanded)this.showControls();};
         this.full=el('button',null,'Fullscreen');this.full.onclick=()=>this.fullscreen();
         this.fitButton=el('button',null,'Fill');this.fitButton.hidden=true;this.fitButton.onclick=()=>{this.fill=!this.fill;this.fitButton.textContent=this.fill?'Fit':'Fill';this.resetZoom();this.showControls();};
         this.resetButton=el('button',null,'Reset zoom');this.resetButton.hidden=true;this.resetButton.onclick=()=>{this.resetZoom();this.showControls();};
@@ -115,6 +123,7 @@ class CameraSession {
         this.state.textContent=text;this.state.classList.toggle('live',live);
         this.overlay.textContent=overlay;this.overlay.hidden=live;
         this.audio.hidden=!live;this.full.hidden=!live&&!this.expanded;
+        this.updateMotorControls(live);
         if(this.expanded&&!live)this.showControls();
         if(this.expanded&&live)this.showControls();
         updateHomeStatus();
@@ -133,6 +142,7 @@ class CameraSession {
         this.trace("switch "+old+" to "+profileName(this.plan.source)+" "+(value?"fullscreen":"home"));
         this.full.textContent=value?'Close':'Fullscreen';this.full.hidden=false;
         this.node.classList.toggle('expanded',value);
+        this.motorNotice.textContent='';this.updateMotorControls(false);
         this.fitButton.hidden=this.resetButton.hidden=!value;
         this.fill=false;this.fitButton.textContent='Fill';this.resetZoom();this.clearGestures();
         this.node.classList.remove('controls-hidden');
@@ -141,7 +151,7 @@ class CameraSession {
     }
     update(card){
         const changed=cameraCandidates(card).join()!==cameraCandidates(this.card).join(),wasReady=this.card.ready;
-        this.card=card;this.title.textContent=card.name;
+        this.card=card;this.title.textContent=card.name;this.updateMotorControls(this.first!==null);
         if(changed||wasReady!==card.ready){this.stop("refresh");this.resetPlan();}
         if(!this.player&&!this.timer)this.start();
     }
@@ -324,10 +334,26 @@ class CameraSession {
         for(const other of sessions.values())if(other!==this){other.audioWanted=false;other.stopAudio();other.audio.textContent='Unmute';}
         this.audioWanted=true;this.trace('audio requested');this.startAudio();
     }
+    updateMotorControls(live){
+        this.dpad.hidden=!this.expanded||this.card.motorCandidate!==true;
+        for(const b of this.dpadButtons)b.disabled=!live||this.motorBusy;
+    }
+    async moveCamera(direction){
+        if(!this.expanded||!active||document.hidden||this.first===null||this.card.motorCandidate!==true||this.motorBusy||performance.now()-this.motorLast<650)return;
+        const player=this.player,source=this.currentSource;
+        this.motorLast=performance.now();this.motorBusy=true;this.updateMotorControls(true);this.showControls();
+        this.motorNotice.textContent='Sending…';this.trace('motor '+direction+' requested');
+        try{
+            const r=await controlFetch('homecam/motor',{src:source,direction},{method:'POST'});
+            this.trace('motor '+direction+' '+(r.ok?'sent':'failed'));
+            if(this.expanded&&this.player===player)this.motorNotice.textContent=r.ok?'Command sent':r.status===409?'Camera not ready':r.status===422?'Motor unavailable':r.status===429?'Wait a moment':'Movement failed';
+        }catch{this.trace('motor '+direction+' failed');if(this.expanded&&this.player===player)this.motorNotice.textContent='Movement not confirmed';}
+        finally{this.motorBusy=false;this.updateMotorControls(this.first!==null);if(this.expanded)this.showControls();}
+    }
     showControls(){
         if(!this.expanded)return;
         this.node.classList.remove('controls-hidden');clearTimeout(this.controlTimer);
-        this.controlTimer=setTimeout(()=>{if(this.expanded&&this.first!==null&&!this.pointers.size)this.node.classList.add('controls-hidden');},3500);
+        this.controlTimer=setTimeout(()=>{if(this.expanded&&this.first!==null&&!this.pointers.size&&!this.motorBusy)this.node.classList.add('controls-hidden');},3500);
     }
     resetZoom(){this.zoom=1;this.panX=0;this.panY=0;this.applyZoom();}
     applyZoom(){

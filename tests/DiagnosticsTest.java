@@ -23,6 +23,8 @@ public class DiagnosticsTest {
         Diagnostics.frontend("Playback C1 home sample sd mse 640x360 video h265 audio none fps 15 frames 150 dropped 0 buffered 300 ms");
         Diagnostics.frontend("Playback C1 full switch sd to 3 fullscreen");
         Diagnostics.frontend("Playback C1 full audio rtc-track");
+        Diagnostics.frontend("Playback C1 full motor left sent");
+        if(!Diagnostics.snapshot().contains("motor left sent"))throw new AssertionError("Motor log absent");
         Diagnostics.frontend("Playback C1 full failure watchdog 3 mse");
         Diagnostics.frontend("Playback C1 home start sd mse xiaomi://privateToken");
         Diagnostics.frontend("Playback C1 home sample sd mse 640x360 video h265 audio secret fps 15 frames 150 dropped 0 buffered 300 ms");

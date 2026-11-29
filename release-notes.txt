@@ -1,4 +1,4 @@
-• True immersive fullscreen with edge-to-edge video and auto-hiding overlay controls.
-• Pinch to zoom, drag to pan, double-tap zoom, Fit/Fill and Reset zoom.
-• All feeds muted by default, including entering or leaving fullscreen and reopening the app.
-• Existing SD previews, maximum-quality fullscreen, advanced logging and updater retained.
+• Experimental local pan/tilt D-pad in fullscreen for compatible Xiaomi MISS cameras.
+• Translucent auto-hiding movement controls; single tap sends one motor step on the existing stream.
+• Mute/unmute, pinch zoom, Fit/Fill, Reset zoom and Close remain available.
+• No cloud requests or second camera connection for motor control. Hardware movement requires testing.

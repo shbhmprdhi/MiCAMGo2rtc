@@ -14,7 +14,10 @@ body.focus-mode .card.expanded .view homecam-video:not(.audio-receiver){width:10
 body.focus-mode .card.expanded .view homecam-video:not(.audio-receiver) video{position:absolute;left:50%;top:50%;max-width:none;max-height:none;object-fit:contain;transform-origin:center center;pointer-events:none}
 body.focus-mode .card.expanded .meta{position:absolute;z-index:2;left:0;right:0;bottom:0;padding:14px max(36px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(36px,env(safe-area-inset-left));background:linear-gradient(transparent,rgba(0,0,0,.88));transition:opacity .18s;color:#fff}
 body.focus-mode .card.expanded .meta .row{gap:4px}
-body.focus-mode .card.expanded.controls-hidden .meta{opacity:0;pointer-events:none;visibility:hidden}
+body.focus-mode .card.expanded.controls-hidden .meta,body.focus-mode .card.expanded.controls-hidden .dpad{opacity:0;pointer-events:none;visibility:hidden}
+.dpad{position:absolute;z-index:4;right:max(34px,env(safe-area-inset-right));top:50%;transform:translateY(-60%);display:grid;grid-template-columns:repeat(3,44px);grid-template-rows:repeat(3,44px) auto;gap:2px;align-items:center;justify-items:center;border-radius:50%;padding:8px;background:rgba(0,0,0,.30);backdrop-filter:blur(4px);transition:opacity .18s}
+.dpad button{border:1px solid rgba(255,255,255,.28);background:rgba(0,0,0,.42);color:white;border-radius:50%;width:44px;min-height:44px;padding:0;font-size:25px;line-height:1;touch-action:manipulation}
+.dpad button:active{background:rgba(255,255,255,.32)}.dpad button:disabled{opacity:.35}.motor-up{grid-area:1/2}.motor-left{grid-area:2/1}.motor-right{grid-area:2/3}.motor-down{grid-area:3/2}.motor-notice{grid-area:4/1/5/4;font-size:11px;color:#fff;text-align:center;text-shadow:0 1px 3px #000;min-height:14px}.expanded .audio-toggle{background:rgba(0,0,0,.48);border:1px solid rgba(255,255,255,.25);border-radius:24px;min-width:76px}
 body.focus-mode .card:not(.expanded),body.focus-mode .nav{visibility:hidden}
 </style></head><body><main>
 <header><h1>MiCamGo2RTC</h1><button id="settings" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2"/><circle cx="12" cy="12" r="8"/></svg></button></header>
