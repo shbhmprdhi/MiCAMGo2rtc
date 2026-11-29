@@ -109,8 +109,10 @@ internal class ControlBridge(
                         protocol in setOf("cs2+tcp", "cs2+udp", "tutk+udp", "other", "unavailable") &&
                         scope in setOf("private", "public", "loopback", "link-local", "unknown") &&
                         model.matches(Regex("unknown|(?:chuangmi|isa|xiaomi|mijia|lumi)\\.camera\\.[a-z0-9]{1,32}"))
-                    if (enabled && valid) Diagnostics.add("Camera protocol $camera $protocol $scope model $model")
-                    send(reply, id, EngineControl.Reply(if (valid) 200 else 400, "", null))
+                    val status = obj.optString("status")
+                    val statusValid = status in setOf("200", "400", "404", "409", "503", "other", "local-error")
+                    if (enabled && valid && statusValid) Diagnostics.add("Camera protocol $camera $protocol $scope model $model status $status")
+                    send(reply, id, EngineControl.Reply(if (valid && statusValid) 200 else 400, "", null))
                 }
                 "verbose" -> {
                     verbose(obj.optBoolean("enabled"))
