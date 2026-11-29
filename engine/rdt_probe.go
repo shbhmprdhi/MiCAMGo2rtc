@@ -29,13 +29,15 @@ type HomeCamRDT struct{
     cancelStop func()bool
     skipped, expected, received int
     fileExpected, fileReceived int
+    shape HomeCamRDTFileShape
 }
 type HomeCamRDTStats struct{
     Wire cs2.HomeCamRDTWireStats
     Skipped, Expected, Received int
     FileExpected, FileReceived int
+    Shape HomeCamRDTFileShape
 }
-func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{Wire:p.conn.WireStats(),Skipped:p.skipped,Expected:p.expected,Received:p.received,FileExpected:p.fileExpected,FileReceived:p.fileReceived}}
+func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{Wire:p.conn.WireStats(),Skipped:p.skipped,Expected:p.expected,Received:p.received,FileExpected:p.fileExpected,FileReceived:p.fileReceived,Shape:p.shape}}
 var errRDTShortEncrypted=errors.New("rdt encrypted chunk too short")
 
 type HomeCamRDTClip struct{Start uint32; Duration uint32}
@@ -151,32 +153,42 @@ func HomeCamRDTCompleted(clips []HomeCamRDTClip,now time.Time)(HomeCamRDTClip,bo
 }
 
 // File replies can announce a length or send a tiny acknowledgement followed
-// by chunks. The latter is only an idle-terminated candidate, never proof of
-// byte-for-byte completeness. Require strict top-level MP4 structure in both.
+// by chunks. Alpha23 saw an exact declared length and a length plus four.
+// Preserve all bytes until a supported envelope and complete box layout agree.
 func(p *HomeCamRDT) File(ctx context.Context,clip HomeCamRDTClip)([]byte,string,error){
     payload:=make([]byte,12)
     binary.LittleEndian.PutUint32(payload,clip.Start)
     if err:=p.send(rdtFileCommand,payload);err!=nil{return nil,"",err}
     until:=time.Now().Add(45*time.Second)
+    return p.readFile(func(deadline time.Time)([]byte,error){return p.chunk(ctx,deadline)},until,ctx)
+}
+
+func(p *HomeCamRDT) readFile(next func(time.Time)([]byte,error),until time.Time,ctx context.Context)([]byte,string,error){
     var data []byte
     want:=-1
+    var boundaryErr error
     for{
         deadline:=until
-        if want==0&&len(data)>64{
+        if (want==0&&len(data)>64)||(want>0&&len(data)>=want){
             idle:=time.Now().Add(3*time.Second)
             if idle.Before(deadline){deadline=idle}
         }
-        b,err:=p.chunk(ctx,deadline)
+        b,err:=next(deadline)
         if err!=nil{
+            if want<0&&errors.Is(err,errRDTShortEncrypted){p.skipped++;continue}
             var ne net.Error
-            if want==0&&ctx.Err()==nil&&errors.As(err,&ne)&&ne.Timeout()&&deadline.Before(until){
-                return checkedHomeCamMP4(data,"idle-unverified")
+            if ctx.Err()==nil&&errors.As(err,&ne)&&ne.Timeout()&&deadline.Before(until){
+                if want==0{return p.inspectFile(data,"idle-unverified",0)}
+                if want>0&&len(data)==want{
+                    if boundaryErr!=nil{return nil,"",boundaryErr}
+                    return p.inspectFile(data,"declared-length",want)
+                }
             }
             return nil,"",err
         }
         if want<0{
-            if len(b)<8{return nil,"",errors.New("rdt short file header")}
-            if binary.LittleEndian.Uint32(b)!=rdtFileCommand{continue}
+            if len(b)<8{p.skipped++;continue}
+            if binary.LittleEndian.Uint32(b)!=rdtFileCommand{p.skipped++;continue}
             declared:=binary.LittleEndian.Uint32(b[4:])
             p.fileExpected=int(declared)
             if declared>rdtLimit{return nil,"",errors.New("rdt file limit")}
@@ -186,36 +198,97 @@ func(p *HomeCamRDT) File(ctx context.Context,clip HomeCamRDTClip)([]byte,string,
         }
         p.fileReceived=len(data)+len(b)
         if p.fileReceived>rdtLimit{return nil,"",errors.New("rdt file limit")}
+        if want>0&&p.fileReceived>want+4{return nil,"",errors.New("rdt file excess")}
         data=append(data,b...)
         if want>0&&len(data)>=want{
-            if len(data)!=want{return nil,"",errors.New("rdt file excess")}
-            return checkedHomeCamMP4(data,"declared-length")
+            body,mode,e:=p.inspectFile(data,"declared-length",want)
+            if len(data)==want+4{return body,mode,e}
+            if len(data)==want{
+                // A valid exact-length, unprefixed file can finish now.
+                // Otherwise wait briefly for the observed final four bytes;
+                // do not let an incomplete final box look like end of file.
+                if e==nil&&p.shape.Prefix==0&&!p.shape.EOFBox{return body,mode,nil}
+                boundaryErr=e
+            }
         }
     }
 }
 
+// Only fixed box categories and numeric offsets/sizes; never log payload,
+// filenames, timestamps, arbitrary box names, or camera addresses.
+type HomeCamRDTFileShape struct{
+    Prefix, Boxes, Parsed, BoxSize int
+    Last string
+    Moov, Mdat, EOFBox bool
+}
+
 func checkedHomeCamMP4(b []byte,mode string)([]byte,string,error){
-    // The file reply can have a short protocol prefix before ftyp. Never
-    // search arbitrary offsets inside a corrupted recording.
-    i:=bytes.Index(b[:min(len(b),36)],[]byte("ftyp"))
-    if i<4||i>32{return nil,"",errors.New("rdt missing MP4 header")}
-    b=b[i-4:]
-    moov,mdat:=false,false
+    p:=&HomeCamRDT{}
+    declared:=0
+    if mode=="declared-length"{declared=len(b)}
+    return p.inspectFile(b,mode,declared)
+}
+
+func zeroBytes(b []byte)bool{
+    for _,v:=range b{if v!=0{return false}}
+    return true
+}
+
+// The reference strips a short zero prefix before ftyp. Only accept a
+// bounded zero prefix (up to 64 bytes). A four-byte surplus is acceptable
+// only as that prefix or a zero protocol trailer, and only if all MP4 boxes
+// validate. Never discard unknown bytes or re-encode media.
+func(p *HomeCamRDT) inspectFile(raw []byte,mode string,declared int)([]byte,string,error){
+    p.shape=HomeCamRDTFileShape{Last:"none"}
+    i:=bytes.Index(raw[:min(len(raw),72)],[]byte("ftyp"))
+    if i<4||i>68{return nil,"",errors.New("rdt missing MP4 header")}
+    prefix:=i-4
+    p.shape.Prefix=prefix
+    if !zeroBytes(raw[:prefix]){return nil,"",errors.New("rdt MP4 prefix")}
+    b:=raw[prefix:]
+    excess:=declared>0&&len(raw)==declared+4
+    if declared>0&&len(raw)!=declared&&!excess{return nil,"",errors.New("rdt file excess")}
+    if excess&&prefix<4{
+        // No leading four-byte envelope: test a zero trailer separately.
+        // Do not truncate arbitrary bytes or allow an EOF-sized mdat to
+        // hide a suffix that is not separately bounded by the box layout.
+        if len(b)<4||!zeroBytes(b[len(b)-4:]){return nil,"",errors.New("rdt MP4 envelope")}
+        b=b[:len(b)-4]
+        if e:=p.inspectBoxes(b,false);e!=nil{return nil,"",e}
+        return b,mode,nil
+    }
+    if e:=p.inspectBoxes(b,mode=="declared-length");e!=nil{return nil,"",e}
+    return b,mode,nil
+}
+func(p *HomeCamRDT) inspectBoxes(b []byte,allowEOF bool)error{
     for off:=0;off<len(b);{
-        if len(b)-off<8{return nil,"",errors.New("rdt partial MP4 box")}
+        p.shape.Parsed=off
+        if len(b)-off<8{return errors.New("rdt partial MP4 box")}
         size:=uint64(binary.BigEndian.Uint32(b[off:]))
         header:=8
+        typ:=string(b[off+4:off+8])
+        switch typ{case "ftyp","moov","mdat","moof","free","skip","wide","sidx","styp","mfra","uuid","pdin":p.shape.Last=typ;default:p.shape.Last="other"}
         if size==1{
-            if len(b)-off<16{return nil,"",errors.New("rdt partial MP4 size")}
+            if len(b)-off<16{return errors.New("rdt partial MP4 size")}
             size=binary.BigEndian.Uint64(b[off+8:]);header=16
         }
-        if size==0||size<uint64(header)||size>uint64(len(b)-off){return nil,"",errors.New("rdt invalid MP4 size")}
-        typ:=string(b[off+4:off+8])
-        if off==0&&(typ!="ftyp"||size<16){return nil,"",errors.New("rdt invalid ftyp")}
-        if typ=="moov"&&size>uint64(header){moov=true}
-        if typ=="mdat"&&size>uint64(header){mdat=true}
+        // ISO BMFF size zero extends to EOF. Only allow a terminal mdat
+        // when the transfer has a declared boundary, never on idle alone.
+        if size==0{
+            if typ!="mdat"||!allowEOF{return errors.New("rdt MP4 zero size")}
+            p.shape.EOFBox=true
+            size=uint64(len(b)-off)
+        }
+        p.shape.BoxSize=int(min(size,uint64(rdtLimit+1)))
+        if size<uint64(header){return errors.New("rdt invalid MP4 size")}
+        if size>uint64(len(b)-off){return errors.New("rdt MP4 box exceeds file")}
+        if off==0&&(typ!="ftyp"||size<16){return errors.New("rdt invalid ftyp")}
+        if typ=="moov"&&size>uint64(header){p.shape.Moov=true}
+        if typ=="mdat"&&size>uint64(header){p.shape.Mdat=true}
+        p.shape.Boxes++
         off+=int(size)
+        p.shape.Parsed=off
     }
-    if !moov||!mdat{return nil,"",errors.New("rdt missing MP4 boxes")}
-    return b,mode,nil
+    if !p.shape.Moov||!p.shape.Mdat{return errors.New("rdt missing MP4 boxes")}
+    return nil
 }
