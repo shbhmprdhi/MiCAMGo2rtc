@@ -111,3 +111,10 @@ func TestHomeCamOfflineStaleReuse(t *testing.T){
     wrong,_:=url.Parse("xiaomi://123:i2@192.168.1.8?did=one&model=test.camera.one")
     if _,ok:=decodeSavedSession(old,wrong,now);ok{t.Fatal("identity mismatch")}
 }
+
+func TestHomeCamOfflineFailureStage(t *testing.T){
+    if stage,kind:=sessionFailure(errors.Join(miss.ErrHomeCamAuthRead,errors.New("private error")));stage!="auth-read"||kind!="other"{t.Fatal("auth read classification")}
+    if stage,_:=sessionFailure(miss.ErrHomeCamAuthUnknown);stage!="auth-unknown"{t.Fatal("unknown auth classification")}
+    if stage,_:=sessionFailure(miss.ErrHomeCamAuthRejected);stage!="auth-rejected"{t.Fatal("explicit rejection classification")}
+    if stage,kind:=sessionFailure(nil);stage!="none"||kind!="none"{t.Fatal("success classification")}
+}

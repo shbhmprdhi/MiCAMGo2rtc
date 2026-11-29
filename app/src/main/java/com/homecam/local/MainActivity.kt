@@ -61,6 +61,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diagnostics.initialize(noBackupFilesDir, BuildConfig.VERSION_NAME)
         updater = AppUpdater(this)
         Diagnostics.setVerbose(getSharedPreferences("diagnostics", MODE_PRIVATE).getBoolean("verbose", false))
         applySystemColors()
@@ -408,7 +409,18 @@ class MainActivity : ComponentActivity() {
 
     private fun showDiagnostics() {
         Diagnostics.add("Default network: " + networkType())
-        val snapshot = getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME + " | go2rtc " + BuildConfig.GO2RTC_VERSION + "\n" + Diagnostics.snapshot()
+        AlertDialog.Builder(this)
+            .setTitle("Diagnostics")
+            .setItems(arrayOf("Recent playback logs", "Session history · saved on device")) { _, which -> showDiagnosticLog(which == 1) }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showDiagnosticLog(sessions: Boolean) {
+        val heading = getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME + " | go2rtc " + BuildConfig.GO2RTC_VERSION
+        val body = if (sessions) Diagnostics.sessionSnapshot() else Diagnostics.snapshot()
+        val description = if (sessions) "Last 1,000 session events · UTC · retained across restarts" else "Last 250 events · UTC · retained across restarts"
+        val warning = if (Diagnostics.storageFailed()) "\nWarning: local history storage reported an error." else ""
+        val snapshot = heading + "\n" + description + warning + "\n\n" + body.ifEmpty { "No recorded events yet." }
         val scroll = ScrollView(this)
         scroll.addView(TextView(this).apply {
             text = snapshot
@@ -418,16 +430,20 @@ class MainActivity : ComponentActivity() {
             setPadding(24, 16, 24, 16)
         })
         AlertDialog.Builder(this)
-            .setTitle("Diagnostics (sanitized)")
+            .setTitle(if (sessions) "Session history" else "Recent diagnostics")
             .setView(scroll)
             .setPositiveButton("Copy logs") { _, _ ->
                 getSystemService(ClipboardManager::class.java)
                     .setPrimaryClip(ClipData.newPlainText("MiCamGo2RTC diagnostics", snapshot))
                 Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show()
             }
-            .setNeutralButton("Clear logs") { _, _ -> Diagnostics.clear() }
-            .setNegativeButton("Close", null)
-            .show()
+            .setNeutralButton("Clear") { _, _ ->
+                AlertDialog.Builder(this).setTitle(if (sessions) "Clear saved session history?" else "Clear recent logs?")
+                    .setMessage("Only the selected diagnostic record is removed, not your camera credentials.")
+                    .setPositiveButton("Clear") { _, _ -> if (sessions) Diagnostics.clearSessions() else Diagnostics.clear() }
+                    .setNegativeButton("Cancel", null).show()
+            }
+            .setNegativeButton("Close", null).show()
     }
 
     private fun hideFull() {

@@ -1,5 +1,4 @@
-• Reuse existing encrypted standard MISS camera credentials locally for up to seven days before renewal.
-• Preserve original credential age and track last successful connection; sanitized age/result diagnostics.
-• Stop repeated stale-key attempts across profiles; renew automatically only on explicit rejection, missing keys or retention limit, not ambiguous network errors.
-• Per-camera renewal countdowns, guard-aware scheduling and native notifications.
-• Keep all Xiaomi cloud protection intervals and Alpha17 UI/playback behavior.
+• Keep recent diagnostics and a separate 1,000-event session history across app restarts, with UTC dates and app version.
+• Log credential age in minutes, anonymous attempt number, failure stage and coarse error kind, without keys, addresses or raw responses.
+• Track manual/automatic/setup renewal requests and outcomes even with advanced logging off; copy or clear each record independently in Settings.
+• No change to session lifetime, cloud guard, playback or signing policy.

@@ -76,6 +76,7 @@ class EngineService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Diagnostics.initialize(noBackupFilesDir, BuildConfig.VERSION_NAME)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Camera engine", NotificationManager.IMPORTANCE_LOW)
         )
@@ -147,7 +148,7 @@ class EngineService : Service() {
                 Diagnostics.add("Engine supervisor failure: " + reason)
                 // Only the fixed allowlisted categories are emitted to logcat.
                 Log.w("HomeCam", "Engine supervisor failure: " + reason)
-                Log.i("HomeCam", Diagnostics.snapshot())
+                // History stays app-private; do not dump it into logcat.
             } finally {
                 terminateChild()
             }

@@ -635,7 +635,10 @@ async function prepareOne(session,manual=false,automatic=false){
         if(automatic){await getPrefs();if(!prefs.auto||!prefs.wifi)throw Error('Renewal requires your consent and validated Wi-Fi.');}
         if(!active||document.hidden)throw Error('Continue when the app is open.');
         session.stop();session.setStatus('Refreshing…',false,'Restoring local session');sessionToast('renewing');
+        const renewalMode=manual?'manual':automatic?'automatic':'setup';
+        event('Session renewal C'+session.number+' '+renewalMode+' requested');
         const r=await controlFetch('homecam/prepare',{src:session.card.hd},{method:'POST'});
+        event('Session renewal C'+session.number+' '+renewalMode+' '+(r.ok?'success':'failed'));
         event('API POST homecam/prepare '+r.status);
         if(!r.ok){if(r.status===423||r.status===429)sessionToast('paused');throw Error(cloudError(r)||'Session renewal unavailable');}
         sessionToast('renewed');

@@ -3,6 +3,10 @@ package xiaomi
 import (
     "errors"
     "fmt"
+    "io"
+    "net"
+    "sort"
+    "sync/atomic"
     "net/http"
     "net/netip"
     "net/url"
@@ -24,6 +28,7 @@ type preparedCamera struct {
 }
 
 var offlineMu sync.RWMutex
+var sessionAttempt atomic.Uint32
 const maxCameraSessions = 8
 const originalSessionLifetime = time.Hour
 const sessionLifetime = 7*24*time.Hour
@@ -213,13 +218,18 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
     }
     stale:=!c.validated&&now.Sub(c.issued)>=originalSessionLifetime
     if stale{c.checking=true;c.attemptedAt=now;offlineCache[key]=c}
+    slot:=sessionSlotLocked(key)
     offlineMu.Unlock()
-    bucket:=ageBucket(now.Sub(c.issued))
-    fmt.Printf("homecam_session %s attempt\n",bucket)
+    attempt:=sessionAttempt.Add(1)
+    age:=int(now.Sub(c.issued)/time.Minute);if age<0{age=0};if age>99999{age=99999}
+    fmt.Printf("homecam_session_detail C%d A%d age %d min attempt none none 0 ms\n",slot,attempt,age)
+    started:=time.Now()
     producer,err:=dial(raw)
     outcome:="unreachable"
     if err==nil{outcome="accepted"}else if errors.Is(err,miss.ErrHomeCamAuthRejected){outcome="rejected"}else if !stale{outcome="failed"}
-    fmt.Printf("homecam_session %s %s\n",bucket,outcome)
+    stage,kind:=sessionFailure(err)
+    elapsed:=time.Since(started).Milliseconds();if elapsed>99999999{elapsed=99999999}
+    fmt.Printf("homecam_session_detail C%d A%d age %d min %s %s %s %d ms\n",slot,attempt,age,outcome,stage,kind,elapsed)
     offlineMu.Lock()
     current,exists:=offlineCache[key]
     if exists&&current.source==c.source&&current.issued.Equal(c.issued)&&!current.rejected{
@@ -264,4 +274,32 @@ func apiHomeCamSessionRetry(w http.ResponseWriter,r *http.Request){
     u,err:=url.Parse(sources[0])
     if err!=nil||!localCamera(u)||!cameraStreamMatches(name,u){http.Error(w,"camera unavailable",404);return}
     w.WriteHeader(retryLocalSession(u,time.Now()))
+}
+
+ // Ordinal of cached identity, not a permanent ID. Never emit raw keys.
+func sessionSlotLocked(key string) int{
+    keys:=make([]string,0,len(offlineCache))
+    for k:=range offlineCache{keys=append(keys,k)}
+    sort.Strings(keys)
+    for i,k:=range keys{if k==key&&i<8{return i+1}}
+    return 0
+}
+func sessionFailure(err error)(string,string){
+    if err==nil{return "none","none"}
+    stage:="other"
+    for _,v:=range []struct{e error;s string}{
+        {miss.ErrHomeCamAuthRejected,"auth-rejected"},
+        {miss.ErrHomeCamAuthUnknown,"auth-unknown"},
+        {miss.ErrHomeCamAuthWrite,"auth-write"},
+        {miss.ErrHomeCamAuthRead,"auth-read"},
+        {miss.ErrHomeCamKeyMaterial,"key-material"},
+        {miss.ErrHomeCamTransport,"transport"},
+        {miss.ErrHomeCamMediaStart,"media-start"},
+        {miss.ErrHomeCamMediaProbe,"media-probe"},
+    }{if errors.Is(err,v.e){stage=v.s;break}}
+    var ne net.Error
+    if errors.As(err,&ne)&&ne.Timeout(){return stage,"timeout"}
+    if errors.Is(err,io.EOF)||errors.Is(err,io.ErrUnexpectedEOF){return stage,"eof"}
+    if errors.As(err,&ne){return stage,"network"}
+    return stage,"other"
 }

@@ -37,13 +37,34 @@ public class DiagnosticsTest {
         Diagnostics.engine("homecam_session 1-2d accepted");
         Diagnostics.engine("homecam_session 1-2d accepted privateToken");
         if(!Diagnostics.snapshot().contains("Session age 1-2d accepted")||Diagnostics.snapshot().contains("privateToken"))throw new AssertionError("Session diagnostic allowlist");
+        Diagnostics.engine("homecam_session_detail C2 A1 age 127 min unreachable auth-unknown other 120 ms");
+        Diagnostics.engine("homecam_session_detail C2 A1 age 127 min unreachable auth-unknown other 120 ms privateToken");
+        Diagnostics.frontend("Session renewal C2 manual requested");
+        if(!Diagnostics.sessionSnapshot().contains("age 127 min unreachable auth-unknown")||!Diagnostics.sessionSnapshot().contains("manual requested")||Diagnostics.sessionSnapshot().contains("privateToken"))throw new AssertionError("Session history allowlist");
         Diagnostics.setVerbose(false);
+        Diagnostics.engine("homecam_session_detail C2 A2 age 150 min accepted none none 50 ms");
+        if(!Diagnostics.sessionSnapshot().contains("age 150 min accepted")||Diagnostics.snapshot().contains("age 150 min accepted"))throw new AssertionError("History independent of verbose");
         Diagnostics.frontend("Playback C3 home start sd mse");
         if(Diagnostics.snapshot().contains("C3 home")) throw new AssertionError("Playback verbosity");
         for (int i=0;i<300;i++) Diagnostics.frontend("Video error 1");
         if(Diagnostics.snapshot().split("\n").length!=250) throw new AssertionError("Log capacity");
         Diagnostics.clear();
         if(!Diagnostics.snapshot().isEmpty()) throw new AssertionError("Clear failed");
-        System.out.println("PASS: diagnostic allowlist, secret exclusion, bounded buffer and clear");
+        try {
+            java.io.File dir=java.nio.file.Files.createTempDirectory("homecam-diagnostic-test").toFile();
+            java.io.File file=new java.io.File(dir,"history");
+            java.util.ArrayDeque<String> ring=new java.util.ArrayDeque<>();
+            for(int i=0;i<1100;i++)DiagnosticStore.append(ring,"safe "+i,1000);
+            DiagnosticStore.append(ring,"unsafe\nline",1000);
+            DiagnosticStore.write(file,new java.util.ArrayList<>(ring));
+            java.util.ArrayDeque<String> restored=DiagnosticStore.read(file,1000);
+            if(restored.size()!=1000||!"safe 100".equals(restored.peekFirst())||!"safe 1099".equals(restored.peekLast()))throw new AssertionError("Persisted ring");
+            DiagnosticStore.write(file,java.util.Collections.emptyList());
+            if(!DiagnosticStore.read(file,1000).isEmpty())throw new AssertionError("Persisted clear");
+            java.nio.file.Files.delete(file.toPath());java.nio.file.Files.delete(dir.toPath());
+        } catch(java.io.IOException e){throw new AssertionError(e);}
+        Diagnostics.clearSessions();
+        if(!Diagnostics.sessionSnapshot().isEmpty())throw new AssertionError("History clear");
+        System.out.println("PASS: diagnostic allowlist, secret exclusion, bounded buffer and persistent history");
     }
 }

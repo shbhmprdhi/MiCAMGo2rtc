@@ -1,7 +1,7 @@
 diff --git a/pkg/xiaomi/miss/client.go b/pkg/xiaomi/miss/client.go
 --- a/pkg/xiaomi/miss/client.go
 +++ b/pkg/xiaomi/miss/client.go
-@@ -1,338 +1,353 @@
+@@ -1,338 +1,360 @@
 -package miss
 -
 -import (
@@ -389,7 +389,7 @@ diff --git a/pkg/xiaomi/miss/client.go b/pkg/xiaomi/miss/client.go
 +	query := u.Query()
 +	key, err := crypto.CalcSharedKey(query.Get("device_public"), query.Get("client_private"))
 +	if err != nil {
-+		return nil, err
++		return nil, errors.Join(ErrHomeCamKeyMaterial,err)
 +	}
 +
 +	model := query.Get("model")
@@ -406,7 +406,7 @@ diff --git a/pkg/xiaomi/miss/client.go b/pkg/xiaomi/miss/client.go
 +	}
 +
 +	if err != nil {
-+		return nil, err
++		return nil, errors.Join(ErrHomeCamTransport,err)
 +	}
 +
 +	err = login(conn, query.Get("client_public"), query.Get("sign"))
@@ -449,6 +449,13 @@ diff --git a/pkg/xiaomi/miss/client.go b/pkg/xiaomi/miss/client.go
 +
 +// A definite authentication response, not a timeout or malformed packet.
 +var ErrHomeCamAuthRejected = errors.New("miss: local authentication rejected")
++var ErrHomeCamAuthUnknown = errors.New("miss: unrecognized authentication response")
++var ErrHomeCamAuthWrite = errors.New("miss: authentication write")
++var ErrHomeCamAuthRead = errors.New("miss: authentication read")
++var ErrHomeCamKeyMaterial = errors.New("miss: key material")
++var ErrHomeCamTransport = errors.New("miss: transport connection")
++var ErrHomeCamMediaStart = errors.New("miss: media start")
++var ErrHomeCamMediaProbe = errors.New("miss: media probe")
 +
 +func homecamAuthRejected(cmd uint32, data []byte) bool {
 +    if cmd!=cmdAuthRes{return false}
@@ -463,17 +470,17 @@ diff --git a/pkg/xiaomi/miss/client.go b/pkg/xiaomi/miss/client.go
 +func login(conn Conn, clientPublic, sign string) error {
 +	s := fmt.Sprintf(`{"public_key":"%s","sign":"%s","uuid":"","support_encrypt":0}`, clientPublic, sign)
 +	if err := conn.WriteCommand(cmdAuthReq, []byte(s)); err != nil {
-+		return err
++		return errors.Join(ErrHomeCamAuthWrite,err)
 +	}
 +
 +	cmd, data, err := conn.ReadCommand()
 +	if err != nil {
-+		return err
++		return errors.Join(ErrHomeCamAuthRead,err)
 +	}
 +
 +	if homecamAuthRejected(cmd,data){return ErrHomeCamAuthRejected}
 +	if !bytes.Contains(data, []byte(`"result":"success"`)) {
-+		return errors.New("miss: unrecognized authentication response")
++		return ErrHomeCamAuthUnknown
 +	}
 +
 +	return nil
