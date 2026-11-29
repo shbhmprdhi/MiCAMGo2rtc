@@ -257,7 +257,7 @@ class CameraSession {
         if(!protocolDebug||!this.player||!this.currentSource)return;
         const player=this.player,source=this.currentSource;
         let info={protocol:"unavailable",scope:"unknown",model:"unknown"};
-        try{const r=await api("homecam/protocol",{src:source});if(r.ok)info=await r.json();}catch{}
+        try{const r=await controlFetch("homecam/protocol",{src:source});if(r.ok)info=await r.json();}catch{}
         if(protocolDebug&&this.player===player&&this.currentSource===source)nativeCall("protocol-event",{camera:"C"+this.number,protocol:info.protocol,scope:info.scope,model:info.model}).catch(()=>{});
     }
     async sample(p,quality){
