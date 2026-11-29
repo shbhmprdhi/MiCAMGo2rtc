@@ -41,7 +41,7 @@ Targets are not measured results. Benchmark on the actual phone and cameras, inc
 
 ## 2. Architecture
 
-### Current implementation — v0.2.0-alpha07
+### Current implementation — v0.2.0-alpha08
 
 ~~~mermaid
 flowchart TD
@@ -58,7 +58,7 @@ flowchart TD
     Go -->|"Explicit guarded setup only"| Cloud["Xiaomi cloud"]
 ~~~
 
-Kotlin AndroidX Activity shows a native startup shell before the embedded engine is ready. The current live dashboard uses bundled HTML/JS as a compatibility player; it is not yet Compose or direct MediaCodec. Camera registry and preferences are persisted as app-owned encrypted configuration, with separate stable IDs and HD/SD profiles. The engine retains independent, bounded RAM-only prepared sessions (up to eight, one-hour expiration). Actual live performance and two physical cameras have not yet been validated.
+Kotlin AndroidX Activity shows a native startup shell before the embedded engine is ready. The current live dashboard uses bundled HTML/JS as a compatibility player; it is not yet Compose or direct MediaCodec. Camera registry and preferences are persisted as app-owned encrypted configuration, with separate stable IDs and HD/SD profiles. The engine retains independent, bounded prepared sessions (up to eight, one-hour expiration). Alpha08 stores the exact resolved local credential and expiry in the existing encrypted vault; restores only unexpired credentials matching registered identity/address; never extends validity on restore. No source URLs are returned by the camera-card API. Actual live performance and two physical cameras have not yet been validated.
 
 The dashboard automatically starts prepared cameras. Each has a frame watchdog and bounded reconnect/transport state. On backgrounding, playback pauses. Higher-quality probing tries MISS-compatible quality 3, existing HD, auto and SD, sequentially; it measures decoded dimensions and retains the best observed working profile, with fallback if a previously selected profile fails. Probe aliases are RAM-only and derive from a validated local identity. Legacy/special protocols are not forced to use the numeric profile. Probing can interrupt initial viewing; selection is currently retained only in the dashboard session. The current WebView remains until a native candidate is validated.
 
@@ -83,7 +83,7 @@ Evaluate direct MediaCodec with framed H.264/H.265 access units and private IPC,
 - Non-exported connectedDevice foreground service starts from a visible Activity; notification Stop, finish/task removal stop it. Non-sticky, bounded crash recovery (1/2/4/8 s plus jitter, five consecutive failures, reset after one minute stable). UI reattaches to a new engine generation; no silent cloud recovery.
 - Filesystem Unix sockets in app-private no-backup directory, mode 0600. Control is bounded HTTP/1.0 through LocalSocket. Origin- and main-frame-restricted WebKit message bridge; no insecure fallback. Short local request timeouts and separate cloud worker. Remaining TCP loopback serves only bundled player assets and registered media WebSocket with origin check; WebRTC loopback/no public STUN. This is not equivalent to app-private media IPC.
 - AES-256-GCM Keystore vault with random nonce and atomic writes. Legacy plaintext YAML is encrypted before unlinking (not forensic erase). Initial YAML travels over dedicated Unix vault channel; Go loads RAM before module init. Config updates require persistence ACK; channel failure stops child and restores last committed snapshot. Backup disabled; corrupt ciphertext or missing key fails closed. No plaintext YAML on normal startup.
-- Prepared connection credentials currently stay in Go RAM for one hour per camera; engine termination clears them. Do not claim automatic playback after process death. Investigate protocol-supported, time-limited encrypted reuse (explicit policy decision and threat review) versus opt-in warm service, with user-visible preparation as last resort.
+- Prepared connection credentials are now persisted in the existing Keystore-encrypted vault for their unchanged one-hour validity and restored only for matching local registered identities. Expired entries are not used; future work should prune them from storage. The user authorized foreground renewal during initial onboarding via a visible opt-in checkbox. Normal viewing uses cached sessions; expired sessions can renew once per dashboard generation on validated Wi-Fi, sequentially, with the mandatory guard and no retry after failure/security response. Manual restore remains for exceptional failures. No silent background cloud refresh. Real-camera validity across process restarts remains unverified.
 - LAN identity requires literal RFC1918 IPv4, no hostnames, port, path or fragment, valid Xiaomi account/region/device/model. Validate resolved identity, strip injected credentials, preserve CS2 peer checks and do not resolve/cloud-dial during playback.
 - Cloud login, discovery and prepare are explicit and serialized. Durable normal cooldown 20 s; ordinary failure/interrupted action 15 min; security/rate-limit response 24 h; verification challenge 5 min. Honor Retry-After/409/429/423. Never bypass account protection; account token invalidation and guard survive engine restart as designed.
 - Do not log account/device IDs, addresses, source URLs, private keys or raw Go output. Sanitized diagnostic categories, dimensions, protocol and timing only.
@@ -98,7 +98,7 @@ Evaluate direct MediaCodec with framed H.264/H.265 access units and private IPC,
 | Two-camera dashboard, autoplay when prepared, transport fallback | CI validated on emulator/synthetic tests |
 | Adaptive higher-resolution probe and fallback | Alpha03 CI passed; actual MJSXJ18CM resolution unverified |
 | Stable update signing and in-place upgrade regression | Alpha04 signed push passed same-certificate upgrade 7 → 14; alpha05 fixed fresh-install startup and restart tests; combined validation then hit CI-only debug uninstall cleanup; alpha06 makes cleanup conditional and adds the updater (CI pending) |
-| Session reuse/Instant View after process death | Pending |
+| Session reuse after process death / onboarding | Alpha08 implemented; CI and real-camera validation pending |
 | Native decoder, Compose, complete TCP removal | Pending |
 | Real-device benchmark, battery/lifecycle hardening and optional features | Pending |
 
@@ -164,3 +164,7 @@ For a new chat:
 > Continue MiCamGo2RTC development at https://github.com/shbhmprdhi/MiCAMGo2rtc. Read the README on the active branch, verify the actual PR/CI head, fix failures first, then implement the next P0 requirement. Preserve local playback, cloud protection, encrypted credentials, private IPC and established signing certificate. Keep the same repository and package, update the README's current status, test incremental commits and report real verification and blockers. Never invent physical-camera results.
 
 Maintain this README as the canonical requirements, architecture, security, build and handoff document. Update current facts rather than append duplicate historical sections. Git history retains detailed changes.
+
+### Alpha08 onboarding and dashboard
+
+After successful login, the app automatically waits the existing normal cooldown, discovers all compatible local cameras (up to the current eight-camera registry limit), registers them and prepares each sequentially with the normal cooldown between operations. No per-camera selection is required. The dashboard opens as soon as cameras are registered and each ready feed starts independently. Saved accounts and camera cards survive upgrades; normal opening does not show setup. Consent and selected region are stored in native non-secret preferences, not changing WebView origins. The reference screenshot drives the clean 16:9 card layout and separate Home/Cameras/Settings navigation; Gallery is deferred until it is functional. This is still the compatibility WebView, not Compose. Initial setup may take a minute due to required account safety cooldowns. Network/firmware/auth failures can still require a recovery action. Alpha07 [signed CI passed](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions/runs/46237333824) and published [testing release 17](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases/tag/homecam-build-17). Alpha08 validation pending.

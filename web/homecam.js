@@ -44,6 +44,9 @@ async function api(name,params={},options={}){
 }
 const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams(params),location.href);
 let active=true, cloudBusy=false, challengeType='verify', accountsLoaded=false, loadingAccounts=false;
+let prefs={region:"i2",auto:false,wifi:false}, firstLogin=true, page="home", renewalAttempted=false;
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);return prefs;}
 const sessions=new Map();
 
 class HomeVideo extends VideoRTC {
@@ -76,11 +79,11 @@ class CameraSession {
         const meta=el('div','meta'),row=el('div','row between');this.title=el('span','name',card.name);this.state=el('span','state','Connecting');
         this.state.setAttribute('role','status');row.append(this.title,this.state);
         this.stats=el('div','stats');const actions=el('div','actions');
-        this.prepare=el('button','primary','Enable local viewing');this.prepare.onclick=()=>prepareCamera(this);
+        this.prepare=el('button','primary','Restore connection');this.prepare.onclick=()=>prepareCamera(this);
         this.retry=el('button',null,'Retry');this.retry.onclick=()=>{this.resetPlan();this.recheck();};
         this.audio=el('button',null,'Unmute');this.audio.onclick=()=>this.toggleAudio();
         this.full=el('button',null,'Fullscreen');this.full.onclick=()=>this.fullscreen();
-        actions.append(this.prepare,this.retry,this.audio,this.full);meta.append(row,this.stats,actions);this.node.append(this.view,meta);
+        actions.append(this.prepare,this.retry,this.audio,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
         this.view.onclick=()=>this.fullscreen();this.prepare.hidden=this.retry.hidden=this.audio.hidden=this.full.hidden=true;
     }
     setStatus(text,live=false,overlay=text){
@@ -100,7 +103,7 @@ class CameraSession {
         if(this.player||this.timer)return;
         this.retry.hidden=true;
         this.prepare.hidden=this.card.ready;
-        if(!this.card.ready){this.setStatus('Setup needed',false,'Enable local viewing once online');return;}
+        if(!this.card.ready){this.setStatus('Connecting',false,'Waiting for local session');return;}
         const mode=this.plan.locked?(this.retryMode||this.plan.mode):this.plan.mode;
         const source=this.plan.source;
         if(!mode||!source){this.setStatus('Connection unavailable');this.retry.hidden=false;return;}
@@ -130,7 +133,7 @@ class CameraSession {
         if(!v.requestVideoFrameCallback&&v.currentTime!==this.lastMediaTime&&v.readyState>=2){this.lastMediaTime=v.currentTime;this.frame();}
         const quality=v.getVideoPlaybackQuality?.();
         if(this.first!==null){
-            this.stats.textContent=(v.videoWidth?v.videoWidth+'×'+v.videoHeight:'Video')+' · '+Math.round(this.first-this.started)+' ms first frame'+(quality?' · '+quality.droppedVideoFrames+' dropped':'');
+            this.stats.textContent=(v.videoWidth?v.videoWidth+'×'+v.videoHeight:'Video')+' · Local';
             if(!this.plan.locked&&!this.probeObserved&&v.videoWidth>0&&v.videoHeight>0&&performance.now()-this.first>=2000){
                 this.probeObserved=true;
                 const profile=this.plan.source.endsWith('_q3')?'3':this.plan.source.endsWith('_qauto')?'auto':this.plan.source.endsWith('_sd')?'sd':'hd';
@@ -204,87 +207,156 @@ function renderCards(cards){
         else session.update(card);
     }
     $('empty').hidden=safe.length>0;
-    $('emptyMessage').textContent='No cameras yet. Add your Xiaomi cameras once.';
+    $('emptyMessage').textContent='No cameras found yet. Sign in to sync your Xiaomi cameras.';
     $('add').hidden=false;$('reload').hidden=true;
-    $('connection').textContent=safe.length+' saved · LAN';
-    if(!safe.length)openSetup();
+    $('connection').textContent=safe.length+' cameras · Local';
+    $('nav').hidden=!safe.length;
+    $('devices').replaceChildren(...safe.map(card=>{
+        const row=el('div','deviceRow');row.append(el('strong',null,card.name),el('p','muted',card.model||'Xiaomi camera'));return row;
+    }));
+    if(!safe.length&&!accountsLoaded)openSetup();
 }
 let refreshing=false;
 async function refreshCards(){
     if(refreshing)return;refreshing=true;
-    try{renderCards(await(await api('homecam/cameras')).json());window.homecamReady=true;return true;}
+    try{renderCards(await(await api('homecam/cameras')).json());window.homecamReady=true;if(sessions.size)automaticRenewal();return true;}
     catch(e){$('connection').textContent='Unavailable';$('empty').hidden=false;$('emptyMessage').textContent=e.message;$('reload').hidden=false;return false;}
     finally{refreshing=false;}
 }
-async function prepareCamera(session){
-    if(cloudBusy){setupStatus('Another online action is in progress.');openSetup();return;}
-    cloudBusy=true;session.prepare.disabled=true;session.stop();session.setStatus('Preparing…');
-    try{
-        await api('homecam/prepare',{src:session.card.hd},{method:'POST'});
-        renderCards(await(await api('homecam/cameras')).json());
-    }catch(e){session.setStatus('Setup needed',false,e.message);session.prepare.hidden=false;setupStatus(e.message);}
-    finally{session.prepare.disabled=false;cloudBusy=false;}
+
+function showPage(next){
+    page=next;$('home').hidden=next!=='home';$('cameraList').hidden=next!=='cameras';$('setup').hidden=next!=='settings';
+    for(const [id,name] of [['navHome','home'],['navCameras','cameras'],['navSettings','settings']]) {
+        if(next===name)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');
+    }
+    $('intro').hidden=!firstLogin;$('setupTitle').hidden=firstLogin;$('advanced').hidden=firstLogin;
+    window.scrollTo(0,0);
 }
 async function refreshAccounts(){
-    if(loadingAccounts)return;loadingAccounts=true;
+    if(loadingAccounts)return [];loadingAccounts=true;
     try{
         const ids=await(await api('xiaomi')).json();
         $('accounts').replaceChildren(...ids.map((id,i)=>new Option('Saved account '+(i+1),id)));
         $('login').hidden=ids.length>0;$('signedIn').hidden=ids.length===0;$('discover').hidden=ids.length===0;accountsLoaded=true;
-    }catch(e){setupStatus(e.message);}
+        firstLogin=ids.length===0;
+        return ids;
+    }catch(e){setupStatus(e.message);return [];}
     finally{loadingAccounts=false;}
 }
-function openSetup(){
-    $('setup').open=true;
-    if(!accountsLoaded)refreshAccounts();
+async function openSetup(){
+    showPage('settings');
+    try{await getPrefs();$('region').value=prefs.region;$('auto').checked=firstLogin||prefs.auto;}catch{}
+    if(!accountsLoaded)await refreshAccounts();
+    $('intro').hidden=!firstLogin;$('setupTitle').hidden=firstLogin;$('advanced').hidden=firstLogin;
 }
-$('settings').onclick=()=>{if($('setup').open)$('setup').open=false;else{openSetup();$('setup').scrollIntoView({behavior:'smooth'});}};
-$('add').onclick=()=>{openSetup();$('setup').scrollIntoView({behavior:'smooth'});};
-$('setup').addEventListener('toggle',()=>{if($('setup').open&&!accountsLoaded)refreshAccounts();});
+$('settings').onclick=openSetup;
+$('navSettings').onclick=openSetup;
+$('navHome').onclick=()=>showPage('home');
+$('navCameras').onclick=()=>showPage('cameras');
+$('add').onclick=openSetup;
 $('reload').onclick=refreshCards;
 $('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
 $('verbose').onchange=()=>nativeCall('verbose',{enabled:$('verbose').checked}).catch(()=>{});
+$('region').onchange=()=>getPrefs(true).catch(()=>{});
+$('auto').onchange=()=>getPrefs(true).catch(()=>{});
 $('reauth').onclick=()=>{$('login').hidden=false;$('login').elements.username.focus();};
+
+// A successful cloud operation starts a mandatory 20-second guard cooldown.
+// Wait once, do not poll or retry after a server/guard error. Stop when backgrounded.
+async function normalWait(){
+    for(let i=21;i>0;i--){
+        if(!active||document.hidden)throw new Error('Continue when the app is open.');
+        setupStatus('Connecting cameras automatically… '+i+'s');
+        await sleep(1000);
+    }
+    if(!active||document.hidden)throw new Error('Continue when the app is open.');
+}
+async function prepareOne(session){
+    session.prepare.disabled=true;session.stop();session.setStatus('Connecting…',false,'Restoring local session');
+    try{
+        await api('homecam/prepare',{src:session.card.hd},{method:'POST'});
+        renderCards(await(await api('homecam/cameras')).json());
+    }catch(e){session.setStatus('Connection unavailable',false,e.message);session.prepare.hidden=false;throw e;}
+    finally{session.prepare.disabled=false;}
+}
+async function renewAll(waitFirst=false){
+    const pending=[...sessions.values()].filter(s=>!s.card.ready);
+    for(let i=0;i<pending.length;i++){
+        if(waitFirst||i>0)await normalWait();
+        if(!active||document.hidden)break;
+        await prepareOne(pending[i]);
+    }
+}
+async function automaticRenewal(){
+    if(renewalAttempted||cloudBusy||!active||document.hidden||![...sessions.values()].some(s=>!s.card.ready))return;
+    try{await getPrefs();}catch{return;}
+    if(!prefs.auto||!prefs.wifi)return;
+    renewalAttempted=true;cloudBusy=true;
+    try{await renewAll();}
+    catch(e){setupStatus(e.message);}
+    finally{cloudBusy=false;}
+}
+async function prepareCamera(session){
+    if(cloudBusy)return;
+    cloudBusy=true;
+    try{await prepareOne(session);}
+    catch(e){setupStatus(e.message);}
+    finally{cloudBusy=false;}
+}
+async function syncAll(waitFirst=false){
+    if(waitFirst)await normalWait();
+    if(!active||document.hidden)throw new Error('Continue when the app is open.');
+    const account=$('accounts').value;
+    if(!account)throw new Error('Sign in first.');
+    setupStatus('Finding your cameras…');
+    const data=await(await api('xiaomi',{id:account,region:$('region').value})).json();
+    let saved=0, skipped=0;
+    for(const camera of (data.sources||[]).slice(0,64)){
+        if(!active||document.hidden)break;
+        try{
+            const body=new URLSearchParams({source:camera.url,name:camera.name||'Camera'});
+            const r=await controlFetch('homecam/cameras',{},{method:'POST',body});
+            if(!r.ok){skipped++;continue;}
+            renderCards(await r.json());saved++;
+        }catch{skipped++;}
+    }
+    if(!saved&&!sessions.size)throw new Error('No compatible cameras with a local address found. Check region and Wi-Fi.');
+    firstLogin=false;$('nav').hidden=false;showPage('home');
+    setupStatus(saved+' cameras synced'+(skipped?' · '+skipped+' unavailable':''));
+    await renewAll(true);
+}
+async function syncRequested(){
+    if(cloudBusy)return;cloudBusy=true;
+    try{await getPrefs(true);if(!accountsLoaded)await refreshAccounts();await syncAll();}
+    catch(e){setupStatus(e.message);if(!sessions.size)showPage('settings');}
+    finally{cloudBusy=false;}
+}
+$('sync').onclick=syncRequested;
+$('discover').onsubmit=e=>{e.preventDefault();syncRequested();};
 async function auth(form){
     if(cloudBusy)return;cloudBusy=true;
     try{
-        setupStatus('Contacting Xiaomi…');
+        await getPrefs(true);
+        setupStatus('Signing in to Xiaomi…');
         const r=await controlFetch('xiaomi',{},{method:'POST',body:form});
         if(r.status===401){
             const data=await r.json();challengeType=data.captcha?'captcha':'verify';
             $('challenge').hidden=false;$('captcha').hidden=!data.captcha;
             if(data.captcha)$('captcha').src='data:image/jpeg;base64,'+data.captcha;
-            $('hint').textContent=data.captcha?'Enter CAPTCHA':'Enter verification code';setupStatus('Verification required');return;
+            $('hint').textContent=data.captcha?'Enter CAPTCHA':'Enter verification code';
+            $('challenge').querySelector('button').disabled=true;
+            try{await normalWait();}finally{$('challenge').querySelector('button').disabled=false;}
+            setupStatus('Verification required');return;
         }
         if(!r.ok)throw new Error(cloudError(r)||'Sign-in failed. Do not repeatedly retry.');
-        $('challenge').hidden=true;$('login').reset();await refreshAccounts();setupStatus('Signed in. Select your region and find cameras after the cooldown.');
-    }catch(e){setupStatus(e.message);}
+        $('challenge').hidden=true;$('login').reset();await refreshAccounts();firstLogin=false;
+        await syncAll(true);
+    }catch(e){setupStatus(e.message);if(!sessions.size)showPage('settings');}
     finally{cloudBusy=false;}
 }
 $('login').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams(new FormData(e.target));e.target.elements.password.value='';auth(data);};
 $('challenge').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams([[challengeType,$('code').value]]);$('code').value='';auth(data);};
-$('discover').onsubmit=async e=>{
-    e.preventDefault();if(cloudBusy)return;cloudBusy=true;$('devices').replaceChildren();setupStatus('Finding cameras…');
-    try{
-        const data=await(await api('xiaomi',Object.fromEntries(new FormData(e.target)))).json();
-        for(const camera of data.sources||[]){
-            const button=el('button',null,'Add '+String(camera.name||'Camera'));
-            button.onclick=async()=>{
-                if(cloudBusy)return;cloudBusy=true;button.disabled=true;
-                try{
-                    const body=new URLSearchParams({source:camera.url,name:camera.name||'Camera'});
-                    renderCards(await(await api('homecam/cameras',{},{method:'POST',body})).json());
-                    button.textContent='Added '+String(camera.name||'Camera');setupStatus('Camera saved. Add another or enable local viewing on its card.');
-                }catch(err){button.disabled=false;setupStatus(err.message);}
-                finally{cloudBusy=false;}
-            };
-            $('devices').append(button);
-        }
-        setupStatus('Choose the cameras you want to add.');
-    }catch(e){setupStatus(e.message);}
-    finally{cloudBusy=false;}
-};
 setInterval(()=>{for(const session of sessions.values())session.tick();},1000);
 function setActive(value){
     const next=!!value&&!document.hidden;

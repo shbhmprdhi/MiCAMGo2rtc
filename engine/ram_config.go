@@ -15,7 +15,7 @@ func InitHomeCamConfig(data []byte, persist func([]byte) error) error {
     if err := yaml.Unmarshal(data, &parsed); err != nil { return errors.New("invalid saved configuration") }
     // Only app-owned state is accepted, not listener or publishing overrides.
     for k := range parsed {
-        switch k { case "xiaomi", "streams", "preload", "env", "homecam": default: return errors.New("unsupported saved configuration") }
+        switch k { case "xiaomi", "streams", "preload", "env", "homecam", "homecam_sessions": default: return errors.New("unsupported saved configuration") }
     }
     homecamConfig = append([]byte(nil), data...)
     homecamPersist = persist
@@ -44,6 +44,19 @@ func SaveHomeCamCamera(id, name, hd, sd string) error {
     if err==nil {next,err=yaml.Patch(next,[]string{"homecam",id},name)}
     if err!=nil{return errors.New("camera registration failed")}
     if err=homecamPersist(next);err!=nil{return errors.New("encrypted configuration write failed")}
+    homecamConfig=next
+    return nil
+}
+
+// Session secrets are written only via the acknowledged Android Keystore vault.
+// No generic config API can write this section.
+func SaveHomeCamSession(id string, value any) error {
+    configMu.Lock()
+    defer configMu.Unlock()
+    if homecamPersist==nil || !IsHomeCamRegistrationStream("hc_"+id+"_hd") {return errors.New("invalid session")}
+    next,err:=yaml.Patch(homecamConfig,[]string{"homecam_sessions",id},value)
+    if err!=nil{return errors.New("session persistence failed")}
+    if err=homecamPersist(next);err!=nil{return errors.New("encrypted session write failed")}
     homecamConfig=next
     return nil
 }

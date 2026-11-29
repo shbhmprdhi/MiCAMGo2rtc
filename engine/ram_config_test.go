@@ -43,3 +43,14 @@ func TestHomeCamRAMConfigCameraRegistry(t *testing.T) {
     if err:=SaveHomeCamCamera(a,"Changed","xiaomi://e","xiaomi://f");err==nil{t.Fatal("write failure ignored")}
     if !bytes.Equal(saved,homecamConfig){t.Fatal("uncommitted state retained")}
 }
+
+func TestHomeCamRAMConfigSessionPersistence(t *testing.T) {
+    defer func(){homecamPersist=nil;homecamConfig=nil}()
+    var saved []byte
+    if err:=InitHomeCamConfig([]byte("# HomeCam\n"),func(b []byte)error{saved=append([]byte(nil),b...);return nil});err!=nil{t.Fatal(err)}
+    id:="0123456789abcdef0123456789abcdef"
+    if err:=SaveHomeCamSession(id,map[string]any{"source":"synthetic-session","expires":123});err!=nil{t.Fatal(err)}
+    if !bytes.Contains(saved,[]byte("synthetic-session")){t.Fatal("session not acknowledged")}
+    if err:=InitHomeCamConfig(saved,func([]byte)error{return nil});err!=nil{t.Fatal("saved session config rejected")}
+    if err:=PatchConfig([]string{"homecam_sessions",id},"injected");err==nil{t.Fatal("generic write allowed")}
+}

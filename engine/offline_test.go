@@ -47,3 +47,27 @@ func TestHomeCamOfflineIndependentSessions(t *testing.T) {
     if _,err:=offlineSource(a);err==nil{t.Fatal("expired camera accepted")}
     if _,err:=offlineSource(b);err!=nil{t.Fatal("other camera session lost")}
 }
+
+func TestHomeCamOfflineRestore(t *testing.T) {
+    offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()
+    defer func(){offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()}()
+    u,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=hd")
+    id:=cameraID(u);now:=time.Now()
+    var saved savedSession
+    err:=prepareOfflinePersist(u,func(v *url.URL)(string,error){
+        q:=v.Query();q.Set("client_private","synthetic");v.RawQuery=q.Encode();return v.String(),nil
+    },func(key string,s savedSession)error{if key!=id{t.Fatal("wrong identity")};saved=s;return nil})
+    if err!=nil{t.Fatal(err)}
+    offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()
+    registered:=map[string][]string{"hc_"+id+"_hd":{u.String()}}
+    restoreOfflineSessions(map[string]savedSession{id:saved},registered,now)
+    if got,e:=offlineSource(u);e!=nil||!strings.Contains(got,"synthetic"){t.Fatal("restore failed")}
+    offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()
+    saved.Expires=now.Add(-time.Minute).Unix()
+    restoreOfflineSessions(map[string]savedSession{id:saved},registered,now)
+    if _,e:=offlineSource(u);e==nil{t.Fatal("expired session restored")}
+    saved.Expires=now.Add(10*time.Minute).Unix()
+    saved.Source=strings.Replace(saved.Source,"192.168.1.9","192.168.1.8",1)
+    restoreOfflineSessions(map[string]savedSession{id:saved},registered,now)
+    if _,e:=offlineSource(u);e==nil{t.Fatal("cross-address session restored")}
+}

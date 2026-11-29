@@ -180,7 +180,7 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         val pageRoot = checkNotNull(root)
-        val controlBridge = ControlBridge(player, pageRoot, control, ::showDiagnostics) { updater.check(true) }
+        val controlBridge = ControlBridge(player, pageRoot, control, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences)
         if (!controlBridge.install()) {
             releaseWeb()
             loading("Update Android System WebView to use secure local control.")
@@ -281,6 +281,21 @@ class MainActivity : ComponentActivity() {
                 view.postDelayed({ checkUiReady(view, attempt + 1) }, 500)
             } else Log.w("HomeCam", "Web interface readiness timeout")
         }
+    }
+
+    // Region and consent only; account tokens and camera secrets remain in the vault.
+    private fun onboardingPreferences(request: org.json.JSONObject): org.json.JSONObject {
+        val prefs = getSharedPreferences("onboarding", MODE_PRIVATE)
+        val region = request.optString("region")
+        if (request.optBoolean("save") && region in setOf("i2","cn","sg","de","us","ru")) {
+            prefs.edit().putString("region", region).putBoolean("auto", request.optBoolean("auto")).apply()
+        }
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val caps = manager.getNetworkCapabilities(manager.activeNetwork)
+        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return org.json.JSONObject().put("region", prefs.getString("region", "i2"))
+            .put("auto", prefs.getBoolean("auto", false)).put("wifi", wifi)
     }
 
     private fun networkType(): String = try {

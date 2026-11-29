@@ -18,7 +18,8 @@ internal class ControlBridge(
     private val root: String,
     private val control: EngineControl,
     private val diagnostics: () -> Unit,
-    private val updates: () -> Unit
+    private val updates: () -> Unit,
+    private val onboarding: (JSONObject) -> JSONObject
 ) {
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
     private val main = Handler(Looper.getMainLooper())
@@ -51,6 +52,10 @@ internal class ControlBridge(
                 "diagnostics" -> {
                     diagnostics()
                     send(reply, id, EngineControl.Reply(200, "", null))
+                }
+                "onboarding" -> {
+                    val value = onboarding(obj)
+                    send(reply, id, EngineControl.Reply(200, value.toString(), null))
                 }
                 "updates" -> {
                     updates()

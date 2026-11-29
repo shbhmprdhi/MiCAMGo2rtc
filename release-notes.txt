@@ -1,4 +1,5 @@
-• Renamed the app to MiCamGo2RTC (existing package, credentials and signing identity preserved).
-• GitHub testing-channel updates with signed direct APK downloads and version checks.
-• Improved CI efficiency: superseded builds canceled, short-lived build artifacts, tested releases only.
-• Independent camera quality fallback and improved startup recovery.
+• One-time Xiaomi sign-in, automatic camera discovery and registration.
+• Encrypted, time-limited camera session restoration across app restarts and signed updates.
+• Optional foreground Wi-Fi renewal for expired sessions, respecting account cooldowns.
+• Clean home dashboard, live camera cards and separate Cameras/Settings navigation.
+• Existing signing identity, account data and GitHub updater preserved.

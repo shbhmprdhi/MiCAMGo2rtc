@@ -8,6 +8,7 @@ import (
     "sort"
     "strings"
     "sync"
+    "time"
     "unicode/utf8"
 
     "github.com/AlexxIT/go2rtc/internal/api"
@@ -29,9 +30,13 @@ var registryMu sync.Mutex
 var cameraNames = map[string]string{}
 
 func InitHomeCamRegistry() {
-    var cfg struct { Names map[string]string `yaml:"homecam"` }
+    var cfg struct {
+        Names map[string]string `yaml:"homecam"`
+        Sessions map[string]savedSession `yaml:"homecam_sessions"`
+    }
     app.LoadConfig(&cfg)
     if cfg.Names!=nil {cameraNames=cfg.Names}
+    restoreOfflineSessions(cfg.Sessions,streams.GetAllSources(),time.Now())
     api.HandleFunc("api/homecam/cameras", apiHomeCamCameras)
 }
 

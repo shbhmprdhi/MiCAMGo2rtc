@@ -20,6 +20,12 @@ type preparedCamera struct {
 
 var offlineMu sync.RWMutex
 const maxCameraSessions = 8
+const sessionLifetime = time.Hour
+
+type savedSession struct {
+    Source string `yaml:"source"`
+    Expires int64 `yaml:"expires"`
+}
 var offlineCache = map[string]preparedCamera{}
 var errOffline = errors.New("offline credentials not prepared; use Prepare while online")
 
@@ -58,6 +64,10 @@ func offlineSource(u *url.URL) (string,error) {
 }
 
 func prepareOffline(u *url.URL, resolver func(*url.URL)(string,error)) error {
+    return prepareOfflinePersist(u,resolver,nil)
+}
+
+func prepareOfflinePersist(u *url.URL, resolver func(*url.URL)(string,error), persist func(string,savedSession)error) error {
     if !localCamera(u) { return errors.New("local camera required") }
     key := offlineKey(u)
     // Only send original camera identity to cloud; do not trust injected credential parameters.
@@ -75,7 +85,11 @@ func prepareOffline(u *url.URL, resolver func(*url.URL)(string,error)) error {
         offlineMu.Unlock()
         return errors.New("camera session limit reached")
     }
-    offlineCache[key]=preparedCamera{source:raw,expires:now.Add(time.Hour)}
+    expires:=now.Add(sessionLifetime)
+    if persist!=nil {
+        if err=persist(cameraID(u),savedSession{Source:raw,Expires:expires.Unix()});err!=nil {offlineMu.Unlock();return err}
+    }
+    offlineCache[key]=preparedCamera{source:raw,expires:expires}
     offlineMu.Unlock()
     return nil
 }
@@ -95,7 +109,7 @@ func apiPrepareOffline(w http.ResponseWriter,r *http.Request) {
         api.ResponseJSON(w,map[string]bool{"ready":err==nil})
     case http.MethodPost:
         log.Info().Msg("homecam_cloud_begin")
-        if err=prepareOffline(u,getCameraURL);err!=nil {
+        if err=prepareOfflinePersist(u,getCameraURL,func(id string,s savedSession)error{return app.SaveHomeCamSession(id,s)});err!=nil {
             log.Info().Msg("homecam_cloud_failed")
             http.Error(w,err.Error(),502);return
         }
@@ -103,5 +117,23 @@ func apiPrepareOffline(w http.ResponseWriter,r *http.Request) {
         api.ResponseJSON(w,map[string]bool{"ready":true})
     default:
         http.Error(w,"method not allowed",405)
+    }
+}
+
+// Restore only unexpired sessions for exact registered identities. No cloud call,
+// no extension of lifetime, no raw source returned to the frontend.
+func restoreOfflineSessions(saved map[string]savedSession, registered map[string][]string, now time.Time) {
+    offlineMu.Lock()
+    defer offlineMu.Unlock()
+    for name,sources:=range registered {
+        if len(offlineCache)>=maxCameraSessions {break}
+        if !app.IsHomeCamRegistrationStream(name)||len(sources)!=1{continue}
+        u,e:=url.Parse(sources[0]);if e!=nil||!localCamera(u)||!cameraStreamMatches(name,u){continue}
+        entry,ok:=saved[cameraID(u)];if !ok{continue}
+        expires:=time.Unix(entry.Expires,0)
+        if !expires.After(now)||expires.After(now.Add(sessionLifetime)){continue}
+        resolved,e:=url.Parse(entry.Source)
+        if e!=nil||!localCamera(resolved)||offlineKey(resolved)!=offlineKey(u){continue}
+        offlineCache[offlineKey(u)]=preparedCamera{source:entry.Source,expires:expires}
     }
 }
