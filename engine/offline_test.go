@@ -2,6 +2,9 @@ package xiaomi
 
 import (
     "net/url"
+    "errors"
+    "github.com/AlexxIT/go2rtc/pkg/core"
+    "github.com/AlexxIT/go2rtc/pkg/xiaomi/miss"
     "strings"
     "testing"
     "time"
@@ -70,4 +73,41 @@ func TestHomeCamOfflineRestore(t *testing.T) {
     saved.Source=strings.Replace(saved.Source,"192.168.1.9","192.168.1.8",1)
     restoreOfflineSessions(map[string]savedSession{id:saved},registered,now)
     if _,e:=offlineSource(u);e==nil{t.Fatal("cross-address session restored")}
+}
+
+func TestHomeCamOfflineStaleReuse(t *testing.T){
+    offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()
+    defer func(){offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()}()
+    u,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=sd")
+    id:=cameraID(u);now:=time.Now().Truncate(time.Second)
+    v,_:=url.Parse(offlineKey(u));q:=v.Query();q.Set("vendor","cs2");q.Set("client_private","synthetic");v.RawQuery=q.Encode()
+    issued:=now.Add(-26*time.Hour)
+    old:=savedSession{Source:v.String(),Expires:issued.Add(time.Hour).Unix()}
+    registered:=map[string][]string{"hc_"+id+"_hd":{u.String()}}
+    restoreOfflineSessions(map[string]savedSession{id:old},registered,now)
+    raw,err:=offlineSource(u);if err!=nil{t.Fatal("old record not restored")}
+    calls:=0;writes:=0
+    network:=func(string)(core.Producer,error){calls++;return nil,errors.New("timeout")}
+    persist:=func(key string,value any)error{if key!=id{t.Fatal("wrong identity")};writes++;return nil}
+    if _,err=dialCached(u,raw,network,persist);err==nil{t.Fatal("network failure hidden")}
+    if localSessionStatus(u,now)!="unreachable"||writes!=0{t.Fatal("network failure invalidated credentials")}
+    if _,err=dialCached(u,raw,network,persist);err==nil||calls!=1{t.Fatal("stale fallback redial")}
+    if retryLocalSession(u,now)!=429{t.Fatal("retry not throttled")}
+    if retryLocalSession(u,now.Add(time.Minute))!=204{t.Fatal("explicit local retry unavailable")}
+    var accepted savedSession
+    success:=func(string)(core.Producer,error){calls++;return nil,nil}
+    if _,err=dialCached(u,raw,success,func(_ string,value any)error{accepted=value.(savedSession);return nil});err!=nil{t.Fatal(err)}
+    if accepted.Issued!=issued.Unix()||accepted.Expires!=issued.Add(sessionLifetime).Unix()||accepted.LastAccepted<now.Unix(){t.Fatal("age reset or no success timestamp")}
+    if localSessionStatus(u,now)!="ready"{t.Fatal("accepted stale not ready")}
+    if _,err=dialCached(u,raw,success,persist);err!=nil{t.Fatal("accepted stale reconnect blocked")}
+    reject:=func(string)(core.Producer,error){calls++;return nil,miss.ErrHomeCamAuthRejected}
+    if _,err=dialCached(u,raw,reject,func(_ string,value any)error{if value!=nil{t.Fatal("rejected material persisted")};writes++;return nil});!errors.Is(err,miss.ErrHomeCamAuthRejected){t.Fatal("auth rejection lost")}
+    if localSessionStatus(u,now)!="rejected"||writes!=1{t.Fatal("rejection not invalidated")}
+    if _,err=offlineSource(u);err==nil{t.Fatal("rejected source accessible")}
+    if _,err=dialCached(u,raw,success,persist);err==nil||calls!=4{t.Fatal("rejected credential retried")}
+    if _,ok:=decodeSavedSession(old,u,issued.Add(sessionLifetime));ok{t.Fatal("hard retention bypass")}
+    future:=old;future.Expires=now.Add(2*time.Hour).Unix()
+    if _,ok:=decodeSavedSession(future,u,now);ok{t.Fatal("future issuance accepted")}
+    wrong,_:=url.Parse("xiaomi://123:i2@192.168.1.8?did=one&model=test.camera.one")
+    if _,ok:=decodeSavedSession(old,wrong,now);ok{t.Fatal("identity mismatch")}
 }

@@ -20,6 +20,7 @@ func TestHomeCamMediaOnly(t *testing.T) {
         {"GET", "/private/api/homecam/cameras", "", 404},
         {"GET", "/private/api/homecam/native?src=homecam_hd", "", 404},
         {"POST", "/private/api/homecam/warm?src=homecam_hd", "", 404},
+        {"POST", "/private/api/homecam/session-retry?src=homecam_hd", "", 404},
         {"POST", "/private/api/homecam/motor?src=homecam_hd&direction=left", "http://127.0.0.1:1234", 404},
         {"GET", "/private/api/homecam/motor?src=homecam_hd&direction=left", "", 404},
         {"GET", "/private/api/homecam/motor?src=homecam_hd", "http://127.0.0.1:1234", 404},

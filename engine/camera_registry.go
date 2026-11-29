@@ -23,6 +23,7 @@ type cameraCard struct {
     HD string `json:"hd"`
     SD string `json:"sd"`
     Ready bool `json:"ready"`
+    SessionState string `json:"sessionState"`
     Candidates []string `json:"candidates"`
     MotorCandidate bool `json:"motorCandidate"`
 }
@@ -39,10 +40,9 @@ func InitHomeCamRegistry() {
     if cfg.Names!=nil {cameraNames=cfg.Names}
     now:=time.Now()
     restoreOfflineSessions(cfg.Sessions,streams.GetAllSources(),now)
-    // Drop expired entries at startup via the same acknowledged vault channel.
-    // Invalid or unrecognized IDs are never restored.
+    // Prune malformed or over-retention records, not simply one-hour-old keys.
     for id,entry:=range cfg.Sessions {
-        if entry.Expires<=now.Unix()&&app.IsHomeCamRegistrationStream("hc_"+id+"_hd") {
+        if _,ok:=decodeSavedSession(entry,nil,now);!ok&&app.IsHomeCamRegistrationStream("hc_"+id+"_hd") {
             if err:=app.SaveHomeCamSession(id,nil);err!=nil {log.Warn().Msg("homecam expired session cleanup failed")}
         }
     }
@@ -50,6 +50,7 @@ func InitHomeCamRegistry() {
     api.HandleFunc("api/homecam/motor", apiHomeCamMotor)
     api.HandleFunc("api/homecam/warm", apiHomeCamWarm)
     api.HandleFunc("api/homecam/native", apiHomeCamNative)
+    api.HandleFunc("api/homecam/session-retry", apiHomeCamSessionRetry)
 }
 
 // Identity does not include the mutable LAN address or selected stream quality.
@@ -123,7 +124,7 @@ func registeredCameraCards() []cameraCard {
             if source,ok:=variants[auto];ok&&ensureQualityVariant(auto,source){candidates=append(candidates,auto)}
             if sd!=""{candidates=append(candidates,sd)}
         }
-        cards=append(cards,cameraCard{ID:id,Name:name,Model:u.Query().Get("model"),HD:hd,SD:sd,Ready:err==nil,Candidates:candidates,MotorCandidate:motorCandidate})
+        cards=append(cards,cameraCard{ID:id,Name:name,Model:u.Query().Get("model"),HD:hd,SD:sd,Ready:err==nil,SessionState:localSessionStatus(u,time.Now()),Candidates:candidates,MotorCandidate:motorCandidate})
         ids[id]=true
     }
     keys:=make([]string,0,len(all))

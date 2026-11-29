@@ -21,7 +21,7 @@ diff --git a/internal/xiaomi/xiaomi.go b/internal/xiaomi/xiaomi.go
 -		return xiaomi.Dial(rawURL)
 +		log.Info().Msg("homecam_offline_cache_hit")
 +		log.Info().Msg("homecam_camera_begin")
-+		producer, err := xiaomi.Dial(rawURL)
++		producer, err := dialOffline(u, rawURL, xiaomi.Dial)
 +		if err != nil {
 +			log.Info().Msg("homecam_camera_failed")
 +		} else {

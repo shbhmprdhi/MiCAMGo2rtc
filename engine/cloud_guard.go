@@ -130,3 +130,15 @@ func guardedPrepare(w http.ResponseWriter,r *http.Request) {
     if r.Method==http.MethodPost {protection.run(w,r,"prepare",apiPrepareOffline);return}
     http.Error(w,"method not allowed",405)
 }
+
+
+// Read-only status; does not reset cooldown or initiate a cloud request.
+func(g *cloudGuard) remaining()(seconds int,security,busy bool){
+    if !g.mu.TryLock(){return 0,false,true}
+    defer g.mu.Unlock()
+    state,err:=g.read()
+    if err!=nil{return int(securityCooldown/time.Second),true,false}
+    if g.challenge!=""&&time.Now().Before(g.challengeUntil){return 0,false,true}
+    if left:=time.Until(state.Until);left>0{return int(left/time.Second)+1,state.Security,false}
+    return 0,false,false
+}

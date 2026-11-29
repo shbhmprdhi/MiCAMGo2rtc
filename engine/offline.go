@@ -2,6 +2,7 @@ package xiaomi
 
 import (
     "errors"
+    "fmt"
     "net/http"
     "net/netip"
     "net/url"
@@ -11,20 +12,28 @@ import (
     "github.com/AlexxIT/go2rtc/internal/api"
     "github.com/AlexxIT/go2rtc/internal/app"
     "github.com/AlexxIT/go2rtc/internal/streams"
+    "github.com/AlexxIT/go2rtc/pkg/core"
+    "github.com/AlexxIT/go2rtc/pkg/xiaomi/miss"
 )
 
 type preparedCamera struct {
     source string
-    expires time.Time
+    issued, expires, lastAccepted time.Time
+    attemptedAt time.Time
+    checking, validated, blocked, rejected bool
 }
 
 var offlineMu sync.RWMutex
 const maxCameraSessions = 8
-const sessionLifetime = time.Hour
+const originalSessionLifetime = time.Hour
+const sessionLifetime = 7*24*time.Hour
+const localRetryInterval = 20*time.Second
 
 type savedSession struct {
     Source string `yaml:"source"`
     Expires int64 `yaml:"expires"`
+    Issued int64 `yaml:"issued,omitempty"`
+    LastAccepted int64 `yaml:"last_accepted,omitempty"`
 }
 var offlineCache = map[string]preparedCamera{}
 var errOffline = errors.New("offline credentials not prepared; use Prepare while online")
@@ -51,7 +60,11 @@ func offlineSource(u *url.URL) (string,error) {
     offlineMu.RLock()
     cached, ok := offlineCache[offlineKey(u)]
     offlineMu.RUnlock()
-    if !ok || time.Now().After(cached.expires) { return "", errOffline }
+    if !ok || !time.Now().Before(cached.expires) || cached.blocked || cached.rejected { return "", errOffline }
+    return resolvedSource(u,cached)
+}
+
+func resolvedSource(u *url.URL,cached preparedCamera)(string,error){
     resolved, err := url.Parse(cached.source)
     if err != nil || !localCamera(resolved) || offlineKey(resolved)!=offlineKey(u) { return "", errOffline }
     q := resolved.Query()
@@ -78,18 +91,19 @@ func prepareOfflinePersist(u *url.URL, resolver func(*url.URL)(string,error), pe
     resolved,err := url.Parse(raw)
     if err != nil || !localCamera(resolved) || offlineKey(resolved)!=key { return errOffline }
     offlineMu.Lock()
-    // Keep independent, bounded, RAM-only sessions; refreshing one never evicts another.
-    now:=time.Now()
+    // Keep independent, bounded encrypted sessions; refreshing one never evicts another.
+    now:=time.Now().Truncate(time.Second)
     for k,v:=range offlineCache { if !now.Before(v.expires) { delete(offlineCache,k) } }
     if _,exists:=offlineCache[key]; !exists && len(offlineCache)>=maxCameraSessions {
         offlineMu.Unlock()
         return errors.New("camera session limit reached")
     }
-    expires:=now.Add(sessionLifetime)
+    expires:=now.Add(retentionFor(resolved))
+    entry:=preparedCamera{source:raw,issued:now,expires:expires}
     if persist!=nil {
-        if err=persist(cameraID(u),savedSession{Source:raw,Expires:expires.Unix()});err!=nil {offlineMu.Unlock();return err}
+        if err=persist(cameraID(u),entry.saved());err!=nil {offlineMu.Unlock();return err}
     }
-    offlineCache[key]=preparedCamera{source:raw,expires:expires}
+    offlineCache[key]=entry
     offlineMu.Unlock()
     return nil
 }
@@ -105,8 +119,9 @@ func apiPrepareOffline(w http.ResponseWriter,r *http.Request) {
     if err!=nil || !localCamera(u) || !cameraStreamMatches(name,u) { http.Error(w,"local camera required",400);return }
     switch r.Method {
     case http.MethodGet:
-        _,err=offlineSource(u)
-        api.ResponseJSON(w,map[string]bool{"ready":err==nil})
+        status:=localSessionStatus(u,time.Now())
+        wait,security,busy:=protection.remaining()
+        api.ResponseJSON(w,map[string]any{"ready":status=="ready"||status=="checking","sessionState":status,"retryAfter":wait,"security":security,"busy":busy})
     case http.MethodPost:
         log.Info().Msg("homecam_cloud_begin")
         if err=prepareOfflinePersist(u,getCameraURL,func(id string,s savedSession)error{return app.SaveHomeCamSession(id,s)});err!=nil {
@@ -120,8 +135,8 @@ func apiPrepareOffline(w http.ResponseWriter,r *http.Request) {
     }
 }
 
-// Restore only unexpired sessions for exact registered identities. No cloud call,
-// no extension of lifetime, no raw source returned to the frontend.
+// Restore retained sessions only for exact registered identities. A legacy
+// one-hour record has its original issue time inferred, never reset to now.
 func restoreOfflineSessions(saved map[string]savedSession, registered map[string][]string, now time.Time) {
     offlineMu.Lock()
     defer offlineMu.Unlock()
@@ -130,10 +145,123 @@ func restoreOfflineSessions(saved map[string]savedSession, registered map[string
         if !app.IsHomeCamRegistrationStream(name)||len(sources)!=1{continue}
         u,e:=url.Parse(sources[0]);if e!=nil||!localCamera(u)||!cameraStreamMatches(name,u){continue}
         entry,ok:=saved[cameraID(u)];if !ok{continue}
-        expires:=time.Unix(entry.Expires,0)
-        if !expires.After(now)||expires.After(now.Add(sessionLifetime)){continue}
-        resolved,e:=url.Parse(entry.Source)
-        if e!=nil||!localCamera(resolved)||offlineKey(resolved)!=offlineKey(u){continue}
-        offlineCache[offlineKey(u)]=preparedCamera{source:entry.Source,expires:expires}
+        restored,ok:=decodeSavedSession(entry,u,now)
+        if !ok{continue}
+        offlineCache[offlineKey(u)]=restored
     }
+}
+
+
+// Extend only standard local MISS credentials, not legacy/unknown protocols.
+func retentionFor(u *url.URL) time.Duration {
+    switch u.Query().Get("vendor"){case "cs2","tutk":
+        switch u.Query().Get("model"){case "isa.camera.df3","isa.camera.isc5c1":return originalSessionLifetime}
+        return sessionLifetime
+    }
+    return originalSessionLifetime
+}
+func (c preparedCamera) saved() savedSession {
+    v:=savedSession{Source:c.source,Issued:c.issued.Unix(),Expires:c.expires.Unix()}
+    if !c.lastAccepted.IsZero(){v.LastAccepted=c.lastAccepted.Unix()}
+    return v
+}
+func decodeSavedSession(entry savedSession,u *url.URL,now time.Time)(preparedCamera,bool){
+    resolved,err:=url.Parse(entry.Source)
+    if err!=nil||!localCamera(resolved)||(u!=nil&&offlineKey(resolved)!=offlineKey(u)){return preparedCamera{},false}
+    issued:=time.Unix(entry.Issued,0)
+    if entry.Issued==0 {
+        if entry.Expires<=0{return preparedCamera{},false}
+        issued=time.Unix(entry.Expires,0).Add(-originalSessionLifetime)
+    }
+    if issued.Unix()<=0||issued.After(now){return preparedCamera{},false}
+    expires:=issued.Add(retentionFor(resolved))
+    if entry.Issued!=0&&entry.Expires!=expires.Unix(){return preparedCamera{},false}
+    if !expires.After(now){return preparedCamera{},false}
+    c:=preparedCamera{source:entry.Source,issued:issued,expires:expires}
+    if entry.LastAccepted>=issued.Unix()&&entry.LastAccepted<=now.Unix(){c.lastAccepted=time.Unix(entry.LastAccepted,0)}
+    return c,true
+}
+func localSessionStatus(u *url.URL,now time.Time) string{
+    offlineMu.RLock();defer offlineMu.RUnlock()
+    c,ok:=offlineCache[offlineKey(u)]
+    if !ok{return "missing"}
+    if c.rejected{return "rejected"}
+    if !now.Before(c.expires){return "expired"}
+    if c.blocked{return "unreachable"}
+    if c.checking{return "checking"}
+    return "ready"
+}
+func ageBucket(age time.Duration) string{
+    switch {case age<0:return "unknown";case age<time.Hour:return "0-1h";case age<6*time.Hour:return "1-6h";case age<12*time.Hour:return "6-12h";case age<24*time.Hour:return "12-24h";case age<48*time.Hour:return "1-2d";default:return "2-7d"}
+}
+type sessionDial func(string)(core.Producer,error)
+type sessionPersist func(string,any)error
+func dialOffline(u *url.URL,raw string,dial sessionDial)(core.Producer,error){
+    return dialCached(u,raw,dial,app.SaveHomeCamSession)
+}
+
+// Single stale validation across aliases in this engine generation. After
+// acceptance, ordinary reconnects are allowed; never renew on unknown errors.
+func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(core.Producer,error){
+    if !localCamera(u){return nil,errOffline}
+    key:=offlineKey(u);now:=time.Now()
+    offlineMu.Lock()
+    c,ok:=offlineCache[key]
+    expected,err:=resolvedSource(u,c)
+    if !ok||err!=nil||expected!=raw||!now.Before(c.expires)||c.rejected||c.blocked||c.checking{
+        offlineMu.Unlock();return nil,errOffline
+    }
+    stale:=!c.validated&&now.Sub(c.issued)>=originalSessionLifetime
+    if stale{c.checking=true;c.attemptedAt=now;offlineCache[key]=c}
+    offlineMu.Unlock()
+    bucket:=ageBucket(now.Sub(c.issued))
+    fmt.Printf("homecam_session %s attempt\n",bucket)
+    producer,err:=dial(raw)
+    outcome:="unreachable"
+    if err==nil{outcome="accepted"}else if errors.Is(err,miss.ErrHomeCamAuthRejected){outcome="rejected"}else if !stale{outcome="failed"}
+    fmt.Printf("homecam_session %s %s\n",bucket,outcome)
+    offlineMu.Lock()
+    current,exists:=offlineCache[key]
+    if exists&&current.source==c.source&&current.issued.Equal(c.issued)&&!current.rejected{
+        current.checking=false
+        switch outcome{
+        case "rejected":
+            current.rejected=true;current.blocked=true
+            if persist!=nil{if e:=persist(cameraID(u),nil);e!=nil{log.Warn().Msg("homecam session invalidation persistence failed")}}
+            current.source=""
+        case "accepted":
+            current.validated=true;current.blocked=false
+            accepted:=time.Now().Truncate(time.Second)
+            if current.lastAccepted.IsZero()||accepted.Sub(current.lastAccepted)>=time.Hour{
+                current.lastAccepted=accepted
+                if persist!=nil{if e:=persist(cameraID(u),current.saved());e!=nil{log.Warn().Msg("homecam session observation persistence failed")}}
+            }
+        case "unreachable":
+            current.blocked=true
+        }
+        offlineCache[key]=current
+    }
+    offlineMu.Unlock()
+    if outcome=="rejected"{return nil,miss.ErrHomeCamAuthRejected}
+    return producer,err
+}
+
+func retryLocalSession(u *url.URL,now time.Time) int{
+    offlineMu.Lock();defer offlineMu.Unlock()
+    key:=offlineKey(u);c,ok:=offlineCache[key]
+    if !ok||c.rejected||!now.Before(c.expires)||!c.blocked||c.checking{return 409}
+    if now.Sub(c.attemptedAt)<localRetryInterval{return 429}
+    c.blocked=false;c.validated=false;offlineCache[key]=c
+    return 204
+}
+func apiHomeCamSessionRetry(w http.ResponseWriter,r *http.Request){
+    q,err:=url.ParseQuery(r.URL.RawQuery)
+    if err!=nil||r.Method!=http.MethodPost||r.ContentLength!=0||len(q)!=1||len(q["src"])!=1||r.URL.RawPath!=""||!app.IsHomeCamRegistrationStream(q.Get("src")){http.Error(w,"invalid local retry",400);return}
+    name:=q.Get("src");stream:=streams.Get(name)
+    if stream==nil{http.Error(w,"camera unavailable",404);return}
+    sources:=stream.Sources()
+    if len(sources)!=1{http.Error(w,"camera unavailable",404);return}
+    u,err:=url.Parse(sources[0])
+    if err!=nil||!localCamera(u)||!cameraStreamMatches(name,u){http.Error(w,"camera unavailable",404);return}
+    w.WriteHeader(retryLocalSession(u,time.Now()))
 }
