@@ -332,11 +332,17 @@ class CameraSession {
     resetZoom(){this.zoom=1;this.panX=0;this.panY=0;this.applyZoom();}
     applyZoom(){
         const v=this.player?.video;if(!v)return;
-        if(!this.expanded){v.style.transform='';v.style.objectFit='';return;}
-        const b=zoomBounds(this.view.clientWidth,this.view.clientHeight,v.videoWidth,v.videoHeight,this.zoom,this.fill);
+        if(!this.expanded){v.style.transform='';v.style.objectFit='';v.style.width='100%';v.style.height='100%';return;}
+        const w=this.view.clientWidth,h=this.view.clientHeight;
+        const b=zoomBounds(w,h,v.videoWidth,v.videoHeight,this.zoom,this.fill);
         this.panX=clampPan(this.panX,b.x);this.panY=clampPan(this.panY,b.y);
-        v.style.objectFit=this.fill?'cover':'contain';
-        v.style.transform='translate('+this.panX+'px,'+this.panY+'px) scale('+this.zoom+')';
+        // Size the video surface itself to the fitted/cropped aspect ratio.
+        // object-fit:cover alone clips pixels before the pan transform.
+        const ratio=v.videoWidth&&v.videoHeight?(this.fill?Math.max(w/v.videoWidth,h/v.videoHeight):Math.min(w/v.videoWidth,h/v.videoHeight)):0;
+        v.style.width=ratio>0?(v.videoWidth*ratio)+'px':'100%';
+        v.style.height=ratio>0?(v.videoHeight*ratio)+'px':'100%';
+        v.style.objectFit='contain';
+        v.style.transform='translate(-50%, -50%) translate('+this.panX+'px,'+this.panY+'px) scale('+this.zoom+')';
     }
     clearGestures(){
         clearTimeout(this.controlTimer);clearTimeout(this.tapTimer);this.controlTimer=this.tapTimer=null;

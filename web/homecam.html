@@ -11,7 +11,7 @@ body.focus-mode{overflow:hidden;background:#000}
 body.focus-mode .card.expanded{position:fixed;inset:0;z-index:50;border-radius:0;background:#000;overflow:hidden}
 body.focus-mode .card.expanded .view{position:absolute;inset:0;width:100%;height:100%;aspect-ratio:auto;touch-action:none;overflow:hidden}
 body.focus-mode .card.expanded .view homecam-video:not(.audio-receiver){width:100%;height:100%;display:block;overflow:hidden}
-body.focus-mode .card.expanded .view homecam-video:not(.audio-receiver) video{width:100%!important;height:100%!important;max-width:none;max-height:none;object-fit:contain;transform-origin:center center;pointer-events:none}
+body.focus-mode .card.expanded .view homecam-video:not(.audio-receiver) video{position:absolute;left:50%;top:50%;max-width:none;max-height:none;object-fit:contain;transform-origin:center center;pointer-events:none}
 body.focus-mode .card.expanded .meta{position:absolute;z-index:2;left:0;right:0;bottom:0;padding:14px max(36px,env(safe-area-inset-right)) max(14px,env(safe-area-inset-bottom)) max(36px,env(safe-area-inset-left));background:linear-gradient(transparent,rgba(0,0,0,.88));transition:opacity .18s;color:#fff}
 body.focus-mode .card.expanded .meta .row{gap:4px}
 body.focus-mode .card.expanded.controls-hidden .meta{opacity:0;pointer-events:none;visibility:hidden}
