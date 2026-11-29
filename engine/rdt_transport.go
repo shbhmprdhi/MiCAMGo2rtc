@@ -22,7 +22,12 @@ type HomeCamRDTConn struct {
     closed chan struct{}
     seq [2]uint16
     pending [2][]byte
+    stats HomeCamRDTWireStats
 }
+
+// Only counts, no addresses, headers, ciphertext, timestamps or media.
+type HomeCamRDTWireStats struct{Frames, RDTFrames, RDTBytes, Messages, HeaderVariants int}
+func(c *HomeCamRDTConn) WireStats()HomeCamRDTWireStats{return c.stats}
 
 func DialHomeCamRDT(host string)(*HomeCamRDTConn,error){
     ip:=net.ParseIP(host)
@@ -109,6 +114,7 @@ func(c *HomeCamRDTConn) readMessage(ch byte)([]byte,error){
             if len(b)>=4+n{
                 result:=b[4:4+n]
                 c.pending[ch]=b[4+n:]
+                if ch==1{c.stats.Messages++}
                 return result,nil
             }
         }
@@ -119,10 +125,15 @@ func(c *HomeCamRDTConn) readMessage(ch byte)([]byte,error){
             return nil,err
         }
         n:=int(binary.BigEndian.Uint16(h[:]))
-        if n<4||n>65535||h[2]!=magicTCP{return nil,errors.New("rdt invalid TCP frame")}
+        if n<4{return nil,errors.New("rdt invalid TCP frame")}
         frame:=make([]byte,n)
         if _,err=io.ReadFull(c.tcp.rd,frame);err!=nil{return nil,errors.New("rdt truncated payload")}
-        if frame[0]!=magic||int(binary.BigEndian.Uint16(frame[2:]))!=n-4{return nil,errors.New("rdt invalid frame")}
+        c.stats.Frames++
+        // The pinned CS2 reader and the RDT reference both use the outer
+        // TCP length, not the redundant inner length or inbound byte 2.
+        // Count variants rather than rejecting a fully bounded frame.
+        if h[2]!=magicTCP||int(binary.BigEndian.Uint16(frame[2:]))!=n-4{c.stats.HeaderVariants++}
+        if frame[0]!=magic{return nil,errors.New("rdt invalid frame")}
         switch frame[1]{
         case msgPing:
             if err=c.write([]byte{magic,msgPong,0,0});err!=nil{return nil,err}
@@ -130,6 +141,7 @@ func(c *HomeCamRDTConn) readMessage(ch byte)([]byte,error){
         case msgDrw:
             if n<8||frame[4]!=magicDrw{return nil,errors.New("rdt invalid data")}
             channel:=frame[5]
+            if channel==1{c.stats.RDTFrames++;c.stats.RDTBytes+=n-8}
             if channel>1{continue}
             // Channel 0 is only used at authentication. Drop later unsolicited
             // control responses; never expose their content to diagnostics.

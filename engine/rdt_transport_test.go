@@ -15,8 +15,15 @@ func TestHomeCamRDTFrame(t *testing.T){
         return append(h,f...)
     }
     b:=binary.BigEndian.AppendUint32(nil,5);b=append(b,1,2,3,4,5)
-    if _,e=writer.Write(append(packet(b[:6]),packet(b[6:])...));e!=nil{t.Fatal(e)}
+    first:=packet(b[:6])
+    // Incoming redundant header fields differ on some firmware. The outer
+    // bounded size still frames the complete encrypted chunk.
+    first[2]=0
+    binary.BigEndian.PutUint16(first[10:],0)
+    if _,e=writer.Write(append(first,packet(b[6:])...));e!=nil{t.Fatal(e)}
     got,e:=c.readMessage(1);if e!=nil||len(got)!=5||got[4]!=5{t.Fatal("fragmented message",e)}
+    s:=c.WireStats()
+    if s.Frames!=2||s.RDTFrames!=2||s.RDTBytes!=9||s.Messages!=1||s.HeaderVariants!=1{t.Fatal("unexpected wire counters",s)}
     if _,e=writer.Write(packet(binary.BigEndian.AppendUint32(nil,homeCamRDTLimit+1)));e!=nil{t.Fatal(e)}
     if _,e=c.readMessage(1);e==nil{t.Fatal("oversize accepted")}
 }
