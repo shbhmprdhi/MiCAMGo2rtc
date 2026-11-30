@@ -1,6 +1,9 @@
 # AGENTS.md — start here
 
-MiCamGo2RTC is a local-first Android viewer for Xiaomi/Mi Home cameras: native Kotlin host, bundled WebView dashboard, embedded pinned go2rtc (Go), private control/vault IPC, and an opt-in native Media3 video benchmark. The goal is immediate SD home previews and maximum-quality fullscreen without repetitive login or routine cloud traffic. The public repo has one canonical branch, main, and a signed testing release channel.
+## Experimental branch scope (30 Nov 2026)
+This long-lived `experimental/rdt-storage-diagnostics` branch preserves all RDT/SD-card, storage/archive prototype, and detailed logging work. Paused at maintainer request. Do not merge into main, sign/publish on this branch, or resume without explicit maintainer authorization. Main is streaming-only; official signed updates originate only from main. Alpha25 export source is preserved here, not an official release. The SMB prototype is isolated under tools/android-archive. Keep experimental builds off the official update channel. Use branch-specific base/head and evidence when resuming.
+
+MiCamGo2RTC is a local-first Android viewer for Xiaomi/Mi Home cameras: native Kotlin host, bundled WebView dashboard, embedded pinned go2rtc (Go), private control/vault IPC, and an opt-in native Media3 video benchmark. The goal is immediate SD home previews and maximum-quality fullscreen without repetitive login or routine cloud traffic. The public repo has one canonical streaming branch, main, and a separate paused experimental branch.
 
 ## Five-minute startup (in this order)
 1. Verify repository identity, current remote main SHA, your checkout/base SHA, working tree and other open branches/PRs. Never assume a previous chat's head is current.

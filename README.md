@@ -1,5 +1,7 @@
 # MiCamGo2RTC
 
+> **Paused experimental branch:** RDT, storage/archive and detailed logging are preserved here at the maintainer's request (30 Nov 2026). This branch is not the official signed app/update channel. Main remains streaming-only. Alpha25 sample export is source/CI-validated, not published or physically verified. The SMB prototype from PR #10 is also preserved in `tools/android-archive/`.
+
 Fast, private, local-first Android live viewing for Xiaomi / Mi Home cameras. Open the app, see all your cameras, tap one for a full-resolution view, then leave. No home server, Termux, root or PC required.
 
 [Download signed APK / GitHub Releases](https://github.com/shbhmprdhi/MiCAMGo2rtc/releases) · [Active development PR](https://github.com/shbhmprdhi/MiCAMGo2rtc/pull/2) · [Builds](https://github.com/shbhmprdhi/MiCAMGo2rtc/actions) · [Security policy](SECURITY.md)
