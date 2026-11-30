@@ -1,5 +1,10 @@
 # Agent playbook
 
+## Branch policy — 30 November 2026
+
+`main` is the live-streaming app and sole official signing/update channel. Keep advanced video/playback, transport/protocol and credential/session diagnostics, including opt-in logging and bounded app-private history. Only RDT/SD-card recording access, recording storage/archive, sample export and **their own diagnostics** are paused on [`experimental/rdt-storage-diagnostics`](https://github.com/shbhmprdhi/MiCAMGo2rtc/tree/experimental/rdt-storage-diagnostics). Do not merge or resume those features without explicit maintainer authorization. Preserve the package/signer, streaming behavior, credential guards and immutable release history. Experimental builds are not published through the official channel.
+
+
 Read [AGENTS.md](../../AGENTS.md) first. This is an operational recipe, not a state snapshot. All paths are relative to the repo root.
 
 ## 1. Verify live state (0–2 minutes)

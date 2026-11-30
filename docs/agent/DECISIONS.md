@@ -16,3 +16,8 @@ This records reasons, not live release status. For actual implementation read cu
 | D10 | Live operational state is queried from GitHub, not copied to files. Issues/PRs are work orders and handoffs; claims are advisory, integration serialized. | Stronger coordination mechanism is necessary and approved. |
 
 Historical anchors: [Alpha13 core baseline](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/e61b921f1af84a80e02ba9ce25f7bcf4ddd9960b), [Alpha16 replay](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/acecd2312f6adbd6bf5b3225d9fbb469a98695ad), [Alpha17 UI](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/c1bf69a321dd67bef6b5035d9853717d3dec1b85), [main consolidation](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/6169db45087057e9c362f2a5380d25c3ba866851), [Alpha18 retention](https://github.com/shbhmprdhi/MiCAMGo2rtc/commit/f4a101dc7db5db6f74461d798009409dce12f804).
+
+## Branch policy — 30 November 2026
+
+`main` is the live-streaming app and sole official signing/update channel. Keep advanced video/playback, transport/protocol and credential/session diagnostics, including opt-in logging and bounded app-private history. Only RDT/SD-card recording access, recording storage/archive, sample export and **their own diagnostics** are paused on [`experimental/rdt-storage-diagnostics`](https://github.com/shbhmprdhi/MiCAMGo2rtc/tree/experimental/rdt-storage-diagnostics). Do not merge or resume those features without explicit maintainer authorization. Preserve the package/signer, streaming behavior, credential guards and immutable release history. Experimental builds are not published through the official channel.
+

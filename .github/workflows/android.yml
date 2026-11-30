@@ -80,6 +80,8 @@ jobs:
           cp web/homecam.js /tmp/homecam.mjs
           node --check /tmp/homecam.mjs
           node --test tests/session-policy.test.mjs
+          python3 scripts/agent-context.py --self-test
+          python3 scripts/check-streaming-scope.py
       - name: Test legacy configuration migration and stream persistence
         shell: bash
         run: |
@@ -106,12 +108,11 @@ jobs:
           (cd upstream && go test ./internal/app -run TestHomeCamRAMConfig -v)
           cp engine/control_routes.go engine/control_routes_test.go upstream/internal/api/
           (cd upstream && go test ./internal/api -run TestHomeCamMediaOnly -v)
-          cp engine/miss_motor.go engine/miss_motor_test.go engine/probe_replay.go engine/probe_replay_test.go engine/session_auth_test.go engine/rdt_probe.go engine/rdt_probe_test.go upstream/pkg/xiaomi/miss/
-          cp engine/rdt_transport.go engine/rdt_transport_test.go upstream/pkg/xiaomi/miss/cs2/
+          cp engine/miss_motor.go engine/miss_motor_test.go engine/probe_replay.go engine/probe_replay_test.go engine/session_auth_test.go upstream/pkg/xiaomi/miss/
           cp engine/active_motor.go engine/active_motor_test.go engine/warm_stream.go engine/warm_stream_test.go upstream/internal/streams/
-          (cd upstream && go test ./pkg/xiaomi/miss ./pkg/xiaomi/miss/cs2 ./internal/streams -run 'TestHomeCam(Motor|Warm|ProbeReplay|SessionAuth|RDT)' -v)
-          cp engine/offline.go engine/offline_test.go engine/cloud_guard.go engine/cloud_guard_test.go engine/camera_registry.go engine/camera_registry_test.go engine/motor_api.go engine/motor_api_test.go engine/private_media.go engine/private_media_test.go engine/rdt_api.go engine/rdt_api_test.go upstream/internal/xiaomi/
-          (cd upstream && go test ./internal/xiaomi -run 'TestHomeCam(Offline|CloudGuard|Registry|Motor|PrivateMedia|RDT)' -v)
+          (cd upstream && go test ./pkg/xiaomi/miss ./internal/streams -run 'TestHomeCam(Motor|Warm|ProbeReplay|SessionAuth)' -v)
+          cp engine/offline.go engine/offline_test.go engine/cloud_guard.go engine/cloud_guard_test.go engine/camera_registry.go engine/camera_registry_test.go engine/motor_api.go engine/motor_api_test.go engine/private_media.go engine/private_media_test.go upstream/internal/xiaomi/
+          (cd upstream && go test ./internal/xiaomi -run 'TestHomeCam(Offline|CloudGuard|Registry|Motor|PrivateMedia)' -v)
           # Avoid compiling unused hardware/capture integrations on Android.
           # Keep this child tied to the Android app process without modifying the Go standard library.
           cat > upstream/homecam_android.go <<'EOF'
@@ -138,7 +139,6 @@ jobs:
           cp LICENSE "$ROOT/app/src/main/assets-go2rtc-license.tmp"
           mkdir -p "$ROOT/app/src/main/assets"
           mv "$ROOT/app/src/main/assets-go2rtc-license.tmp" "$ROOT/app/src/main/assets/go2rtc-LICENSE"
-          cp "$ROOT/engine/RDT-NOTICE.txt" "$ROOT/app/src/main/assets/RDT-NOTICE.txt"
       - name: Build APK without signing secrets
         env:
           TRUSTED_UPDATE: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}

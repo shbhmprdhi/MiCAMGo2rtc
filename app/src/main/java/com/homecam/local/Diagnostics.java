@@ -89,21 +89,6 @@ final class Diagnostics {
         return "unclassified (details withheld)";
     }
     static void engine(String line) {
-        if (line.startsWith("homecam_rdt_file ")) {
-            if (line.matches("homecam_rdt_file prefix [0-9]{1,3} boxes [0-9]{1,8} parsed [0-9]{1,8} size [0-9]{1,8} last (none|ftyp|moov|mdat|moof|free|skip|wide|sidx|styp|mfra|uuid|pdin|other) moov (true|false) mdat (true|false) eof (true|false)"))
-                add("RDT file " + line.substring("homecam_rdt_file ".length()));
-            return;
-        }
-        if (line.startsWith("homecam_rdt_wire ")) {
-            if (line.matches("homecam_rdt_wire frames [0-9]{1,9} rdt [0-9]{1,9} wirebytes [0-9]{1,12} messages [0-9]{1,9} variants [0-9]{1,9} skipped [0-9]{1,9} expected [0-9]{1,10} received [0-9]{1,10} file-expected [0-9]{1,10} file-received [0-9]{1,10}"))
-                add("RDT wire " + line.substring("homecam_rdt_wire ".length()));
-            return;
-        }
-        if (line.startsWith("homecam_rdt ")) {
-            if (line.matches("homecam_rdt (auth-failed|index-failed|no-completed-clip|file-failed|save-failed|candidate-saved) clips [0-9]{1,6} index [0-9]{1,8} ms bytes [0-9]{1,8} file [0-9]{1,8} ms mode (none|declared-length|idle-unverified) reason (none|cancelled|timeout|closed|truncated|limit|framing|tcp-frame|cs2-frame|cs2-data|short-command|short-encrypted|short-index|short-file|index-excess|file-excess|index-format|mp4-format|mp4-header|mp4-prefix|mp4-envelope|mp4-size|mp4-truncated|mp4-ftyp|mp4-boxes|key-material|transport|auth-write|auth-read|auth-unknown|auth-rejected|storage|other)"))
-                add("RDT " + line.substring("homecam_rdt ".length()));
-            return;
-        }
         if (line.startsWith("homecam_session_detail ")) {
             if (line.matches("homecam_session_detail C[0-8] A[0-9]{1,10} age [0-9]{1,5} min (attempt|accepted|rejected|unreachable|failed) (none|key-material|transport|auth-write|auth-read|auth-unknown|auth-rejected|media-start|media-probe|other) (none|timeout|eof|network|other) [0-9]{1,8} ms"))
                 session("Session " + line.substring("homecam_session_detail ".length()), verbose || line.contains(" rejected ") || line.contains(" unreachable "));
