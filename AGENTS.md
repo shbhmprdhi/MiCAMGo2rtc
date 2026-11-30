@@ -1,6 +1,10 @@
 # AGENTS.md — start here
 
-MiCamGo2RTC is a local-first Android viewer for Xiaomi/Mi Home cameras: native Kotlin host, bundled WebView dashboard, embedded pinned go2rtc (Go), private control/vault IPC, and an opt-in native Media3 video benchmark. The goal is immediate SD home previews and maximum-quality fullscreen without repetitive login or routine cloud traffic. The public repo has one canonical branch, main, and a signed testing release channel.
+## Branch policy — 30 November 2026
+
+**`main` is the streaming-only product and sole official signing/update channel.** RDT, recording storage/archive, sample export and advanced/persistent diagnostic logging are paused on [`experimental/rdt-storage-diagnostics`](https://github.com/shbhmprdhi/MiCAMGo2rtc/tree/experimental/rdt-storage-diagnostics). Do not merge those features into main or resume them without explicit maintainer authorization. Historical signed releases remain immutable. Use main for normal streaming improvements, and preserve package/signer and functional security guards. Minimal sanitized operational error categories and CI startup markers are allowed; no new user-facing logs, session history, protocol sampling, or video telemetry. Existing device files are not proactively deleted. Experimental builds are not published to the official update channel.
+
+MiCamGo2RTC is a local-first Android viewer for Xiaomi/Mi Home cameras: native Kotlin host, bundled WebView dashboard, embedded pinned go2rtc (Go), private control/vault IPC, and an opt-in native Media3 video benchmark. The goal is immediate SD home previews and maximum-quality fullscreen without repetitive login or routine cloud traffic. The public repo has one canonical streaming branch, main, and a paused experimental branch.
 
 ## Five-minute startup (in this order)
 1. Verify repository identity, current remote main SHA, your checkout/base SHA, working tree and other open branches/PRs. Never assume a previous chat's head is current.
@@ -25,7 +29,7 @@ MiCamGo2RTC is a local-first Android viewer for Xiaomi/Mi Home cameras: native K
 - Keep package/signing identity, existing secret, encrypted vault and in-place updates. Never print/access signing material, camera keys or raw configuration; public issues/PRs/logs must contain sanitized data only.
 - Local LAN first. Never add routine cloud fallback, scheduled credential probes, public HTTP/RTSP or public STUN. Do not weaken private IPC, media ticket, exact identity checks or cloud guard.
 - Preserve 20 s normal, 15 min failure, 24 h security cooldowns unless maintainer explicitly approves a measured change. These are local safeguards, not documented Xiaomi API limits. Respect Retry-After and account consent.
-- Current session experiment is bounded; preserve original issuance age; unknown/timeout failures are not auth rejection. Read code for exact policies.
+- Current streaming credential retention policy is bounded; preserve original issuance age; unknown/timeout failures are not auth rejection. Read code for exact policies.
 - Keep two primary destinations (Home and Settings), SD home, actual maximum 2K fullscreen, audio/PTZ/zoom/mute behavior, independent cameras and the working player until native parity is verified.
 - Do not claim CI proves camera hardware behavior, buffer duration equals live latency, or an incomplete audit is clean. No speculative protocol commands.
 - No force pushes, history rewriting, destructive cleanup, signing-key changes, unapproved dependency bulk upgrades or release asset replacement.

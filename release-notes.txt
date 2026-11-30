@@ -1,3 +1,3 @@
-• Fix camera protocol diagnostics: register the existing read-only route on the private engine API and validate its availability and TCP denial at startup.
-• Report sanitized diagnostic status; retry a busy snapshot at most twice without opening a camera connection.
-• Keep Alpha19 session history, playback, credential storage, signing and cloud policy unchanged.
+• Streaming-only official app: Home, Settings, live SD/2K, audio, PTZ, zoom, account/session recovery and in-place updates retained.
+• RDT SD-card test, export/archive code and advanced protocol/playback/session logging moved to the paused experimental/rdt-storage-diagnostics branch.
+• No new diagnostic collection or history writes; minimal sanitized operational errors only. Existing credentials, cache samples, historical logs and exported files are not deleted by this update.

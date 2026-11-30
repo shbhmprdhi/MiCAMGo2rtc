@@ -14,6 +14,7 @@ from urllib.parse import urlencode
 REPO = "shbhmprdhi/MiCAMGo2rtc"
 PREFIX = "repos/" + REPO
 WORKFLOW = ".github/workflows/android.yml"
+EXPERIMENTAL_BRANCH = "experimental/rdt-storage-diagnostics"
 REQUIRED = {"update.json", "SHA256SUMS.txt", "SIGNING-CERTIFICATE.txt"}
 
 
@@ -80,6 +81,8 @@ def collect(fetch=api):
             result["errors"][name] = type(exc).__name__
 
     section("main_sha", lambda: fetch("/branches/main")["commit"]["sha"])
+    section("paused_experimental_sha", lambda: fetch("/branches/" + EXPERIMENTAL_BRANCH)["commit"]["sha"])
+    result["branch_policy"] = {"main": "streaming-only; signed releases", EXPERIMENTAL_BRANCH: "paused; RDT, storage and advanced diagnostics; no official releases"}
     sha = result["main_sha"]
 
     def version():
@@ -158,6 +161,8 @@ def self_test():
     def fake(path):
         if path == "/branches/main":
             return {"commit": {"sha": "head"}}
+        if path == "/branches/" + EXPERIMENTAL_BRANCH:
+            return {"commit": {"sha": "experimental"}}
         if path.startswith("/contents/"):
             return {"content": base64.b64encode(b"homecamVersionName=test\nhomecamVersionCode=11\ngo2rtcVersion=1\ngo2rtcCommit=pin\n").decode()}
         if path.startswith("/actions/"):
