@@ -82,7 +82,7 @@ def collect(fetch=api):
 
     section("main_sha", lambda: fetch("/branches/main")["commit"]["sha"])
     section("paused_experimental_sha", lambda: fetch("/branches/" + EXPERIMENTAL_BRANCH)["commit"]["sha"])
-    result["branch_policy"] = {"main": "streaming-only; signed releases", EXPERIMENTAL_BRANCH: "paused; RDT, storage and advanced diagnostics; no official releases"}
+    result["branch_policy"] = {"main": "live streaming with advanced streaming/session diagnostics; signed releases", EXPERIMENTAL_BRANCH: "paused; RDT/storage/export and their diagnostics"}
     sha = result["main_sha"]
 
     def version():

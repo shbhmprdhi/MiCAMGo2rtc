@@ -1,5 +1,8 @@
 package com.homecam.local
 
+import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Color
@@ -37,7 +40,7 @@ class MainActivity : ComponentActivity() {
             }
             EngineService.State.Starting -> showEngineMessage("Starting MiCamGo2RTC…")
             is EngineService.State.Retrying -> showEngineMessage("Restarting camera engine…")
-            EngineService.State.Failed -> showEngineMessage("Engine could not start. Tap Retry.")
+            EngineService.State.Failed -> showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
             EngineService.State.Stopped -> showEngineMessage("Camera engine stopped. Tap Retry to start.")
         }
     }
@@ -58,7 +61,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Diagnostics.initialize(noBackupFilesDir, BuildConfig.VERSION_NAME)
         updater = AppUpdater(this)
+        Diagnostics.setVerbose(getSharedPreferences("diagnostics", MODE_PRIVATE).getBoolean("verbose", false))
         applySystemColors()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -75,6 +80,8 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
+        Diagnostics.add("App launched; Android API " + Build.VERSION.SDK_INT)
+        Diagnostics.add("Default network: " + networkType())
         loading("Starting MiCamGo2RTC…")
     }
 
@@ -106,7 +113,8 @@ class MainActivity : ComponentActivity() {
         try {
             startForegroundService(android.content.Intent(this, EngineService::class.java))
         } catch (e: Exception) {
-            showEngineMessage("Engine could not start. Tap Retry.")
+            Diagnostics.add("Engine service start failed: " + Diagnostics.classify(e.message))
+            showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
         }
     }
 
@@ -175,7 +183,7 @@ class MainActivity : ComponentActivity() {
                 background = rounded(getColor(R.color.app_soft), 16); minHeight = dp(48)
                 setOnClickListener { click() }
             }
-            for (button in listOf(action("Retry") { startEngineService() }, action("Check for updates") { updater.check(true) })) {
+            for (button in listOf(action("Retry") { startEngineService() }, action("Diagnostics") { showDiagnostics() }, action("Check for updates") { updater.check(true) })) {
                 layout.addView(button, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(8) })
             }
         }
@@ -215,7 +223,7 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         val pageRoot = checkNotNull(root)
-        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, playbackHints::request) { source ->
+        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request) { source ->
             if (priorOrientation == null || nativeBenchmark != null || !NativeVideoTest.validSource(source)) false
             else {
                 nativeBenchmark = NativeVideoTest(this, socket, base, source) {
@@ -245,6 +253,7 @@ class MainActivity : ComponentActivity() {
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                 if (request.isForMainFrame) {
+                    Diagnostics.add("WebView main page load failed")
                     Log.w("HomeCam", "WebView main page load failed; code " + error.errorCode)
                 }
             }
@@ -281,6 +290,7 @@ class MainActivity : ComponentActivity() {
                 if (!allowed(Uri.parse(message.sourceId() ?: ""))) return true
                 if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
                     val reason = Diagnostics.classify(message.message())
+                    Diagnostics.add("WebView error: " + reason)
                     Log.w("HomeCam", "WebView script error: " + reason)
                 }
                 return true
@@ -314,6 +324,7 @@ class MainActivity : ComponentActivity() {
         view.evaluateJavascript("if (typeof window.homecamStart === 'function') window.homecamStart(); Boolean(window.homecamReady === true && document.getElementById('cameras') && document.getElementById('setup'))") { value ->
             if (closed || view != web) return@evaluateJavascript
             if (value == "true") {
+                Diagnostics.add("Web interface ready")
                 Log.i("HomeCam", "Engine and login screen ready")
                 Log.i("HomeCam", "Camera dashboard ready " + (SystemClock.elapsedRealtime() - activityStart) + " ms")
                 if (!updateCheckScheduled) {
@@ -339,6 +350,25 @@ class MainActivity : ComponentActivity() {
             caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
         return org.json.JSONObject().put("region", prefs.getString("region", "i2"))
             .put("auto", prefs.getBoolean("auto", false)).put("wifi", wifi)
+            .put("verbose", Diagnostics.isVerbose())
+    }
+
+    private fun networkType(): String = try {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val caps = manager.getNetworkCapabilities(manager.activeNetwork)
+        when {
+            caps == null -> "offline"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "other"
+        }
+    } catch (_: Exception) { "unknown" }
+
+    private fun setVerboseDiagnostics(enabled: Boolean) {
+        getSharedPreferences("diagnostics", MODE_PRIVATE).edit().putBoolean("verbose", enabled).apply()
+        Diagnostics.setVerbose(enabled)
     }
 
     private fun setPlaybackFullscreen(enabled: Boolean) {
@@ -354,6 +384,7 @@ class MainActivity : ComponentActivity() {
                     controller.hide(WindowInsets.Type.systemBars())
                 }
             } else window.decorView.systemUiVisibility = 5894
+            Diagnostics.add("Fullscreen: landscape requested")
         } else {
             val previous = priorOrientation ?: return
             priorOrientation = null
@@ -361,12 +392,58 @@ class MainActivity : ComponentActivity() {
             if (Build.VERSION.SDK_INT >= 30) window.insetsController?.show(WindowInsets.Type.systemBars())
             window.decorView.systemUiVisibility = priorSystemUi
             if (::frame.isInitialized) frame.requestApplyInsets()
+            Diagnostics.add("Fullscreen: previous orientation restored")
         }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         if (priorOrientation == null) applySystemColors()
+        val orientation = when (newConfig.orientation) {
+            Configuration.ORIENTATION_LANDSCAPE -> "landscape"
+            Configuration.ORIENTATION_PORTRAIT -> "portrait"
+            else -> "other"
+        }
+        Diagnostics.add("Screen orientation: " + orientation)
+    }
+
+    private fun showDiagnostics() {
+        Diagnostics.add("Default network: " + networkType())
+        AlertDialog.Builder(this)
+            .setTitle("Diagnostics")
+            .setItems(arrayOf("Recent playback logs", "Session history · saved on device")) { _, which -> showDiagnosticLog(which == 1) }
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun showDiagnosticLog(sessions: Boolean) {
+        val heading = getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME + " | go2rtc " + BuildConfig.GO2RTC_VERSION
+        val body = if (sessions) Diagnostics.sessionSnapshot() else Diagnostics.snapshot()
+        val description = if (sessions) "Last 1,000 session events · UTC · retained across restarts" else "Last 250 events · UTC · retained across restarts"
+        val warning = if (Diagnostics.storageFailed()) "\nWarning: local history storage reported an error." else ""
+        val snapshot = heading + "\n" + description + warning + "\n\n" + body.ifEmpty { "No recorded events yet." }
+        val scroll = ScrollView(this)
+        scroll.addView(TextView(this).apply {
+            text = snapshot
+            setTextIsSelectable(true)
+            typeface = Typeface.MONOSPACE
+            textSize = 12f
+            setPadding(24, 16, 24, 16)
+        })
+        AlertDialog.Builder(this)
+            .setTitle(if (sessions) "Session history" else "Recent diagnostics")
+            .setView(scroll)
+            .setPositiveButton("Copy logs") { _, _ ->
+                getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("MiCamGo2RTC diagnostics", snapshot))
+                Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+            }
+            .setNeutralButton("Clear") { _, _ ->
+                AlertDialog.Builder(this).setTitle(if (sessions) "Clear saved session history?" else "Clear recent logs?")
+                    .setMessage("Only the selected diagnostic record is removed, not your camera credentials.")
+                    .setPositiveButton("Clear") { _, _ -> if (sessions) Diagnostics.clearSessions() else Diagnostics.clear() }
+                    .setNegativeButton("Cancel", null).show()
+            }
+            .setNegativeButton("Close", null).show()
     }
 
     private fun hideFull() {

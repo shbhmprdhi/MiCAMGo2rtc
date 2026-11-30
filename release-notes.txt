@@ -1,3 +1,3 @@
-• Streaming-only official app: Home, Settings, live SD/2K, audio, PTZ, zoom, account/session recovery and in-place updates retained.
-• RDT SD-card test, export/archive code and advanced protocol/playback/session logging moved to the paused experimental/rdt-storage-diagnostics branch.
-• No new diagnostic collection or history writes; minimal sanitized operational errors only. Existing credentials, cache samples, historical logs and exported files are not deleted by this update.
+• Live-streaming app restored to pre-RDT Alpha20 functionality, with advanced video, protocol and persistent session diagnostics retained.
+• RDT SD-card, archive and recording export functionality and storage-specific logs are preserved on the paused experimental branch only.
+• Existing camera credentials, settings and diagnostic history retained; no deletion of existing recordings or files.

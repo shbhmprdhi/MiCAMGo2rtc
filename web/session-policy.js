@@ -108,4 +108,8 @@ export function livePlaybackRate(gap, relaxed=false){
 export function shouldPlay(active,hidden,page,focused,id){
     return active&&!hidden&&page==='home'&&(!focused||focused===id);
 }
-
+export function frameDelta(total,dropped,previousTotal,previousDropped,ms){
+    const frames=Math.max(0,total-previousTotal);
+    const lost=Math.min(frames,Math.max(0,dropped-previousDropped));
+    return {frames,dropped:lost,fps:Math.round((frames-lost)*1000/Math.max(1,ms))};
+}

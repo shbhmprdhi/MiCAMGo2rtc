@@ -8,6 +8,7 @@ import (
     "time"
 
     "github.com/AlexxIT/go2rtc/internal/app"
+    "github.com/AlexxIT/go2rtc/internal/api"
     "github.com/AlexxIT/go2rtc/internal/streams"
 )
 
@@ -74,4 +75,15 @@ func motorReply(w http.ResponseWriter,err error){
         http.Error(w,"motor unsupported",422)
     default:http.Error(w,"motor command failed",503)
     }
+}
+
+// No camera commands, new connections or raw producer JSON.
+func apiHomeCamProtocol(w http.ResponseWriter,r *http.Request){
+    q,err:=url.ParseQuery(r.URL.RawQuery)
+    if err!=nil||r.Method!=http.MethodGet||r.ContentLength!=0||r.URL.RawPath!=""||len(q)!=1||len(q["src"])!=1||!app.IsHomeCamStreamName(q.Get("src")){http.Error(w,"invalid protocol request",400);return}
+    stream:=registeredMotorStream(q.Get("src"))
+    if stream==nil{http.Error(w,"camera unavailable",404);return}
+    protocol,scope,model,err:=stream.HomeCamProtocolInfo()
+    if err!=nil{http.Error(w,"camera not ready",409);return}
+    api.ResponseJSON(w,map[string]string{"protocol":protocol,"scope":scope,"model":model})
 }

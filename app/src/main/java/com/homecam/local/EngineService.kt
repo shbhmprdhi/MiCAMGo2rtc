@@ -76,6 +76,7 @@ class EngineService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        Diagnostics.initialize(noBackupFilesDir, BuildConfig.VERSION_NAME)
         getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL, "Camera engine", NotificationManager.IMPORTANCE_LOW)
         )
@@ -132,6 +133,7 @@ class EngineService : Service() {
                 awaitReady(child, endpoint, socket, base)
                 if (!active) break
                 readyAt = SystemClock.elapsedRealtime()
+                Diagnostics.add("Local API ready")
                 Log.i("HomeCam", "Engine supervisor ready")
                 emit(State.Ready(endpoint, socket, base, mediaTicket), "Local camera engine running")
                 // Detect child exits even when no Activity is attached.
@@ -143,8 +145,10 @@ class EngineService : Service() {
             } catch (e: Exception) {
                 if (!active) break
                 val reason = Diagnostics.classify(e.message)
+                Diagnostics.add("Engine supervisor failure: " + reason)
                 // Only the fixed allowlisted categories are emitted to logcat.
                 Log.w("HomeCam", "Engine supervisor failure: " + reason)
+                // History stays app-private; do not dump it into logcat.
             } finally {
                 terminateChild()
             }
@@ -180,6 +184,7 @@ class EngineService : Service() {
         val config = File(dir, "go2rtc.yaml")
         val channel = VaultChannel(CredentialVault(this), config)
         val initial = channel.initial()
+        Diagnostics.add("Encrypted configuration prepared")
         val (port, rtcPort) = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { http ->
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { rtc ->
                 http.localPort to rtc.localPort
@@ -195,9 +200,10 @@ class EngineService : Service() {
         vaultSocketFile = vaultPath
         // Preserve the previously validated Java override format exactly. Only generated
         // numeric ports and a hex path are interpolated; no user inputs are included.
-        val overrideConfig = """{"app":{"modules":["api","ws","mp4","webrtc","xiaomi"]},"api":{"listen":"127.0.0.1:$port","unix_listen":"${socket.absolutePath}","tls_listen":"","base_path":"$base","allow_paths":["$base/","$base/api","$base/api/ws","$base/api/xiaomi","$base/api/homecam/prepare","$base/api/homecam/cameras","$base/api/homecam/motor","$base/api/homecam/warm","$base/api/homecam/native","$base/api/homecam/session-retry","$base/api/streams","$base/api/preload"]},"webrtc":{"listen":"127.0.0.1:$rtcPort","candidates":["127.0.0.1:$rtcPort"],"ice_servers":[],"filters":{"loopback":true,"ips":["127.0.0.1"],"networks":["udp4","tcp4"]}},"log":{"level":"warn"}}"""
+        val overrideConfig = """{"app":{"modules":["api","ws","mp4","webrtc","xiaomi"]},"api":{"listen":"127.0.0.1:$port","unix_listen":"${socket.absolutePath}","tls_listen":"","base_path":"$base","allow_paths":["$base/","$base/api","$base/api/ws","$base/api/xiaomi","$base/api/homecam/prepare","$base/api/homecam/cameras","$base/api/homecam/motor","$base/api/homecam/protocol","$base/api/homecam/warm","$base/api/homecam/native","$base/api/homecam/session-retry","$base/api/streams","$base/api/preload"]},"webrtc":{"listen":"127.0.0.1:$rtcPort","candidates":["127.0.0.1:$rtcPort"],"ice_servers":[],"filters":{"loopback":true,"ips":["127.0.0.1"],"networks":["udp4","tcp4"]}},"log":{"level":"info"}}"""
         val binary = File(applicationInfo.nativeLibraryDir, "libgo2rtc.so")
         if (!binary.canExecute()) throw IOException("Packaged engine is not executable")
+        Diagnostics.add("Engine executable verified")
         val builder = ProcessBuilder(binary.absolutePath, "-config", overrideConfig)
         builder.directory(dir)
         builder.redirectErrorStream(true)
@@ -209,14 +215,16 @@ class EngineService : Service() {
             if (!active) throw InterruptedException()
             builder.start().also { process = it }
         }
+        Diagnostics.add("Packaged go2rtc process started")
         Thread {
             try {
-                // Drain the child pipe without collecting, storing or forwarding logs.
-                child.inputStream.use { input ->
-                    val buffer = ByteArray(8192)
-                    while (input.read(buffer) >= 0) { /* discard */ }
+                child.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    lines.forEach { Diagnostics.engine(it) }
                 }
-            } catch (_: IOException) { /* child shutdown */ }
+                Diagnostics.add("Engine output closed")
+            } catch (_: IOException) {
+                Diagnostics.add("Engine output interrupted")
+            }
         }.apply { isDaemon = true; start() }
         val connection = try { channel.connect(vaultPath.absolutePath, initial) } finally { initial.fill(0) }
         vaultSocket = connection
@@ -246,8 +254,8 @@ class EngineService : Service() {
                     // A deliberately invalid read-only request verifies actual
                     // Unix route registration/allowlist, without moving a camera.
                     control.request("GET", "api/homecam/motor", timeout = 300).status == 400 &&
+                    control.request("GET", "api/homecam/protocol", timeout = 300).status == 400 &&
                     tcpStatus(endpoint + "api/homecam/protocol") == 404 &&
-                    tcpStatus(endpoint + "api/homecam/rdt-test") == 404 &&
                     control.request("GET", "api/homecam/native", timeout = 300).status == 400 &&
                     tcpStatus(endpoint + "api/homecam/native") == 404 &&
                     control.request("POST", "api/homecam/session-retry", timeout = 300).status == 400 &&
@@ -294,6 +302,7 @@ class EngineService : Service() {
         }
         socketFile?.delete()
         socketFile = null
+        Diagnostics.add("Engine stopped")
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
