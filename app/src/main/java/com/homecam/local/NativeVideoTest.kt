@@ -4,11 +4,8 @@ import android.app.Dialog
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
-import android.media.MediaCodecList
 import android.view.SurfaceView
 import android.view.ViewGroup
 import android.widget.Button
@@ -19,13 +16,11 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.BaseDataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import java.io.BufferedInputStream
 import java.io.IOException
@@ -88,46 +83,28 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
         frame.addView(close,FrameLayout.LayoutParams(-2,-2,android.view.Gravity.BOTTOM or android.view.Gravity.END))
         d.setContentView(frame);d.setOnDismissListener{close()};d.show()
         d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT)
-        val began=SystemClock.elapsedRealtime()
-        Diagnostics.add("Native test started")
         try {
             val p=ExoPlayer.Builder(activity).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1000,3000,250,500).build()).build();player=p
             p.volume=0f;p.setVideoSurfaceView(surface)
-            p.addAnalyticsListener(object:AnalyticsListener{
-                override fun onVideoDecoderInitialized(eventTime:AnalyticsListener.EventTime,decoderName:String,initializedTimestampMs:Long,initializationDurationMs:Long){
-                    val hardware=if(Build.VERSION.SDK_INT>=29) try{MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull{it.name==decoderName}?.isHardwareAccelerated?.toString()?:"unknown"}catch(_:Exception){"unknown"}else "unknown"
-                    Diagnostics.add("Native decoder hardware "+hardware+" init "+initializationDurationMs.coerceIn(0,999999)+" ms")
-                }
-                override fun onDroppedVideoFrames(eventTime:AnalyticsListener.EventTime,droppedFrames:Int,elapsedMs:Long){
-                    Diagnostics.add("Native dropped "+droppedFrames.coerceAtLeast(0)+" frames in "+elapsedMs.coerceAtLeast(0)+" ms")
-                }
-            })
             p.addListener(object:Player.Listener{
                 override fun onRenderedFirstFrame(){
                     if(first)return;first=true
-                    val elapsed=SystemClock.elapsedRealtime()-began
-                    Diagnostics.add("Native first frame $elapsed ms")
-                    status.text="Native video test · first frame $elapsed ms · muted"
-                }
-                override fun onVideoSizeChanged(videoSize:VideoSize){
-                    Diagnostics.add("Native size "+videoSize.width+"x"+videoSize.height)
+                    status.text="Native video · muted"
                 }
                 override fun onPlayerError(error:PlaybackException){
-                    Diagnostics.add("Native test failed code "+error.errorCode)
                     close()
                 }
             })
             val media=ProgressiveMediaSource.Factory{UnixVideoSource(path,base,source)}.createMediaSource(MediaItem.fromUri("homecam-private://video"))
             p.setMediaSource(media);p.prepare();p.playWhenReady=true
-            main.postDelayed({if(!first){Diagnostics.add("Native first frame timeout");close()}},12000)
+            main.postDelayed({if(!first)close()},12000)
             main.postDelayed({close()},85000)
-        } catch(_:Exception){Diagnostics.add("Native test initialization failed");close()}
+        } catch(_:Exception){close()}
     }
     fun close(){
         if(closed)return;closed=true;main.removeCallbacksAndMessages(null)
         player?.release();player=null
         dialog?.dismiss();dialog=null
-        Diagnostics.add("Native test ended")
         finished()
     }
 }

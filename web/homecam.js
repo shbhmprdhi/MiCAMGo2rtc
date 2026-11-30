@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -19,7 +19,6 @@ function nativeCall(kind,fields={},timeout=6000){
         catch{clearTimeout(timer);pending.delete(id);reject(new Error('Local control unavailable'));}
     });
 }
-const event=t=>nativeCall('event',{event:t}).catch(()=>{});
 const setupStatus=t=>{$('setupStatus').textContent=t;$('homeStatus').textContent=t;updateHomeStatus();};
 function updateHomeStatus(){const allLive=sessions.size>0&&[...sessions.values()].every(s=>s.first!=null);$('homeStatus').hidden=allLive||!$('homeStatus').textContent;}
 function cloudError(r){
@@ -39,7 +38,6 @@ async function controlFetch(name,params={},options={}){
 }
 async function api(name,params={},options={}){
     const r=await controlFetch(name,params,options);
-    event('API '+(options.method||'GET')+' '+name+' '+r.status);
     if(!r.ok)throw new Error(cloudError(r)||'Local request failed ('+r.status+'). Please try again.');
     return r;
 }
@@ -51,28 +49,10 @@ const renewalAttempts=new Set();let priorityCamera=null;
 const sessionToast=status=>nativeCall("session-toast",{status}).catch(()=>{});
 const needsRenewal=card=>!card.ready&&["missing","expired","rejected"].includes(card.sessionState||"missing");
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;return prefs;}
+async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);return prefs;}
 const sessions=new Map();
-let protocolDebug=false;
-async function getProtocolDebug(enabled){
-    try{const r=await nativeCall("protocol-debug",typeof enabled==="boolean"?{enabled}:{});if(r.status!==200)return;
-        const was=protocolDebug;protocolDebug=JSON.parse(r.body).enabled===true;$('protocolDebug').checked=protocolDebug;
-        if(protocolDebug&&!was)for(const s of sessions.values())if(s.first!==null&&s.player)s.sampleProtocol();
-    }catch{}
-}
 let nativeTesting=false;
-let focused=null, previousScroll=0, nextCameraNumber=0, verbosePlayback=false;
-const profileName=source=>source?.endsWith('_q3')?'3':source?.endsWith('_qauto')?'auto':source?.endsWith('_sd')?'sd':source?.endsWith('_hd')?'hd':'unknown';
-const metric=n=>Math.max(0,Math.min(99999999,Math.round(Number.isFinite(n)?n:0)));
-function videoCodec(raw){
-    const s=String(raw||'').toLowerCase();
-    return /h265|hevc|hvc1|hev1/.test(s)?'h265':/h264|avc1|avc3/.test(s)?'h264':/vp8/.test(s)?'vp8':/vp9|vp09/.test(s)?'vp9':/av1|av01/.test(s)?'av1':'unknown';
-}
-function audioCodec(raw){
-    const s=String(raw||'').toLowerCase();
-    return /mp4a|aac/.test(s)?'aac':/flac/.test(s)?'flac':/opus/.test(s)?'opus':/pcma/.test(s)?'pcma':/pcmu/.test(s)?'pcmu':'unknown';
-}
-
+let focused=null, previousScroll=0;
 class HomeVideo extends VideoRTC {
     oninit(){super.oninit();this.video.muted=true;this.video.autoplay=true;this.video.controls=false;}
     homecamLiveRate(gap){return livePlaybackRate(gap,this.relaxedBuffer===true);}
@@ -98,7 +78,7 @@ customElements.define('homecam-video',HomeVideo);
 
 class CameraSession {
     constructor(card){
-        this.number=++nextCameraNumber;this.card=card;this.modes=playableModes();this.policy=new PlaybackPolicy(this.modes);
+        this.card=card;this.modes=playableModes();this.policy=new PlaybackPolicy(this.modes);
         this.expanded=false;this.audioWanted=false;this.audioPlayer=null;this.audioTimer=null;
         this.zoom=1;this.panX=0;this.panY=0;this.fill=false;this.pointers=new Map();this.gesture=null;this.controlTimer=null;this.tapTimer=null;this.lastTap=0;
         this.hints=[null,null];this.plans=[viewingPlan(card,this.modes,false),viewingPlan(card,this.modes,true)];this.plan=this.plans[0];
@@ -135,7 +115,6 @@ class CameraSession {
         meta.addEventListener('pointerdown',()=>{if(this.expanded)this.showControls();});
         this.prepare.hidden=this.retry.hidden=this.audio.hidden=this.full.hidden=true;
     }
-    trace(message){event("Playback C"+this.number+" "+(this.expanded?"full":"home")+" "+message);}
     setStatus(text,live=false,overlay=text){
         this.state.textContent=text;this.state.classList.toggle('live',live);
         this.overlay.textContent=overlay;this.overlay.hidden=live;this.overlay.classList.toggle('offline',/unavailable|paused|restore|offline/i.test(text+' '+overlay));
@@ -163,11 +142,10 @@ class CameraSession {
     }
     setExpanded(value){
         if(this.expanded===value)return;
-        const old=profileName(this.currentSource||this.plan.source);
         for(const s of sessions.values())s.mute();
         this.stop("switch");this.expanded=value;this.policy.reset();this.retryMode=null;
         this.plan=this.plans[Number(value)];
-        this.trace("switch "+old+" to "+profileName(this.plan.source)+" "+(value?"fullscreen":"home"));
+        
         this.full.textContent=value?'Close':'Fullscreen';this.full.hidden=false;
         this.node.classList.toggle('expanded',value);
         this.motorState='inactive';this.motorNotice.textContent='Connecting…';this.updateMotorControls(false);
@@ -212,13 +190,12 @@ class CameraSession {
         p.mode=mode;p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;p.visibilityThreshold=0;
         p.onFailure=reason=>{if(this.player===p)this.fail(reason);};
         this.view.insertBefore(p,this.overlay);
-        this.started=this.lastFrame=performance.now();this.first=null;this.lastMediaTime=-1;
-        this.currentSource=source;this.currentMode=mode;this.lastSample=performance.now();this.lastFrames=0;this.lastDropped=0;this.waitCount=0;
-        this.trace("start "+profileName(source)+" "+mode);
+        this.lastFrame=performance.now();this.first=null;this.lastMediaTime=-1;
+        this.currentSource=source;this.currentMode=mode;this.waitCount=0;
+        
         const video=p.video;
         video.addEventListener('error',()=>{if(this.player===p)this.fail("media");});
-        for(const type of ["playing","waiting","stalled","resize"]){video.addEventListener(type,()=>{if(this.player===p&&verbosePlayback)this.trace("media "+type);});}
-        video.addEventListener('waiting',()=>{if(this.player===p&&this.first!==null&&++this.waitCount>=2&&!p.relaxedBuffer){p.relaxedBuffer=true;this.trace('buffer relaxed');}});
+        video.addEventListener('waiting',()=>{if(this.player===p&&this.first!==null&&++this.waitCount>=2&&!p.relaxedBuffer){p.relaxedBuffer=true;}});
         video.addEventListener('resize',()=>{if(this.player===p)this.applyZoom();});
         this.applyZoom();
         video.addEventListener('playing',()=>{if(this.player===p&&!video.requestVideoFrameCallback)this.frame();});
@@ -232,72 +209,25 @@ class CameraSession {
     }
     frame(){
         const now=performance.now();this.lastFrame=now;
-        if(this.first===null){this.first=now;event('Camera first frame '+Math.round(now-this.started)+' ms');const v=this.player.video;this.trace('first '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' '+metric(now-this.started)+' ms');this.setStatus('Live',true,'');if(protocolDebug)this.sampleProtocol();if(this.expanded)this.checkMotor();if(this.audioWanted)this.startAudio();}
+        if(this.first===null){this.first=now;this.setStatus('Live',true,'');if(this.expanded)this.checkMotor();if(this.audioWanted)this.startAudio();}
         if(now-this.first>=15000)this.policy.stable();
     }
     tick(){
         const p=this.player;if(!p)return;const v=p.video;
         if(!v.requestVideoFrameCallback&&v.currentTime!==this.lastMediaTime&&v.readyState>=2){this.lastMediaTime=v.currentTime;this.frame();}
-        const quality=v.getVideoPlaybackQuality?.();
         if(this.first!==null){
-            if(verbosePlayback&&performance.now()-this.lastSample>=10000)this.sample(p,quality);
             this.stats.textContent=(v.videoWidth?(v.videoWidth>=2304&&v.videoHeight>=1296?'2K · ':v.videoWidth<=640?'SD · ':'')+v.videoWidth+'×'+v.videoHeight:'Video')+' · Local';
             if(!this.plan.locked&&!this.probeObserved&&v.videoWidth>0&&v.videoHeight>0&&performance.now()-this.first>=(this.expanded?2000:0)){
                 this.probeObserved=true;
-                const profile=this.plan.source.endsWith('_q3')?'3':this.plan.source.endsWith('_qauto')?'auto':this.plan.source.endsWith('_sd')?'sd':'hd';
-                event('Quality '+profile+' '+v.videoWidth+'x'+v.videoHeight);
                 const action=this.plan.observe(v.videoWidth,v.videoHeight);
                 if(action==='stay'&&this.plan.locked)this.saveHint(this.currentSource,this.currentMode,v.videoWidth*v.videoHeight);
-                if(action==='next'||action==='best'){this.trace('switch '+profile+' to '+profileName(this.plan.source)+' '+(action==='best'?'best':'probe'));this.switchQuality();return;}
+                if(action==='next'||action==='best'){this.switchQuality();return;}
             }
         }
         if(active&&!document.hidden&&performance.now()-this.lastFrame>12000)this.fail('watchdog');
     }
-    async sampleProtocol(){
-        if(!protocolDebug||!this.player||!this.currentSource)return;
-        const player=this.player,source=this.currentSource;
-        let info={protocol:"unavailable",scope:"unknown",model:"unknown"},status="local-error";
-        for(let attempt=0;attempt<3;attempt++){
-            if(!protocolDebug||this.player!==player||this.currentSource!==source)return;
-            try{
-                const r=await controlFetch("homecam/protocol",{src:source});
-                status=[200,400,404,409,503].includes(r.status)?String(r.status):"other";
-                if(r.ok){info=await r.json();break;}
-                if(r.status!==409||attempt===2)break;
-                await sleep(200);
-            }catch{status="local-error";break;}
-        }
-        if(protocolDebug&&this.player===player&&this.currentSource===source)nativeCall("protocol-event",{camera:"C"+this.number,protocol:info.protocol,scope:info.scope,model:info.model,status}).catch(()=>{});
-    }
-    async sample(p,quality){
-        const now=performance.now(),elapsed=now-this.lastSample;
-        const frames=metric(quality?.totalVideoFrames),dropped=metric(quality?.droppedVideoFrames);
-        const interval=frameDelta(frames,dropped,this.lastFrames,this.lastDropped,elapsed);
-        const fps=quality?metric(interval.fps):0;
-        this.lastSample=now;this.lastFrames=frames;this.lastDropped=dropped;
-        const v=p.video;
-        let buffered=0;
-        try{for(let i=0;i<v.buffered.length;i++)if(v.currentTime>=v.buffered.start(i)&&v.currentTime<=v.buffered.end(i))buffered=metric((v.buffered.end(i)-v.currentTime)*1000);}catch{}
-        let vc=videoCodec(p.mseCodecs),ac=audioCodec(p.mseCodecs);
-        if(p.mode==='mse'&&ac==='unknown')ac='none';
-        if(p.pc){
-            try{
-                const reports=await p.pc.getStats();
-                for(const report of reports.values()){
-                    if(report.type!=='inbound-rtp'||!report.codecId)continue;
-                    const mime=reports.get(report.codecId)?.mimeType||'';
-                    if(mime.startsWith('video/'))vc=videoCodec(mime);
-                    if(mime.startsWith('audio/'))ac=audioCodec(mime);
-                }
-                if(!v.srcObject?.getAudioTracks?.().length)ac='none';
-            }catch{}
-        }
-        if(this.player!==p||!verbosePlayback)return;
-        this.trace('sample '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' video '+vc+' audio '+ac+' fps '+fps+' frames '+interval.frames+' dropped '+interval.dropped+' buffered '+buffered+' ms');
-    }
     stop(reason="other"){
         this.motorCheck++;this.motorState='inactive';this.updateMotorControls(false);
-        if(this.player)this.trace("stop "+reason);
         this.stopAudio();
         if(this.timer!==null){clearTimeout(this.timer);this.timer=null;}
         const p=this.player;this.player=null;
@@ -312,7 +242,7 @@ class CameraSession {
     }
     async fail(reason="unknown"){
         if(!this.player||this.checkingFailure)return;
-        this.trace("failure "+reason+" "+profileName(this.currentSource)+" "+this.currentMode);
+        
         this.stop("failure");
         if(!this.eligible())return;
         this.checkingFailure=true;
@@ -333,9 +263,7 @@ class CameraSession {
         }
         this.setStatus('Reconnecting…');this.stats.textContent='';
         if(!this.plan.locked){
-            const old=profileName(this.currentSource);
             const action=this.plan.failure();
-            if(action!=='failed')this.trace('switch '+old+' to '+profileName(this.plan.source)+' fallback');
             if(action==='failed'){this.setStatus('Connection unavailable');this.retry.hidden=false;return;}
             this.timer=setTimeout(()=>{this.timer=null;this.start();},1000);
             return;
@@ -343,9 +271,7 @@ class CameraSession {
         const delay=this.policy.fail();
         this.retryMode=this.modes[(this.modes.indexOf(this.retryMode||this.plan.mode)+1)%this.modes.length];
         if(delay===null||this.policy.failures>=Math.max(1,this.modes.length)){
-            const old=profileName(this.currentSource);
             const action=this.plan.rejectSelected();this.policy.reset();this.retryMode=null;
-            if(action!=='failed')this.trace('switch '+old+' to '+profileName(this.plan.source)+' fallback');
             if(action==='failed'){this.setStatus('Connection unavailable');this.retry.hidden=false;return;}
             this.setStatus('Trying fallback quality…');
             this.timer=setTimeout(()=>{this.timer=null;this.start();},1000);
@@ -377,7 +303,7 @@ class CameraSession {
         const video=this.player.video;
         // WebRTC already negotiated an audio track: use that synchronized track.
         if(video.srcObject?.getAudioTracks?.().length){
-            video.muted=false;this.player.play();this.audio.textContent='Mute';this.trace('audio embedded-rtc');return;
+            video.muted=false;this.player.play();this.audio.textContent='Mute';return;
         }
         // MSE can have video but no usable audio. Keep the video and try a
         // receive-only WebRTC audio consumer of the SAME registered stream.
@@ -385,15 +311,15 @@ class CameraSession {
         const p=document.createElement('homecam-video');this.audioPlayer=p;
         p.className='audio-receiver';p.mode='webrtc';p.media='audio';
         p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;p.visibilityThreshold=0;
-        this.trace('audio rtc-start');
-        const failed=()=>{if(this.audioPlayer===p){this.trace('audio rtc-failed');this.stopAudio();this.mseAudioFallback();}};
+        
+        const failed=()=>{if(this.audioPlayer===p){this.stopAudio();this.mseAudioFallback();}};
         p.onFailure=failed;
         this.view.append(p);
         this.audio.textContent='Connecting audio…';
         const ready=()=>{
             if(this.audioPlayer!==p||!this.audioWanted||!p.video.srcObject?.getAudioTracks?.().length)return;
             if(this.audioTimer!==null){clearTimeout(this.audioTimer);this.audioTimer=null;}
-            p.video.muted=false;p.play();this.audio.textContent='Mute';this.trace('audio rtc-track');
+            p.video.muted=false;p.play();this.audio.textContent='Mute';
         };
         p.video.addEventListener('loadeddata',ready);
         p.video.addEventListener('playing',ready);
@@ -407,16 +333,16 @@ class CameraSession {
         if(!this.audioWanted||!this.player)return;
         const codecs=this.player.mseCodecs||'';
         if(/mp4a|flac|opus/i.test(codecs)){
-            this.player.video.muted=false;this.player.play();this.audio.textContent='Mute';this.trace('audio mse-track');
+            this.player.video.muted=false;this.player.play();this.audio.textContent='Mute';
         }else{
-            this.audioWanted=false;this.audio.textContent='Audio unavailable · Retry';this.trace('audio unavailable');
+            this.audioWanted=false;this.audio.textContent='Audio unavailable · Retry';
         }
     }
     toggleAudio(){
         if(!this.player||this.first===null)return;
-        if(this.audioWanted){this.audioWanted=false;this.stopAudio();this.audio.textContent='Unmute';this.trace('audio muted');return;}
+        if(this.audioWanted){this.audioWanted=false;this.stopAudio();this.audio.textContent='Unmute';return;}
         for(const other of sessions.values())if(other!==this){other.audioWanted=false;other.stopAudio();other.audio.textContent='Unmute';}
-        this.audioWanted=true;this.trace('audio requested');this.startAudio();
+        this.audioWanted=true;this.startAudio();
     }
     updateMotorControls(live){
         this.dpad.hidden=!this.expanded;
@@ -434,7 +360,7 @@ class CameraSession {
                 state=r.status===204?'ready':r.status===409?'inactive':r.status===422?'unsupported':r.status===404?'missing':'unavailable';
             }catch{}
             if(generation!==this.motorCheck||this.player!==player||!this.expanded)return;
-            this.trace('motor capability '+state);
+            
             if(state==='inactive'&&attempt<2){await sleep(500);continue;}
             this.motorState=state;
             this.motorNotice.textContent={ready:'PTZ · Experimental',inactive:'Camera not ready',unsupported:'PTZ unsupported',missing:'PTZ route unavailable',unavailable:'PTZ check failed'}[state];
@@ -445,12 +371,12 @@ class CameraSession {
         if(!this.expanded||!active||document.hidden||this.first===null||this.motorState!=='ready'||this.motorBusy||performance.now()-this.motorLast<650)return;
         const player=this.player,source=this.currentSource;
         this.motorLast=performance.now();this.motorBusy=true;this.updateMotorControls(true);this.showControls();
-        this.motorNotice.textContent='Sending…';this.trace('motor '+direction+' requested');
+        this.motorNotice.textContent='Sending…';
         try{
             const r=await controlFetch('homecam/motor',{src:source,direction},{method:'POST'});
-            this.trace('motor '+direction+' '+(r.ok?'sent':'failed'));
+            
             if(this.expanded&&this.player===player)this.motorNotice.textContent=r.ok?'Command sent':r.status===409?'Camera not ready':r.status===422?'Motor unavailable':r.status===429?'Wait a moment':'Movement failed';
-        }catch{this.trace('motor '+direction+' failed');if(this.expanded&&this.player===player)this.motorNotice.textContent='Movement not confirmed';}
+        }catch{if(this.expanded&&this.player===player)this.motorNotice.textContent='Movement not confirmed';}
         finally{this.motorBusy=false;this.updateMotorControls(this.first!==null);if(this.expanded)this.showControls();}
     }
     showControls(){
@@ -617,10 +543,7 @@ $('settings').onclick=openSetup;
 $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=refreshCards;
-$('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
-$('protocolDebug').onchange=()=>getProtocolDebug($('protocolDebug').checked);
-$('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});};
 $('region').onchange=()=>getPrefs(true).catch(()=>{});
 $('auto').onchange=()=>getPrefs(true).catch(()=>{});
 $('reauth').onclick=()=>{$('login').hidden=false;$('login').elements.username.focus();};
@@ -660,10 +583,7 @@ async function prepareOne(session,manual=false,automatic=false){
         if(!active||document.hidden)throw Error('Continue when the app is open.');
         session.stop();session.setStatus('Refreshing…',false,'Restoring local session');sessionToast('renewing');
         const renewalMode=manual?'manual':automatic?'automatic':'setup';
-        event('Session renewal C'+session.number+' '+renewalMode+' requested');
         const r=await controlFetch('homecam/prepare',{src:session.card.hd},{method:'POST'});
-        event('Session renewal C'+session.number+' '+renewalMode+' '+(r.ok?'success':'failed'));
-        event('API POST homecam/prepare '+r.status);
         if(!r.ok){if(r.status===423||r.status===429)sessionToast('paused');throw Error(cloudError(r)||'Session renewal unavailable');}
         sessionToast('renewed');
         renderCards(await(await api('homecam/cameras')).json());
@@ -778,7 +698,7 @@ let bootAttempts=0, nextBoot=0, bootBusy=false;
 window.homecamStart=async()=>{
     if(window.homecamReady||refreshing||bootBusy||bootAttempts>=3||performance.now()<nextBoot)return;
     bootAttempts++;bootBusy=true;
-    getPrefs().catch(()=>{});getProtocolDebug();
+    getPrefs().catch(()=>{});
     try{const r=await nativeCall('media-ticket');if(r.status!==200||!/^[0-9a-f]{64}$/.test(r.body))throw Error('Media authorization unavailable');mediaTicket=r.body;}
     catch{nextBoot=performance.now()+500*bootAttempts;bootBusy=false;return;}
     try{if(!await refreshCards())nextBoot=performance.now()+500*bootAttempts;}finally{bootBusy=false;}
