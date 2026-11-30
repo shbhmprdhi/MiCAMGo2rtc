@@ -33,23 +33,3 @@ func TestHomeCamMotorStatus(t *testing.T){
     if !errors.Is(s.HomeCamMotorStatus(),ErrHomeCamMotorUnsupported){t.Fatal("unsupported status")}
     if !errors.Is(s.HomeCamMotor(1),ErrHomeCamMotorUnsupported)||m.calls!=1{t.Fatal("unsupported motor moved")}
 }
-
-func TestHomeCamMotorProtocolInactive(t *testing.T){
-    s:=NewStream("test")
-    if _,_,_,err:=s.HomeCamProtocolInfo();err!=ErrHomeCamMotorInactive{t.Fatal("inactive producer must not dial")}
-}
-
-type testProtocol struct{core.Producer}
-func(*testProtocol)HomeCamProtocolInfo()(string,string,string){return "cs2+udp","private","chuangmi.camera.046c04"}
-func TestHomeCamMotorProtocolActive(t *testing.T){
-    s:=NewStream("test")
-    s.producers[0].conn=&testProtocol{}
-    s.producers[0].state=stateStart
-    s.consumers=[]core.Consumer{nil}
-    p,scope,m,err:=s.HomeCamProtocolInfo()
-    if err!=nil||p!="cs2+udp"||scope!="private"||m!="chuangmi.camera.046c04"{t.Fatal("active metadata missing")}
-    s.producers[0].mu.Lock()
-    _,_,_,err=s.HomeCamProtocolInfo()
-    s.producers[0].mu.Unlock()
-    if err!=ErrHomeCamMotorBusy{t.Fatal("busy producer should not wait")}
-}

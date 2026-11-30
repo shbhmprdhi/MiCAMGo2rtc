@@ -32,18 +32,3 @@ func (s *Stream) homeCamMotor(operation int) error {
     if operation==0{return nil}
     return motor.HomeCamMotor(operation)
 }
-
-// Read-only snapshot of a running producer. Same lock order as motor status.
-func(s *Stream) HomeCamProtocolInfo()(string,string,string,error){
-    if !s.mu.TryLock(){return "","","",ErrHomeCamMotorBusy}
-    if len(s.consumers)==0||len(s.producers)!=1{s.mu.Unlock();return "","","",ErrHomeCamMotorInactive}
-    producer:=s.producers[0]
-    if !producer.mu.TryLock(){s.mu.Unlock();return "","","",ErrHomeCamMotorBusy}
-    defer producer.mu.Unlock()
-    s.mu.Unlock()
-    if producer.state!=stateStart||producer.conn==nil{return "","","",ErrHomeCamMotorInactive}
-    info,ok:=producer.conn.(interface{HomeCamProtocolInfo()(string,string,string)})
-    if !ok{return "other","unknown","unknown",nil}
-    protocol,scope,model:=info.HomeCamProtocolInfo()
-    return protocol,scope,model,nil
-}

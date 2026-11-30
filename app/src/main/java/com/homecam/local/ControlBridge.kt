@@ -130,7 +130,6 @@ internal class ControlBridge(
                         if (method == "GET" && target == "api/homecam/cameras") android.util.Log.i("HomeCam", "Web control handshake received")
                         val cloud = (target.substringBefore('?') == "api/xiaomi" && (method == "POST" || target.contains("?"))) ||
                             (target.substringBefore('?') == "api/homecam/prepare" && method == "POST")
-                        val rdt = target.substringBefore('?') == "api/homecam/rdt-test" && method == "POST"
                         val executor = if (cloud) cloudWorker else localWorker
                         executor.execute {
                             if (closed) return@execute
@@ -138,7 +137,7 @@ internal class ControlBridge(
                                 val body = obj.optString("body")
                                 // Retry only read-only local requests, never cloud or mutations.
                                 try {
-                                    control.request(method, target, body, timeout = if (cloud) 90_000 else if (rdt) 85_000 else 1_800)
+                                    control.request(method, target, body, timeout = if (cloud) 90_000 else 1_800)
                                 } catch (first: java.io.IOException) {
                                     if (cloud || method != "GET" || body.isNotEmpty()) throw first
                                     Thread.sleep(100)

@@ -1,7 +1,7 @@
 diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 --- a/pkg/xiaomi/miss/producer.go
 +++ b/pkg/xiaomi/miss/producer.go
-@@ -1,204 +1,238 @@
+@@ -1,204 +1,216 @@
 -package miss
 -
 -import (
@@ -223,20 +223,16 @@ diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 +type Producer struct {
 +	core.Connection
 +	client *Client
-+	homecamBegan time.Time
-+	homecamID uint32
 +	homecamProbe *probeReplay
 +}
 +
 +func Dial(rawURL string) (core.Producer, error) {
-+	began := time.Now()
 +	id := core.NewID()
 +	client, err := NewClient(rawURL)
 +	if err != nil {
 +		return nil, err
 +	}
 +
-+	connected := time.Now()
 +	u, _ := url.Parse(rawURL)
 +	query := u.Query()
 +
@@ -246,7 +242,6 @@ diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 +		return nil, fmt.Errorf("%w: %w",ErrHomeCamMediaStart,err)
 +	}
 +
-+	mediaStarted := time.Now()
 +	replay := &probeReplay{}
 +	medias, err := probeWithReplay(client, query.Get("audio") != "0", replay)
 +	if err != nil {
@@ -254,7 +249,6 @@ diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 +		return nil, fmt.Errorf("%w: %w",ErrHomeCamMediaProbe,err)
 +	}
 +
-+	fmt.Printf("homecam_miss_timing %d connect %d media %d probe %d ms\n", id, connected.Sub(began).Milliseconds(), mediaStarted.Sub(connected).Milliseconds(), time.Since(mediaStarted).Milliseconds())
 +	return &Producer{
 +		Connection: core.Connection{
 +			ID:         id,
@@ -266,8 +260,6 @@ diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 +			Transport:  client,
 +		},
 +		client: client,
-+		homecamBegan: began,
-+		homecamID: id,
 +		homecamProbe: replay,
 +	}, nil
 +}
@@ -354,10 +346,8 @@ diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 +
 +func (p *Producer) Start() error {
 +	var audioTS uint32
-+	var firstPacket, firstVideo, firstKey bool
 +	var replay []*Packet
 +	if p.homecamProbe != nil { replay = p.homecamProbe.take(time.Now()); p.homecamProbe = nil }
-+	if len(replay)>0 { fmt.Printf("homecam_miss_replay %d hit %d packets\n",p.homecamID,len(replay)) } else { fmt.Printf("homecam_miss_replay %d miss 0 packets\n",p.homecamID) }
 +	for {
 +		var pkt *Packet
 +		if len(replay)>0 { pkt=replay[0]; replay[0]=nil; replay=replay[1:] } else {
@@ -367,10 +357,6 @@ diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 +			if err!=nil{return err}
 +		}
 +
-+		if !firstPacket {
-+			firstPacket = true
-+			fmt.Printf("homecam_miss_first %d packet %d ms\n", p.homecamID, time.Since(p.homecamBegan).Milliseconds())
-+		}
 +		p.Recv += len(pkt.Payload)
 +
 +		// TODO: rewrite this
@@ -385,14 +371,6 @@ diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 +					Timestamp:      TimeToRTP(pkt.Timestamp, 90000),
 +				},
 +				Payload: annexb.EncodeToAVCC(pkt.Payload),
-+			}
-+			if !firstVideo {
-+				firstVideo = true
-+				fmt.Printf("homecam_miss_first %d video %d ms\n", p.homecamID, time.Since(p.homecamBegan).Milliseconds())
-+			}
-+			if !firstKey && probeKeyframe(pkt.CodecID,pkt2.Payload) {
-+				firstKey = true
-+				fmt.Printf("homecam_miss_first %d keyframe %d ms\n", p.homecamID, time.Since(p.homecamBegan).Milliseconds())
 +			}
 +			if pkt.CodecID == codecH264 {
 +				name = core.CodecH264
