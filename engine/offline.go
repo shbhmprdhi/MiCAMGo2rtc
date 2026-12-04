@@ -32,7 +32,7 @@ var sessionAttempt atomic.Uint32
 const maxCameraSessions = 8
 const originalSessionLifetime = time.Hour
 const sessionLifetime = 7*24*time.Hour
-const localRetryInterval = 20*time.Second
+const localRetryInterval = time.Second
 // Avoid cycling freshly issued keys on ambiguous auth replies; this is not a Xiaomi expiry claim.
 const unknownAuthRecoveryAge = 5*time.Minute
 
@@ -130,6 +130,9 @@ func apiPrepareOffline(w http.ResponseWriter,r *http.Request) {
         wait,security,busy:=protection.remaining()
         api.ResponseJSON(w,map[string]any{"ready":status=="ready"||status=="checking","sessionState":status,"retryAfter":wait,"security":security,"busy":busy})
     case http.MethodPost:
+        // A status change between the dashboard GET and POST must not cause a redundant cloud dial.
+        status:=localSessionStatus(u,time.Now())
+        if status=="ready"||status=="checking"||status=="unreachable" {api.ResponseJSON(w,map[string]bool{"ready":status!="unreachable"});return}
         log.Info().Msg("homecam_cloud_begin")
         if err=prepareOfflinePersist(u,getCameraURL,func(id string,s savedSession)error{return app.SaveHomeCamSession(id,s)});err!=nil {
             log.Info().Msg("homecam_cloud_failed")
@@ -229,7 +232,7 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
     started:=time.Now()
     producer,err:=dial(raw)
     outcome:="unreachable"
-    if err==nil{outcome="accepted"}else if errors.Is(err,miss.ErrHomeCamAuthRejected){outcome="rejected"}else if !stale&&!errors.Is(err,miss.ErrHomeCamAuthUnknown){outcome="failed"}
+    if err==nil{outcome="accepted"}else if errors.Is(err,miss.ErrHomeCamAuthRejected){outcome="rejected"}else if !stale&&!errors.Is(err,miss.ErrHomeCamAuthUnknown)&&!errors.Is(err,miss.ErrHomeCamTransport){outcome="failed"}
     stage,kind:=sessionFailure(err)
     elapsed:=time.Since(started).Milliseconds();if elapsed>99999999{elapsed=99999999}
     fmt.Printf("homecam_session_detail C%d A%d age %d min %s %s %s %d ms\n",slot,attempt,age,outcome,stage,kind,elapsed)

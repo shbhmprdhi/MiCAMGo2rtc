@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -49,7 +49,6 @@ let active=true, cloudBusy=false, challengeType='verify', accountsLoaded=false, 
 let prefs={region:"i2",auto:false,wifi:false}, firstLogin=true, page="home", onboardingAttempted=false;
 const renewalAttempts=new Set();
 const sessionToast=status=>nativeCall("session-toast",{status}).catch(()=>{});
-const needsRenewal=card=>!card.ready&&["missing","expired","rejected","auth-unknown"].includes(card.sessionState||"missing");
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;return prefs;}
 const sessions=new Map();
@@ -197,6 +196,7 @@ class CameraSession {
         this.retry.hidden=true;
         if(!this.card.ready){
             if(this.card.sessionState==='unreachable'){this.setStatus('Camera unreachable',false,'Saved credentials retained');this.retry.hidden=false;}
+            else if(renewalAttempts.has(this.card.id))this.setStatus('Connection unavailable',false,'Automatic connection attempt completed');
             else this.setStatus('Connecting…',false,'Establishing local connection');
             return;
         }
@@ -618,7 +618,7 @@ $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
 $('protocolDebug').onchange=()=>getProtocolDebug($('protocolDebug').checked);
 $('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});};
 $('region').onchange=()=>getPrefs(true).catch(()=>{});
-$('auto').onchange=()=>getPrefs(true).catch(()=>{});
+$('auto').onchange=()=>getPrefs(true).then(()=>automaticRenewal()).catch(()=>{});
 $('reauth').onclick=()=>{$('login').hidden=false;$('login').elements.username.focus();};
 
 // No countdown on successful operations. A blocked guard returns immediately;
@@ -648,11 +648,17 @@ async function prepareOne(session,automatic=false){
 async function renewAll(automatic=false){
     for(let n=0;n<8;n++){
         if(!active||document.hidden)break;
-        const session=[...sessions.values()].find(s=>needsRenewal(s.card)&&!renewalAttempts.has(s.card.id));
-        if(!session)break;
+        const card=nextRenewal([...sessions.values()].map(s=>s.card),renewalAttempts);
+        if(!card)break;
+        const session=sessions.get(card.id);
         if(automatic){await getPrefs();if(!prefs.auto||!prefs.wifi)break;}
         renewalAttempts.add(session.card.id);
-        await prepareOne(session,automatic);
+        try{await prepareOne(session,automatic);}
+        catch(e){
+            // A guard block is account-wide; do not leave other pending cards spinning.
+            if(active&&!document.hidden)for(const other of sessions.values())if(other!==session&&needsRenewal(other.card))other.setStatus('Connection unavailable',false,e.message);
+            throw e;
+        }
     }
 }
 async function automaticRenewal(){

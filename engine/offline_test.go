@@ -125,7 +125,7 @@ func TestHomeCamOfflineUnknownAuthRecovery(t *testing.T) {
     u,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=sd")
     v,_:=url.Parse(offlineKey(u));q:=v.Query();q.Set("vendor","cs2");v.RawQuery=q.Encode()
     now:=time.Now().Truncate(time.Second)
-    for _,tc:=range []struct{age time.Duration;err error;want string}{{20*time.Minute,miss.ErrHomeCamAuthUnknown,"auth-unknown"},{time.Minute,miss.ErrHomeCamAuthUnknown,"unreachable"},{2*time.Hour,miss.ErrHomeCamTransport,"unreachable"}} {
+    for _,tc:=range []struct{age time.Duration;err error;want string}{{20*time.Minute,miss.ErrHomeCamAuthUnknown,"auth-unknown"},{time.Minute,miss.ErrHomeCamAuthUnknown,"unreachable"},{2*time.Hour,miss.ErrHomeCamTransport,"unreachable"},{time.Minute,miss.ErrHomeCamTransport,"unreachable"}} {
         issued:=now.Add(-tc.age)
         offlineMu.Lock();offlineCache[offlineKey(u)]=preparedCamera{source:v.String(),issued:issued,expires:issued.Add(sessionLifetime)};offlineMu.Unlock()
         raw,err:=offlineSource(u);if err!=nil{t.Fatal(err)}

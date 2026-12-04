@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -98,4 +98,17 @@ test('persisted hints cannot bypass SD or select unknown streams',()=>{
     assert.equal(viewingPlan(card,['mse','webrtc'],true,{source:hd,mode:'webrtc',pixels:2304*1296}).mode,'webrtc');
     assert.equal(viewingPlan(card,['mse','webrtc'],false,{source:q3,mode:'webrtc',pixels:2304*1296}).source,sd);
     assert.equal(viewingPlan(card,['mse'],true,{source:'other',mode:'mse',pixels:2304*1296}).source,q3);
+});
+
+test('automatic credential requests are independent, finite and never triggered by local transport failures',()=>{
+    const a={id:'a',ready:false,sessionState:'auth-unknown'},b={id:'b',ready:false,sessionState:'missing'},c={id:'c',ready:false,sessionState:'unreachable'};
+    const attempted=new Set();
+    assert.equal(nextRenewal([a,b,c],attempted),a);
+    attempted.add(a.id);
+    assert.equal(nextRenewal([a,b,c],attempted),b);
+    attempted.add(b.id);
+    assert.equal(nextRenewal([a,b,c],attempted),undefined);
+    assert.equal(needsRenewal({...a,ready:true}),false);
+    assert.equal(needsRenewal(c),false);
+    assert.equal(needsRenewal({...c,sessionState:'rejected'}),true);
 });

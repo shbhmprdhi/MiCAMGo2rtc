@@ -113,3 +113,11 @@ export function frameDelta(total,dropped,previousTotal,previousDropped,ms){
     const lost=Math.min(frames,Math.max(0,dropped-previousDropped));
     return {frames,dropped:lost,fps:Math.round((frames-lost)*1000/Math.max(1,ms))};
 }
+
+// Credential requests are not playback retries. Never use cloud for a transport or decoder failure.
+export function needsRenewal(card){
+    return !card.ready&&['missing','expired','rejected','auth-unknown'].includes(card.sessionState||'missing');
+}
+export function nextRenewal(cards,attempted){
+    return cards.find(card=>needsRenewal(card)&&!attempted.has(card.id));
+}
