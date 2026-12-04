@@ -44,6 +44,7 @@ MiCamGo2RTC is a local-first Android viewer for Xiaomi/Mi Home cameras: native K
 ## Build and handoff
 - The single [Android workflow](.github/workflows/android.yml) is the authoritative full build/test recipe; see [PLAYBOOK.md](docs/agent/PLAYBOOK.md).
 - Add focused regression tests; report commands/results and any not run. Inspect actual CI jobs, not just a queued run.
+- Maintainer release policy (2026-12-04): approved APK-affecting work is not complete merely because a PR is green. After exact-head CI passes and integration is authorized, integrate the reviewed candidate into main with a fresh monotonically increasing version and release notes; verify the trusted signed build and published update.json/APK. Report any pending or failed publication explicitly. Never sign arbitrary topic/PR builds or auto-merge unrelated dependency/experimental PRs.
 - Code/dependency changes that affect APK require increasing version code and updating release-notes at integration; docs/tooling-only changes do not create a new APK. Never replace an existing immutable testing release.
 - Update durable docs only when behavior/decisions change; timestamp historical evidence and link exact source. Do not write a static "latest" dashboard or regenerate a tracked context snapshot.
 - Use the [PR/handoff template](.github/pull_request_template.md); record base/head, files, what changed, validation, release impact, physical evidence, blockers, and next concrete action.

@@ -1,3 +1,5 @@
-• Live-streaming app restored to pre-RDT Alpha20 functionality, with advanced video, protocol and persistent session diagnostics retained.
-• RDT SD-card, archive and recording export functionality and storage-specific logs are preserved on the paused experimental branch only.
-• Existing camera credentials, settings and diagnostic history retained; no deletion of existing recordings or files.
+• Faster startup with event-driven dashboard readiness, batched camera metadata and playback hints, and deferred update checks.
+• No fixed inter-camera cloud cooldown or manual credential refresh; bounded automatic recovery and account protection retained.
+• Independent camera connection coordination, fewer repeated failed dials, cancellation of obsolete playback results and reduced inactive sampling.
+• Existing encrypted credentials, settings, diagnostic history, SD/2K playback, audio, PTZ and signing identity preserved.
+• New startup timing diagnostics; physical camera performance validation pending.
