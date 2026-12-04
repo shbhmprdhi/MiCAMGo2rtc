@@ -148,13 +148,14 @@ func TestHomeCamOfflineDialAdmission(t *testing.T) {
     for _,u:=range []*url.URL{a,b}{if err:=prepareOffline(u,resolver);err!=nil{t.Fatal(err)}}
     rawA,_:=offlineSource(a);rawAlias,_:=offlineSource(alias);rawB,_:=offlineSource(b)
     entered:=make(chan struct{});release:=make(chan struct{});finished:=make(chan error,1)
-    defer func(){select{case <-release:default:close(release)};select{case <-finished:case <-time.After(time.Second):}}()
+    done:=false
+    defer func(){select{case <-release:default:close(release)};if !done {select{case <-finished:case <-time.After(time.Second):}}}()
     go func(){_,err:=dialCached(a,rawA,func(string)(core.Producer,error){close(entered);<-release;return nil,nil},nil);finished<-err}()
     select{case <-entered:case <-time.After(time.Second):t.Fatal("first dial did not enter")}
     if got:=localSessionStatus(alias,time.Now());got!="checking"{t.Fatalf("alias status %s",got)}
     if _,err:=dialCached(alias,rawAlias,func(string)(core.Producer,error){t.Fatal("overlapping alias dial admitted");return nil,nil},nil);err==nil{t.Fatal("busy dial accepted")}
     if _,err:=dialCached(b,rawB,func(string)(core.Producer,error){return nil,nil},nil);err!=nil{t.Fatal("other camera blocked")}
     close(release)
-    select{case err:=<-finished:if err!=nil{t.Fatal(err)};finished<-nil;case <-time.After(time.Second):t.Fatal("dial did not finish")}
+    select{case err:=<-finished:done=true;if err!=nil{t.Fatal(err)};case <-time.After(time.Second):t.Fatal("dial did not finish")}
     if _,err:=dialCached(alias,rawAlias,func(string)(core.Producer,error){return nil,nil},nil);err!=nil{t.Fatal("alias did not resume")}
 }

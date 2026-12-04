@@ -60,7 +60,12 @@ async function getProtocolDebug(enabled){
         if(protocolDebug&&!was)for(const s of sessions.values())if(s.first!==null&&s.player)s.sampleProtocol();
     }catch{}
 }
-let nativeTesting=false;
+let nativeTesting=false, playbackTicker=null;
+function syncPlaybackTicker(){
+    const wanted=active&&!document.hidden&&page==='home'&&!nativeTesting&&sessions.size>0;
+    if(wanted&&playbackTicker===null)playbackTicker=setInterval(()=>{for(const session of sessions.values())session.tick();},1000);
+    else if(!wanted&&playbackTicker!==null){clearInterval(playbackTicker);playbackTicker=null;}
+}
 let focused=null, previousScroll=0, nextCameraNumber=0, verbosePlayback=false;
 const profileName=source=>source?.endsWith('_q3')?'3':source?.endsWith('_qauto')?'auto':source?.endsWith('_sd')?'sd':source?.endsWith('_hd')?'hd':'unknown';
 const metric=n=>Math.max(0,Math.min(99999999,Math.round(Number.isFinite(n)?n:0)));
@@ -231,7 +236,8 @@ class CameraSession {
         const quality=v.getVideoPlaybackQuality?.();
         if(this.first!==null){
             if(verbosePlayback&&performance.now()-this.lastSample>=10000)this.sample(p,quality);
-            this.stats.textContent=(v.videoWidth?(v.videoWidth>=2304&&v.videoHeight>=1296?'2K · ':v.videoWidth<=640?'SD · ':'')+v.videoWidth+'×'+v.videoHeight:'Video')+' · Local';
+            const stats=(v.videoWidth?(v.videoWidth>=2304&&v.videoHeight>=1296?'2K · ':v.videoWidth<=640?'SD · ':'')+v.videoWidth+'×'+v.videoHeight:'Video')+' · Local';
+            if(this.stats.textContent!==stats)this.stats.textContent=stats;
             if(!this.plan.locked&&!this.probeObserved&&v.videoWidth>0&&v.videoHeight>0&&performance.now()-this.first>=(this.expanded?2000:0)){
                 this.probeObserved=true;
                 const profile=this.plan.source.endsWith('_q3')?'3':this.plan.source.endsWith('_qauto')?'auto':this.plan.source.endsWith('_sd')?'sd':'hd';
@@ -525,7 +531,7 @@ class CameraSession {
     }
     async nativeTest(){
         if(!this.expanded||!this.player||this.first===null||nativeTesting)return;
-        const source=this.currentSource;nativeTesting=true;
+        const source=this.currentSource;nativeTesting=true;syncPlaybackTicker();
         // Retain the active 2K connection briefly across the explicit native handoff.
         try{await api('homecam/warm',{src:source},{method:'POST'});}catch{}
         for(const s of sessions.values())s.suspend();
@@ -556,7 +562,7 @@ function exitFullscreen(){
     return true;
 }
 window.homecamBack=()=>{if(exitFullscreen())return true;if(page==='settings'){showPage('home');return true;}return false;};
-window.homecamNativeClosed=()=>{nativeTesting=false;for(const s of sessions.values())if(s.eligible())s.start();};
+window.homecamNativeClosed=()=>{nativeTesting=false;syncPlaybackTicker();for(const s of sessions.values())if(s.eligible())s.start();};
 window.addEventListener('resize',()=>{if(focused)focused.applyZoom();});
 function renderCards(cards){
     if(!Array.isArray(cards))throw new Error('Invalid camera registry');
@@ -567,6 +573,7 @@ function renderCards(cards){
         if(!session){session=new CameraSession(card);sessions.set(card.id,session);$('cameras').append(session.node);session.start();}
         else session.update(card);
     }
+    syncPlaybackTicker();
     $('empty').hidden=safe.length>0;
     $('emptyMessage').textContent='No cameras found yet. Sign in to sync your Xiaomi cameras.';
     $('add').hidden=false;$('reload').hidden=true;
@@ -588,7 +595,7 @@ async function refreshCards(){
 function showPage(next){
     if(focused&&next!=='home')exitFullscreen();
     if(next!=='home'&&next!=='settings')return;
-    page=next;$('home').hidden=next!=='home';$('setup').hidden=next!=='settings';
+    page=next;syncPlaybackTicker();$('home').hidden=next!=='home';$('setup').hidden=next!=='settings';
     $('settings').hidden=next==='settings';$('backHome').hidden=next==='home';$('brandmark').hidden=next==='settings';
     $('intro').hidden=!firstLogin;
     for(const s of sessions.values()) {if(s.eligible())s.start();else s.suspend();}
@@ -734,10 +741,9 @@ async function auth(form){
 }
 $('login').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams(new FormData(e.target));e.target.elements.password.value='';auth(data);};
 $('challenge').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams([[challengeType,$('code').value]]);$('code').value='';auth(data);};
-setInterval(()=>{for(const session of sessions.values())session.tick();},1000);
 function setActive(value){
     const next=!!value&&!document.hidden;
-    if(active===next)return;active=next;
+    if(active===next)return;active=next;syncPlaybackTicker();
     for(const session of sessions.values()){
         session.mute();session.stop('pause');session.policy.reset();
         if(active)session.start();else session.setStatus('Paused');
@@ -748,7 +754,7 @@ function setActive(value){
 let hostActive=true;
 window.homecamSetActive=value=>{hostActive=!!value;setActive(hostActive);};
 document.addEventListener('visibilitychange',()=>setActive(hostActive));
-window.addEventListener('pagehide',()=>{for(const session of sessions.values())session.stop();});
+window.addEventListener('pagehide',()=>{setActive(false);for(const session of sessions.values())session.stop();});
 let bootAttempts=0, bootBusy=false;
 window.homecamStart=async()=>{
     if(window.homecamReady||bootBusy||bootAttempts>=3)return;

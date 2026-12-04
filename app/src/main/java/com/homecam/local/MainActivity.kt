@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
         resumed = true
         updater.resumed()
         web?.evaluateJavascript("window.homecamSetActive?.(true)", null)
+        web?.let { if (firstFrameView === it) scheduleUpdate(it) }
     }
 
     override fun onPause() {
