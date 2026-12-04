@@ -29,6 +29,10 @@ Connector-only agents can get the same evidence with read-only calls to these en
 
 With gh CLI, use `gh api 'repos/shbhmprdhi/MiCAMGo2rtc/branches/main'` and analogous paths; use `gh api --paginate` for lists. With a local clone, inspect `git status --short --branch`, `git remote -v`, `git rev-parse HEAD` and `git ls-remote origin refs/heads/main` first. Fetch and create a separate checkout/worktree as appropriate; do not reset dirty files. For connector-only changes, fetch content by exact SHA, create tree/commit from that SHA and use expected_sha on ref updates. Recheck head at the end.
 
+### Automatic approved app releases
+
+The default-branch `Promote approved app update` workflow listens for successful Android PR CI and owner `/release <full-head-SHA>` comments. Approve only explicitly authorized app work. It promotes same-repo agent branches with unchanged main ancestry, next version and notes, passing exact-head CI and restricted file scope; never executes PR source or uses signing secrets. It then dispatches `android.yml` on main (a GITHUB_TOKEN ref update does not trigger push CI). If promotion is held, inspect its logs; update/retest/reapprove stale candidates. If dispatch fails after main advances, manually run the Android workflow on main. Workflow/build tooling changes remain manually integrated. No release is available until signed main validation and publication succeed.
+
 ### Do not conflate states
 - Source version is not the published version. A queued/superseded run is not green. A successful workflow may intentionally skip publication for an existing tag. Check actual jobs and release assets.
 - The newest testing release is selected by numeric homecam-build-* code, not lexicographic order or GitHub's stable-only latest endpoint. Exclude drafts and require update.json, SHA256SUMS.txt, SIGNING-CERTIFICATE.txt and exactly one APK. Read metadata and validate signer/hash/package/version via app policy before calling it a verified installable update.

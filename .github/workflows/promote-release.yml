@@ -1,0 +1,45 @@
+name: Promote approved app update
+on:
+  workflow_run:
+    workflows: ["Build MiCamGo2RTC APK"]
+    types: [completed]
+  issue_comment:
+    types: [created]
+permissions:
+  contents: read
+concurrency:
+  group: homecam-release-promotion
+  cancel-in-progress: false
+jobs:
+  promote:
+    if: >-
+      github.repository == 'shbhmprdhi/MiCAMGo2rtc' &&
+      ((github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      github.event.comment.author_association == 'OWNER' &&
+      github.event.comment.user.login == 'shbhmprdhi' &&
+      startsWith(github.event.comment.body, '/release ')))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+      pull-requests: read
+      issues: read
+    steps:
+      # workflow_run and issue_comment use the trusted default branch SHA.
+      # Never check out a PR ref or download its artifacts in this job.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Test promotion policy
+        run: python3 scripts/promote-release.py --self-test
+      - name: Promote exact approved candidate and dispatch signed main build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/promote-release.py
