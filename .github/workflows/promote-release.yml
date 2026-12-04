@@ -7,9 +7,6 @@ on:
     types: [created]
 permissions:
   contents: read
-concurrency:
-  group: homecam-release-promotion
-  cancel-in-progress: false
 jobs:
   promote:
     if: >-
@@ -23,6 +20,9 @@ jobs:
       github.event.comment.author_association == 'OWNER' &&
       github.event.comment.user.login == 'shbhmprdhi' &&
       startsWith(github.event.comment.body, '/release ')))
+    concurrency:
+      group: homecam-release-promotion
+      cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
