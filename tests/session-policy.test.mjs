@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -178,4 +178,10 @@ test('local recovery has a finite independent budget, reset only explicitly',()=
   const a=new LocalRecovery(),b=new LocalRecovery();
   assert.deepEqual([a.next(),a.next(),a.next(),a.next(),a.next()],[5000,15000,30000,null,null]);
   assert.equal(b.next(),5000);a.reset();assert.equal(a.next(),5000);
+});
+
+test('diagnostic labels use engine slots, never infer a dashboard ordinal',()=>{
+  assert.equal(diagnosticSlot({diagnosticSlot:7}),7);
+  for(const n of [undefined,null,-1,0,10000,1.5,'2'])assert.equal(diagnosticSlot({diagnosticSlot:n}),0);
+  assert.equal(diagnosticSlot(null),0);
 });

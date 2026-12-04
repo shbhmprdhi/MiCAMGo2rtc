@@ -18,6 +18,7 @@ import (
 
 type cameraCard struct {
     ID string `json:"id"`
+    DiagnosticSlot int `json:"diagnosticSlot"`
     Name string `json:"name"`
     Model string `json:"model"`
     HD string `json:"hd"`
@@ -30,6 +31,18 @@ type cameraCard struct {
 
 var registryMu sync.Mutex
 var cameraNames = map[string]string{}
+
+// Anonymous process-local ordinals. Never emit the actual identity, and never
+// recycle a slot during an engine generation (including cache pruning).
+type diagnosticSlots struct { mu sync.Mutex; slots map[string]int }
+var cameraDiagnosticSlots diagnosticSlots
+func (d *diagnosticSlots) slot(id string) int {
+    d.mu.Lock(); defer d.mu.Unlock()
+    if n,ok:=d.slots[id];ok{return n}
+    if len(d.slots)>=9999{return 0}
+    if d.slots==nil{d.slots=make(map[string]int)}
+    n:=len(d.slots)+1;d.slots[id]=n;return n
+}
 
 func InitHomeCamRegistry() {
     var cfg struct {
@@ -126,7 +139,7 @@ func registeredCameraCards() []cameraCard {
             if source,ok:=variants[auto];ok&&ensureQualityVariant(auto,source){candidates=append(candidates,auto)}
             if sd!=""{candidates=append(candidates,sd)}
         }
-        cards=append(cards,cameraCard{ID:id,Name:name,Model:u.Query().Get("model"),HD:hd,SD:sd,Ready:err==nil,SessionState:localSessionStatus(u,time.Now()),Candidates:candidates,MotorCandidate:motorCandidate})
+        cards=append(cards,cameraCard{ID:id,DiagnosticSlot:cameraDiagnosticSlots.slot(id),Name:name,Model:u.Query().Get("model"),HD:hd,SD:sd,Ready:err==nil,SessionState:localSessionStatus(u,time.Now()),Candidates:candidates,MotorCandidate:motorCandidate})
         ids[id]=true
     }
     keys:=make([]string,0,len(all))

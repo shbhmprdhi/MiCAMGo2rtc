@@ -164,7 +164,7 @@ internal class ControlBridge(
                     val protocol = obj.optString("protocol")
                     val scope = obj.optString("scope")
                     val model = obj.optString("model")
-                    val valid = camera.matches(Regex("C[1-9][0-9]{0,3}")) &&
+                    val valid = camera.matches(Regex("C(?:0|[1-9][0-9]{0,3})")) &&
                         protocol in setOf("cs2+tcp", "cs2+udp", "tutk+udp", "other", "unavailable") &&
                         scope in setOf("private", "public", "loopback", "link-local", "unknown") &&
                         model.matches(Regex("unknown|(?:chuangmi|isa|xiaomi|mijia|lumi)\\.camera\\.[a-z0-9]{1,32}"))

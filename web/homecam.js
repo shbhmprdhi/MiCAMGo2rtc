@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,settleBudgetMs,LocalRecovery} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -66,7 +66,7 @@ function syncPlaybackTicker(){
     if(wanted&&playbackTicker===null)playbackTicker=setInterval(()=>{for(const session of sessions.values())session.tick();},1000);
     else if(!wanted&&playbackTicker!==null){clearInterval(playbackTicker);playbackTicker=null;}
 }
-let focused=null, previousScroll=0, nextCameraNumber=0, verbosePlayback=false;
+let focused=null, previousScroll=0, lastCameraOrder='', verbosePlayback=false;
 const profileName=source=>source?.endsWith('_q3')?'3':source?.endsWith('_qauto')?'auto':source?.endsWith('_sd')?'sd':source?.endsWith('_hd')?'hd':'unknown';
 const metric=n=>Math.max(0,Math.min(99999999,Math.round(Number.isFinite(n)?n:0)));
 function videoCodec(raw){
@@ -103,7 +103,7 @@ customElements.define('homecam-video',HomeVideo);
 
 class CameraSession {
     constructor(card){
-        this.number=++nextCameraNumber;this.card=card;this.modes=playableModes();this.policy=new PlaybackPolicy(this.modes);
+        this.number=diagnosticSlot(card);this.card=card;this.modes=playableModes();this.policy=new PlaybackPolicy(this.modes);
         this.expanded=false;this.audioWanted=false;this.audioPlayer=null;this.audioTimer=null;
         this.zoom=1;this.panX=0;this.panY=0;this.fill=false;this.pointers=new Map();this.gesture=null;this.controlTimer=null;this.tapTimer=null;this.lastTap=0;
         this.hints=bootstrapHints(startupHints,card.id);this.plans=[viewingPlan(card,this.modes,false,this.hints[0]),viewingPlan(card,this.modes,true,this.hints[1])];this.plan=this.plans[0];
@@ -186,7 +186,7 @@ class CameraSession {
     }
     update(card){
         const changed=cameraCandidates(card).join()!==cameraCandidates(this.card).join(),wasReady=this.card.ready;
-        this.card=card;this.title.textContent=card.name;this.updateMotorControls(this.first!==null);
+        this.card=card;this.number=diagnosticSlot(card);this.title.textContent=card.name;this.updateMotorControls(this.first!==null);
         if(changed||wasReady!==card.ready){this.stop("refresh");this.resetPlan();}
         if(!this.player&&!this.timer)this.start();
     }
@@ -415,7 +415,7 @@ class CameraSession {
                 if(!current())return;
                 const card=Array.isArray(cards)?cards.find(c=>isCard(c)&&c.id===this.card.id):null;
                 if(!card||!card.ready||card.sessionState!=='ready')return;
-                this.card=card;this.resetPlan();this.checkingFailure=false;this.start();
+                this.card=card;this.number=diagnosticSlot(card);this.resetPlan();this.checkingFailure=false;this.start();
             }catch{if(current())this.trace('local recovery unavailable');}
             finally{if(current())this.checkingFailure=false;}
         },delay);
@@ -632,6 +632,8 @@ function renderCards(cards){
         if(!session){session=new CameraSession(card);sessions.set(card.id,session);$('cameras').append(session.node);session.start();}
         else session.update(card);
     }
+    const order='Camera order'+[...sessions.values()].slice(0,16).map(s=>' C'+s.number).join('');
+    if(order!==lastCameraOrder){lastCameraOrder=order;event(order);}
     syncPlaybackTicker();
     $('empty').hidden=safe.length>0;
     $('emptyMessage').textContent='No cameras found yet. Sign in to sync your Xiaomi cameras.';

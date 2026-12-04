@@ -5,7 +5,6 @@ import (
     "fmt"
     "io"
     "net"
-    "sort"
     "sync/atomic"
     "net/http"
     "net/netip"
@@ -225,7 +224,7 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
     }
     stale:=!c.validated&&now.Sub(c.issued)>=originalSessionLifetime
     c.checking=true;c.attemptedAt=now;offlineCache[key]=c
-    slot:=sessionSlotLocked(key)
+    slot:=cameraDiagnosticSlots.slot(cameraID(u))
     offlineMu.Unlock()
     attempt:=sessionAttempt.Add(1)
     age:=int(now.Sub(c.issued)/time.Minute);if age<0{age=0};if age>99999{age=99999}
@@ -297,14 +296,6 @@ func apiHomeCamSessionRetry(w http.ResponseWriter,r *http.Request){
     w.WriteHeader(retryLocalSessionMode(u,time.Now(),automatic))
 }
 
- // Ordinal of cached identity, not a permanent ID. Never emit raw keys.
-func sessionSlotLocked(key string) int{
-    keys:=make([]string,0,len(offlineCache))
-    for k:=range offlineCache{keys=append(keys,k)}
-    sort.Strings(keys)
-    for i,k:=range keys{if k==key&&i<8{return i+1}}
-    return 0
-}
 func sessionFailure(err error)(string,string){
     if err==nil{return "none","none"}
     stage:="other"

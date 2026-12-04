@@ -33,3 +33,16 @@ func TestHomeCamRegistryQualityVariants(t *testing.T) {
     q.Set("did","other");v.RawQuery=q.Encode()
     if qualityVariants(u,v.String())!=nil{t.Fatal("cross-camera credentials accepted")}
 }
+
+func TestHomeCamDiagnosticSlots(t *testing.T){
+    var d diagnosticSlots
+    a,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=sd")
+    alias,_:=url.Parse("xiaomi://123:i2@192.168.1.10?did=one&model=test.camera.one&subtype=3")
+    b,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=two&model=test.camera.one")
+    if d.slot(cameraID(a))!=1||d.slot(cameraID(b))!=2||d.slot(cameraID(alias))!=1{t.Fatal("camera labels differ across profile or address")}
+    var another diagnosticSlots
+    if another.slot(cameraID(b))!=1{t.Fatal("slots should be scoped to engine generation")}
+    d.slots=make(map[string]int)
+    for i:=0;i<9999;i++{d.slots[strings.Repeat("x",i/100)+string(rune(100+i%100))]=i+1}
+    if d.slot("overflow")!=0||d.slot(string(rune(100)))!=1{t.Fatal("slot cap or existing slot lookup")}
+}

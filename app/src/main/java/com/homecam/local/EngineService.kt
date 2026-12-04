@@ -218,11 +218,12 @@ class EngineService : Service() {
             if (!active) throw InterruptedException()
             builder.start().also { process = it }
         }
+        val diagnosticGeneration = Diagnostics.engineRunStarted()
         Diagnostics.add("Packaged go2rtc process started")
         Thread {
             try {
                 child.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
-                    lines.forEach { Diagnostics.engine(it) }
+                    lines.forEach { Diagnostics.engineForRun(diagnosticGeneration,it) }
                 }
                 Diagnostics.add("Engine output closed")
             } catch (_: IOException) {
