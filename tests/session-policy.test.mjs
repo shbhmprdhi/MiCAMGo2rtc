@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -130,4 +130,25 @@ test('stopping or changing playback invalidates old asynchronous completion',()=
     assert.equal(a.current(newer),true);
     a.invalidate();
     assert.equal(a.current(newer),false);
+});
+
+test('only fresh matching source and transport can reuse an existing decoder',()=>{
+    const plan=new ResolutionPlan(['sd'],['mse']);
+    assert.equal(reusablePlayback(plan,'sd','mse',true,100),true);
+    assert.equal(reusablePlayback(plan,'hd','mse',true,100),false);
+    assert.equal(reusablePlayback(plan,'sd','webrtc',true,100),false);
+    assert.equal(reusablePlayback(plan,'sd','mse',false,100),false);
+    assert.equal(reusablePlayback(plan,'sd','mse',true,1501),false);
+    assert.equal(reusablePlayback(plan,'sd','mse',true,NaN),false);
+});
+test('target resolution locks on first frame, lower fullscreen profiles stabilize',()=>{
+    const p=new ResolutionPlan(['q3','sd'],['mse']);
+    assert.equal(shouldObserveQuality(p,2304,1296,0,true),true);
+    assert.equal(shouldObserveQuality(p,640,360,1999,true),false);
+    assert.equal(shouldObserveQuality(p,640,360,2000,true),true);
+    assert.equal(shouldObserveQuality(p,0,0,2000,true),false);
+    assert.equal(p.observe(2304,1296),'stay');
+    assert.equal(shouldObserveQuality(p,2304,1296,3000,true),false);
+    assert.equal(shouldObserveQuality(new ResolutionPlan(['sd'],['mse'],1),640,360,0,false),true);
+    assert.equal(warmHandoffBudgetMs,250);
 });

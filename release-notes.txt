@@ -1,5 +1,5 @@
-• Faster startup with event-driven dashboard readiness, batched camera metadata and playback hints, and deferred update checks.
-• No fixed inter-camera cloud cooldown or manual credential refresh; bounded automatic recovery and account protection retained.
-• Independent camera connection coordination, fewer repeated failed dials, cancellation of obsolete playback results and reduced inactive sampling.
-• Existing encrypted credentials, settings, diagnostic history, SD/2K playback, audio, PTZ and signing identity preserved.
-• New startup timing diagnostics; physical camera performance validation pending.
+• Remove the fixed 750 ms delay between quality probes; accept decoded target resolution immediately.
+• Reuse healthy playback across views when the requested registered profile and transport already match.
+• Bound hidden-player warm handoff and release retained connections on Settings/background.
+• Preserve local-first playback, account safeguards, encrypted settings, audio/PTZ, diagnostics and signing identity.
+• Physical performance measurements pending; no UI redesign or simultaneous SD/2K profile experiment.

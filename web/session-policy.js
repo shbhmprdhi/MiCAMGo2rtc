@@ -133,3 +133,16 @@ export function bootstrapHints(snapshot,id){
     if(!/^[0-9a-f]{32}$/.test(id)||!snapshot||typeof snapshot!=='object')return [null,null];
     return ['home','full'].map(slot=>snapshot[id+':'+slot]||null);
 }
+
+// Retain a healthy decoder only for the exact requested alias and transport.
+// Never substitute a lower quality source for the requested fullscreen profile.
+export function reusablePlayback(plan,source,mode,hasFrame,ageMs){
+    return !!plan?.source&&plan.source===source&&plan.mode===mode&&hasFrame===true&&Number.isFinite(ageMs)&&ageMs>=0&&ageMs<=1500;
+}
+// A decoded target-size frame needs no extra observation delay. Lower quality
+// still gets a short stabilization interval before advancing the quality plan.
+export function shouldObserveQuality(plan,width,height,elapsedMs,fullscreen){
+    if(!plan||plan.locked||!Number.isInteger(width)||!Number.isInteger(height)||width<=0||height<=0)return false;
+    return width*height>=plan.targetPixels||!fullscreen||elapsedMs>=2000;
+}
+export const warmHandoffBudgetMs=250;

@@ -142,6 +142,8 @@ final class Diagnostics {
                 event.matches(PLAYBACK + "first " + PROFILE + " " + MODE + " " + DIM + " " + NUMBER + " ms") ||
                 event.matches(PLAYBACK + "sample " + PROFILE + " " + MODE + " " + DIM + " video " + VIDEO + " audio " + AUDIO + " fps " + NUMBER + " frames " + NUMBER + " dropped " + NUMBER + " buffered " + NUMBER + " ms") ||
                 event.matches(PLAYBACK + "switch " + PROFILE + " to " + PROFILE + " (fullscreen|home|probe|best|fallback)") ||
+                event.matches(PLAYBACK + "handoff reuse " + PROFILE + " " + MODE) ||
+                event.matches(PLAYBACK + "warm held") ||
                 event.matches(PLAYBACK + "failure (socket|negotiation|media|watchdog|unknown) " + PROFILE + " " + MODE) ||
                 event.matches(PLAYBACK + "media (playing|waiting|stalled|resize)") ||
                 event.matches(PLAYBACK + "buffer relaxed") ||
