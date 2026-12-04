@@ -15,11 +15,16 @@ for path in ("web/homecam.js", "web/homecam.html", "engine/camera_registry.go",
     for token in ("rdt-test", "rdt-export", "apihomecamrdt", "rdtprobe", "rdt_probe", "rdt_transport"):
         assert token not in source, f"{path}: {token}"
 for path, required in {
-    "web/homecam.html": ('id="verbose"', 'id="diagnostics"', 'id="protocolDebug"'),
-    "web/homecam.js": ("verbosePlayback", "sampleProtocol", "frameDelta"),
-    "engine/camera_registry.go": ("apiHomeCamProtocol",),
+    # One detailed toggle controls both video and protocol logging. Keep the
+    # capabilities, not the old split-menu IDs, as the regression contract.
+    "web/homecam.html": ('id="verbose"', 'id="diagnostics"', 'id="benchmark"', 'id="benchmarkStop"'),
+    "web/homecam.js": ("verbosePlayback", "sampleProtocol", "frameDelta",
+                       "getProtocolDebug(verbosePlayback)", "runBenchmark", "cancelBenchmark"),
+    "engine/camera_registry.go": ("apiHomeCamProtocol", "apiHomeCamBenchmarkMemory"),
     "engine/offline.go": ("homecam_session_detail",),
-    "app/src/main/java/com/homecam/local/MainActivity.kt": ("Diagnostics.sessionSnapshot()",),
+    "app/src/main/java/com/homecam/local/ControlBridge.kt": ('"protocol-debug"', '"protocol-event"', '"benchmark-memory"'),
+    "app/src/main/java/com/homecam/local/MainActivity.kt": ("Diagnostics.report()",),
+    "app/src/main/java/com/homecam/local/Diagnostics.java": ("sessionSnapshot()", "session(event,false)", "static synchronized String report()"),
 }.items():
     source = (root / path).read_text()
     for token in required:
