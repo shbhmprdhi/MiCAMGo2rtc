@@ -23,7 +23,8 @@ import (
 type preparedCamera struct {
     source string
     issued, expires, lastAccepted time.Time
-    attemptedAt time.Time
+    attemptedAt, transportFailedAt time.Time
+    automaticRetries int
     checking, validated, blocked, rejected, recoverable bool
 }
 
@@ -246,7 +247,7 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
             if persist!=nil{if e:=persist(cameraID(u),nil);e!=nil{log.Warn().Msg("homecam session invalidation persistence failed")}}
             current.source=""
         case "accepted":
-            current.validated=true;current.blocked=false;current.recoverable=false
+            current.validated=true;current.blocked=false;current.recoverable=false;current.transportFailedAt=time.Time{}
             accepted:=time.Now().Truncate(time.Second)
             if current.lastAccepted.IsZero()||accepted.Sub(current.lastAccepted)>=time.Hour{
                 current.lastAccepted=accepted
@@ -254,6 +255,8 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
             }
         case "unreachable":
             current.blocked=true;current.attemptedAt=now
+            current.transportFailedAt=time.Time{}
+            if stage=="transport"{current.transportFailedAt=time.Now()}
             // An unknown authentication reply is not proof of rejection. Keep the key
             // encrypted, but allow one consented foreground recovery for older material.
             // Transport, decoder and fresh-key failures never authorize cloud recovery.
@@ -266,24 +269,32 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
     return producer,err
 }
 
-func retryLocalSession(u *url.URL,now time.Time) int{
+func retryLocalSession(u *url.URL,now time.Time) int{return retryLocalSessionMode(u,now,false)}
+func retryLocalSessionMode(u *url.URL,now time.Time,automatic bool) int{
     offlineMu.Lock();defer offlineMu.Unlock()
     key:=offlineKey(u);c,ok:=offlineCache[key]
     if !ok||c.rejected||!now.Before(c.expires)||!c.blocked||c.checking{return 409}
     if now.Sub(c.attemptedAt)<localRetryInterval{return 429}
-    c.blocked=false;c.recoverable=false;c.validated=false;offlineCache[key]=c
+    if automatic {
+        delays:= [...]time.Duration{5*time.Second,15*time.Second,30*time.Second}
+        if c.recoverable||c.transportFailedAt.IsZero()||c.automaticRetries>=len(delays){return 409}
+        if now.Sub(c.transportFailedAt)<delays[c.automaticRetries]{return 429}
+        c.automaticRetries++
+    }else{c.automaticRetries=0}
+    c.blocked=false;c.recoverable=false;c.validated=false;c.transportFailedAt=time.Time{};offlineCache[key]=c
     return 204
 }
 func apiHomeCamSessionRetry(w http.ResponseWriter,r *http.Request){
     q,err:=url.ParseQuery(r.URL.RawQuery)
-    if err!=nil||r.Method!=http.MethodPost||r.ContentLength!=0||len(q)!=1||len(q["src"])!=1||r.URL.RawPath!=""||!app.IsHomeCamRegistrationStream(q.Get("src")){http.Error(w,"invalid local retry",400);return}
+    automatic:=len(q)==2&&len(q["automatic"])==1&&q.Get("automatic")=="1"
+    if err!=nil||r.Method!=http.MethodPost||r.ContentLength!=0||(len(q)!=1&&!automatic)||len(q["src"])!=1||r.URL.RawPath!=""||!app.IsHomeCamRegistrationStream(q.Get("src")){http.Error(w,"invalid local retry",400);return}
     name:=q.Get("src");stream:=streams.Get(name)
     if stream==nil{http.Error(w,"camera unavailable",404);return}
     sources:=stream.Sources()
     if len(sources)!=1{http.Error(w,"camera unavailable",404);return}
     u,err:=url.Parse(sources[0])
     if err!=nil||!localCamera(u)||!cameraStreamMatches(name,u){http.Error(w,"camera unavailable",404);return}
-    w.WriteHeader(retryLocalSession(u,time.Now()))
+    w.WriteHeader(retryLocalSessionMode(u,time.Now(),automatic))
 }
 
  // Ordinal of cached identity, not a permanent ID. Never emit raw keys.

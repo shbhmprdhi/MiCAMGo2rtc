@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -163,4 +163,19 @@ test('benchmark selects only ready registered distinct profiles and classifies m
     assert.equal(benchmarkOutcome('high',640,360,50,false,false),'resolution');
     assert.equal(benchmarkOutcome('sd',640,360,50,true,false),'failed');
     assert.equal(benchmarkOutcome('sd',640,360,0,false,false),'failed');
+});
+
+test('slow startup has its own budget; established video stall still uses 12s',()=>{
+  assert.equal(watchdogFailure(null,0,20096),null);
+  assert.equal(watchdogFailure(null,0,startupWatchdogMs-1),null);
+  assert.equal(watchdogFailure(null,0,startupWatchdogMs),'startup-timeout');
+  assert.equal(watchdogFailure(20000,20000,20000+stallWatchdogMs),'stall-timeout');
+  assert.equal(watchdogFailure(0,20000,20000+stallWatchdogMs-1),null);
+  assert.equal(watchdogFailure(null,100,99),null);
+  assert.equal(settleBudgetMs,25000);
+});
+test('local recovery has a finite independent budget, reset only explicitly',()=>{
+  const a=new LocalRecovery(),b=new LocalRecovery();
+  assert.deepEqual([a.next(),a.next(),a.next(),a.next(),a.next()],[5000,15000,30000,null,null]);
+  assert.equal(b.next(),5000);a.reset();assert.equal(a.next(),5000);
 });

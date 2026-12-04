@@ -159,3 +159,29 @@ func TestHomeCamOfflineDialAdmission(t *testing.T) {
     select{case err:=<-finished:done=true;if err!=nil{t.Fatal(err)};case <-time.After(time.Second):t.Fatal("dial did not finish")}
     if _,err:=dialCached(alias,rawAlias,func(string)(core.Producer,error){return nil,nil},nil);err!=nil{t.Fatal("alias did not resume")}
 }
+
+func TestHomeCamAutomaticTransportRecovery(t *testing.T){
+    offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()
+    defer func(){offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()}()
+    u,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=sd")
+    resolve:=func(v *url.URL)(string,error){q:=v.Query();q.Set("vendor","cs2");v.RawQuery=q.Encode();return v.String(),nil}
+    if err:=prepareOffline(u,resolve);err!=nil{t.Fatal(err)}
+    key:=offlineKey(u)
+    dialFailure:=func(failure error){
+        raw,err:=offlineSource(u);if err!=nil{t.Fatal(err)}
+        if _,err=dialCached(u,raw,func(string)(core.Producer,error){return nil,failure},nil);err==nil{t.Fatal("failure hidden")}
+    }
+    for _,delay:=range []time.Duration{5*time.Second,15*time.Second,30*time.Second}{
+        dialFailure(miss.ErrHomeCamTransport)
+        offlineMu.RLock();failed:=offlineCache[key].transportFailedAt;offlineMu.RUnlock()
+        if failed.IsZero(){t.Fatal("typed transport not recorded")}
+        if retryLocalSessionMode(u,failed.Add(delay-time.Millisecond),true)!=429{t.Fatal("automatic backoff bypass")}
+        if retryLocalSessionMode(u,failed.Add(delay),true)!=204{t.Fatal("automatic transport retry refused")}
+        if retryLocalSessionMode(u,failed.Add(delay),true)!=409{t.Fatal("duplicate automatic retry")}
+    }
+    dialFailure(miss.ErrHomeCamTransport)
+    if retryLocalSessionMode(u,time.Now().Add(time.Minute),true)!=409{t.Fatal("automatic budget bypass")}
+    if retryLocalSession(u,time.Now().Add(time.Minute))!=204{t.Fatal("explicit retry disabled")}
+    dialFailure(miss.ErrHomeCamAuthUnknown)
+    if retryLocalSessionMode(u,time.Now().Add(time.Minute),true)!=409{t.Fatal("unknown auth admitted to automatic transport recovery")}
+}

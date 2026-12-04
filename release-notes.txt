@@ -1,5 +1,4 @@
-• On-device SD, 2K and same-camera profile overlap benchmark, explicit and foreground-only.
-• Measure rendered first frame, decoded size, frame rate/drops, sample duration, host PSS and Go heap snapshots.
-• Single condensed performance report with benchmark results, session outcomes and recent useful diagnostics; optional detailed logging and one Copy/Clear menu.
-• Existing encrypted credentials, diagnostic history, local-only transport and signing identity preserved. No benchmark cloud requests or recordings.
-• Physical camera capacity and memory measurements pending; normal playback still uses sequential profiles.
+• Separate slow startup (30 s budget) from established-stream stalls (12 s).
+• Allow bounded in-flight dial settlement; stop on unknown status rather than blindly reconnecting.
+• Foreground-only, engine-guarded automatic local recovery after typed transport failure: up to three retries with 5/15/30 s backoff per retained session/engine lifetime, or until explicit retry resets the budget. No new cloud recovery path.
+• Preserve independent playback, credentials, diagnostics, signer, audio/PTZ and sequential profiles; physical power-cut recovery validation pending.

@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,settleBudgetMs,LocalRecovery} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -107,7 +107,7 @@ class CameraSession {
         this.expanded=false;this.audioWanted=false;this.audioPlayer=null;this.audioTimer=null;
         this.zoom=1;this.panX=0;this.panY=0;this.fill=false;this.pointers=new Map();this.gesture=null;this.controlTimer=null;this.tapTimer=null;this.lastTap=0;
         this.hints=bootstrapHints(startupHints,card.id);this.plans=[viewingPlan(card,this.modes,false,this.hints[0]),viewingPlan(card,this.modes,true,this.hints[1])];this.plan=this.plans[0];
-        this.lifecycle=new PlaybackEpoch();this.checkingFailure=false;
+        this.lifecycle=new PlaybackEpoch();this.checkingFailure=false;this.localRecovery=new LocalRecovery();
         this.player=null;this.timer=null;this.frameId=0;
         this.node=el('article','card');this.view=el('div','view');this.overlay=el('div','placeholder','Connecting…');
         this.view.append(this.overlay);
@@ -122,7 +122,7 @@ class CameraSession {
         const meta=el('div','meta'),row=el('div','row between');this.title=el('span','name',card.name);this.state=el('span','state','Connecting');
         this.state.setAttribute('role','status');row.append(this.title,this.state);
         this.stats=el('div','stats');const actions=el('div','actions');
-        this.retry=el('button',null,'Retry');this.retry.onclick=()=>{this.resetPlan();this.recheck();};
+        this.retry=el('button',null,'Retry');this.retry.onclick=()=>{this.localRecovery.reset();this.resetPlan();this.recheck();};
         this.audio=el('button','audio-toggle','Unmute');this.audio.onclick=()=>{this.toggleAudio();if(this.expanded)this.showControls();};
         this.full=el('button','expand-control','Fullscreen');this.full.onclick=()=>this.fullscreen();
         this.fitButton=el('button',null,'Fill');this.fitButton.hidden=true;this.fitButton.onclick=()=>{this.fill=!this.fill;this.fitButton.textContent=this.fill?'Fit':'Fill';this.resetZoom();this.showControls();};
@@ -214,7 +214,7 @@ class CameraSession {
         if(this.player||this.timer||this.checkingFailure)return;
         this.retry.hidden=true;
         if(!this.card.ready){
-            if(this.card.sessionState==='unreachable'){this.setStatus('Camera unreachable',false,'Saved credentials retained');this.retry.hidden=false;}
+            if(this.card.sessionState==='unreachable'){this.setStatus('Camera unreachable',false,'Saved credentials retained');this.retry.hidden=false;this.scheduleLocalRecovery();}
             else if(renewalAttempts.has(this.card.id))this.setStatus('Connection unavailable',false,'Automatic connection attempt completed');
             else this.setStatus('Connecting…',false,'Establishing local connection');
             return;
@@ -264,7 +264,7 @@ class CameraSession {
             if(this.stats.textContent!==stats)this.stats.textContent=stats;
             if(this.observeQuality())return;
         }
-        if(active&&!document.hidden&&performance.now()-this.lastFrame>12000)this.fail('watchdog');
+        if(this.eligible()){const failure=watchdogFailure(this.first,this.lastFrame,performance.now());if(failure)this.fail(failure);}
     }
     observeQuality(){
         const v=this.player?.video;
@@ -345,14 +345,14 @@ class CameraSession {
         this.checkingFailure=true;
         const token=this.lifecycle.token();
         const current=()=>this.lifecycle.current(token)&&sessions.get(this.card.id)===this&&!this.player&&this.eligible();
-        let status, waited=false;
+        let status;
         try{
             status=await(await api('homecam/prepare',{src:this.card.hd})).json();
             // Only a genuinely in-flight same-camera dial triggers bounded local status checks.
             // No repeated camera dial and no cloud traffic while it is in progress.
-            const deadline=performance.now()+10000;
+            const deadline=performance.now()+settleBudgetMs;
             while(status?.sessionState==='checking'&&current()&&performance.now()<deadline){
-                waited=true;await sleep(250);
+                await sleep(500);
                 if(!current())return;
                 status=await(await api('homecam/prepare',{src:this.card.hd})).json();
             }
@@ -367,10 +367,10 @@ class CameraSession {
             if(needsRenewal(this.card))automaticRenewal();
             return;
         }
-        if(status?.sessionState==='checking'){
-            this.setStatus('Connection unavailable',false,'Local connection still busy');this.retry.hidden=false;return;
+        if(status?.sessionState!=='ready'){
+            this.setStatus('Connection unavailable',false,status?.sessionState==='checking'?'Local connection still busy':'Local status unavailable');this.retry.hidden=false;return;
         }
-        if(waited&&status?.sessionState==='ready'){this.start();return;}
+        // A settled dial still consumes the ordinary finite fallback budget.
         this.setStatus('Reconnecting…');this.stats.textContent='';
         if(!this.plan.locked){
             const old=profileName(this.currentSource);
@@ -392,6 +392,31 @@ class CameraSession {
             return;
         }
         this.timer=setTimeout(()=>{this.timer=null;this.start();},delay);
+    }
+    scheduleLocalRecovery(){
+        if(!this.eligible()||this.player||this.timer||this.checkingFailure||this.card.sessionState!=='unreachable')return;
+        const delay=this.localRecovery.next();if(delay===null)return;
+        const token=this.lifecycle.token();
+        this.timer=setTimeout(async()=>{
+            this.timer=null;
+            const current=()=>this.lifecycle.current(token)&&sessions.get(this.card.id)===this&&this.eligible()&&!this.player;
+            if(!current())return;
+            this.checkingFailure=true;
+            try{
+                // Engine admits only a previously typed transport failure, with
+                // its own retry budget and backoff. No prepare POST/cloud path.
+                const r=await controlFetch('homecam/session-retry',{src:this.card.hd,automatic:'1'},{method:'POST'});
+                if(!current())return;
+                if(r.status!==204){this.trace('local recovery refused');return;}
+                this.trace('local recovery admitted');
+                const cards=await(await api('homecam/cameras')).json();
+                if(!current())return;
+                const card=Array.isArray(cards)?cards.find(c=>isCard(c)&&c.id===this.card.id):null;
+                if(!card||!card.ready||card.sessionState!=='ready')return;
+                this.card=card;this.resetPlan();this.checkingFailure=false;this.start();
+            }catch{if(current())this.trace('local recovery unavailable');}
+            finally{if(current())this.checkingFailure=false;}
+        },delay);
     }
     async recheck(){
         this.stop();this.setStatus('Checking…');

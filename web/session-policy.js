@@ -158,3 +158,17 @@ export function benchmarkOutcome(profile,width,height,frames,stalled,failed){
     if(profile==='high'&&width>=2304&&height>=1296)return 'pass';
     return 'resolution';
 }
+
+ // Startup includes transport/authentication and engine media probing, unlike
+ // a stall after a decoded frame. These are local UI budgets, not camera specs.
+export const startupWatchdogMs=30000, stallWatchdogMs=12000, settleBudgetMs=25000;
+export function watchdogFailure(first,last,now){
+    if(!Number.isFinite(last)||!Number.isFinite(now)||now<last)return null;
+    return now-last>=(first===null?startupWatchdogMs:stallWatchdogMs)
+        ?(first===null?'startup-timeout':'stall-timeout'):null;
+}
+export class LocalRecovery {
+    constructor(){this.reset();}
+    reset(){this.attempts=0;}
+    next(){return [5000,15000,30000][this.attempts++]??null;}
+}

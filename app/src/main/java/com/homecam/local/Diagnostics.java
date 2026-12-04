@@ -191,7 +191,8 @@ final class Diagnostics {
                 event.matches(PLAYBACK + "switch " + PROFILE + " to " + PROFILE + " (fullscreen|home|probe|best|fallback)") ||
                 event.matches(PLAYBACK + "handoff reuse " + PROFILE + " " + MODE) ||
                 event.matches(PLAYBACK + "warm held") ||
-                event.matches(PLAYBACK + "failure (socket|negotiation|media|watchdog|unknown) " + PROFILE + " " + MODE) ||
+                event.matches(PLAYBACK + "local recovery (admitted|refused|unavailable)") ||
+                event.matches(PLAYBACK + "failure (socket|negotiation|media|watchdog|startup-timeout|stall-timeout|unknown) " + PROFILE + " " + MODE) ||
                 event.matches(PLAYBACK + "media (playing|waiting|stalled|resize)") ||
                 event.matches(PLAYBACK + "buffer relaxed") ||
                 event.matches(PLAYBACK + "audio (requested|muted|rtc-start|rtc-track|rtc-failed|mse-track|unavailable|embedded-rtc)") ||
