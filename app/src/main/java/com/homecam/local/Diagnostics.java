@@ -17,6 +17,18 @@ final class Diagnostics {
     private static final ArrayDeque<String> lines = new ArrayDeque<>(), history = new ArrayDeque<>();
     private static File recentFile, historyFile;
     private static String version = "unknown";
+    private static long engineGeneration;
+    private static final String ENGINE_RUN = "Engine diagnostic generation started";
+    static synchronized long engineRunStarted() {
+        session(ENGINE_RUN,true);
+        return ++engineGeneration;
+    }
+    static synchronized void engineForRun(long generation,String line) {
+        if(generation==engineGeneration)engine(line);
+    }
+    static synchronized long currentEngineGeneration(){return engineGeneration;}
+    static synchronized void frontendForRun(long generation,String event){if(generation==engineGeneration)frontend(event);}
+    static synchronized void addForRun(long generation,String event){if(generation==engineGeneration)add(event);}
     private static boolean scheduled, dirtyRecent, dirtyHistory, storageError;
     private static final ScheduledExecutorService writer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "diagnostic-store"); t.setDaemon(true); return t;
@@ -69,14 +81,17 @@ final class Diagnostics {
     static synchronized String sessionSnapshot() { return String.join("\n", history); }
     // One compact report; preserve the bounded historical stores, but never dump them.
     static synchronized String report() {
-        StringBuilder out = new StringBuilder("Latest benchmark (local only; -1 = unavailable)\n");
+        StringBuilder out = new StringBuilder("Latest benchmark (may predate current engine run; local only; -1 = unavailable)\n");
         ArrayList<String> bench = new ArrayList<>();
         java.util.LinkedHashMap<String,Integer> sessionCounts = new java.util.LinkedHashMap<>();
         java.util.LinkedHashMap<String,String> latest = new java.util.LinkedHashMap<>();
         String prefix = "[" + version + "] ";
+        String generationStart = "unknown", cameraOrder = "unknown";
         for (String line : history) {
             if (!line.contains(prefix)) continue;
             String e = line.substring(line.indexOf(prefix)+prefix.length());
+            if(e.equals(ENGINE_RUN)){latest.clear();cameraOrder="unknown";generationStart=line.substring(0,line.indexOf(prefix)).trim();continue;}
+            if(e.startsWith("Camera order")){cameraOrder=e.substring("Camera order".length()).trim();continue;}
             if (e.equals("Benchmark begin")) { bench.clear(); bench.add("Started UTC: "+line.substring(0,line.indexOf(prefix)).trim()); }
             if (e.startsWith("Benchmark ")) { if (bench.size()<32) bench.add(e.substring(10)); continue; }
             if (e.startsWith("Session C")) {
@@ -84,26 +99,30 @@ final class Diagnostics {
                 if(parts.length==11 && !parts[6].equals("attempt")) {
                     String key=parts[6]+" "+parts[7]+" "+parts[8];
                     sessionCounts.merge(key,1,Integer::sum);
-                    String id=parts[1]+" "+key; latest.remove(id); latest.put(id,line);
+                    String id=parts[1]+" "+parts[2]; latest.remove(id); latest.put(id,line);
                 }
             } else if(e.startsWith("Xiaomi cloud:")||e.startsWith("Account protection:")) sessionCounts.merge(e,1,Integer::sum);
         }
         if(bench.isEmpty())out.append("Not run on this version.\n");else for(String e:bench)out.append(e).append('\n');
-        out.append("\nSession outcomes (retained events, current version)\n");
+        out.append("\nCamera labels (latest engine run only; C0 = unknown)\nEngine start UTC: ").append(generationStart).append("\nDashboard order, top to bottom: ").append(cameraOrder.isEmpty()?"none":cameraOrder).append("\n");
+        out.append("\nSession outcomes (retained events, current version; recent attempts from latest engine run)\n");
         for(var item:sessionCounts.entrySet())out.append(item.getKey()).append(": ").append(item.getValue()).append('\n');
         ArrayList<String> outcomes=new ArrayList<>(latest.values()); 
         for(int i=Math.max(0,outcomes.size()-12);i<outcomes.size();i++)out.append(outcomes.get(i)).append('\n');
-        out.append("\nRecent useful events (deduplicated, current version)\n");
+        out.append("\nRecent useful events (latest engine run; last UTC per event)\n");
         java.util.LinkedHashMap<String,Integer> counts=new java.util.LinkedHashMap<>();
+        java.util.HashMap<String,String> timestamps=new java.util.HashMap<>();
         for(String line:lines){
             if(!line.contains(prefix))continue;
             String e=line.substring(line.indexOf(prefix)+prefix.length());
-            if(e.startsWith("Benchmark ")||e.startsWith("Session ")||e.startsWith("API GET ")||e.startsWith("Playback ")&&e.contains(" media "))continue;
+            if(e.equals(ENGINE_RUN)){counts.clear();timestamps.clear();continue;}
+            if(e.startsWith("Benchmark ")||e.startsWith("Session ")||e.startsWith("Camera order")||e.startsWith("API GET ")||e.startsWith("Playback ")&&e.contains(" media "))continue;
+            timestamps.put(e,line.substring(0,line.indexOf(prefix)).trim());
             int count=counts.getOrDefault(e,0);counts.remove(e);counts.put(e,count+1);
         }
         ArrayList<String> keys=new ArrayList<>(counts.keySet());
         for(int i=Math.max(0,keys.size()-24);i<keys.size();i++){
-            String key=keys.get(i);out.append(key);if(counts.get(key)>1)out.append(" (x").append(counts.get(key)).append(')');out.append('\n');
+            String key=keys.get(i);out.append(timestamps.get(key)).append(" ").append(key);if(counts.get(key)>1)out.append(" (x").append(counts.get(key)).append(')');out.append('\n');
         }
         return out.toString();
     }
@@ -130,7 +149,7 @@ final class Diagnostics {
     }
     static void engine(String line) {
         if (line.startsWith("homecam_session_detail ")) {
-            if (line.matches("homecam_session_detail C[0-8] A[0-9]{1,10} age [0-9]{1,5} min (attempt|accepted|rejected|unreachable|failed) (none|key-material|transport|auth-write|auth-read|auth-unknown|auth-rejected|media-start|media-probe|other) (none|timeout|eof|network|other) [0-9]{1,8} ms"))
+            if (line.matches("homecam_session_detail C(?:0|[1-9][0-9]{0,3}) A[0-9]{1,10} age [0-9]{1,5} min (attempt|accepted|rejected|unreachable|failed) (none|key-material|transport|auth-write|auth-read|auth-unknown|auth-rejected|media-start|media-probe|other) (none|timeout|eof|network|other) [0-9]{1,8} ms"))
                 session("Session " + line.substring("homecam_session_detail ".length()), verbose || line.contains(" rejected ") || line.contains(" unreachable "));
             return;
         }
@@ -164,7 +183,7 @@ final class Diagnostics {
         else if (s.contains("[webrtc] listen")) add("Engine WebRTC listener started");
     }
     // Never accept names, identifiers, URLs, SDP, raw codec strings or exception text.
-    private static final String PLAYBACK = "Playback C[1-9][0-9]{0,3} (home|full) ";
+    private static final String PLAYBACK = "Playback C(?:0|[1-9][0-9]{0,3}) (home|full) ";
     private static final String PROFILE = "(3|auto|hd|sd|unknown)";
     private static final String MODE = "(mse|webrtc|unknown)";
     private static final String NUMBER = "[0-9]{1,8}";
@@ -173,15 +192,19 @@ final class Diagnostics {
     private static final String AUDIO = "(aac|flac|opus|pcma|pcmu|none|unknown)";
     static boolean isVerbose() { return verbose; }
     static void frontend(String event) {
+        if(event.startsWith("Camera order")) {
+            if(event.matches("Camera order(?: C(?:0|[1-9][0-9]{0,3})){0,16}")) session(event,false);
+            return;
+        }
         if(event.startsWith("Benchmark ")) {
             if(event.matches("Benchmark (begin|complete|cancelled|unavailable)") ||
-                event.matches("Benchmark C[1-9][0-9]{0,3} (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})") ||
-                event.matches("Benchmark C[1-9][0-9]{0,3} (sd|high|overlap) skipped") ||
-                event.matches("Benchmark C[1-9][0-9]{0,3} (sd|high|overlap) (sd|high) "+PROFILE+" "+MODE+" (pass|failed|resolution) "+DIM+" firstMs (-1|[0-9]{1,8}) sampleMs "+NUMBER+" frames "+NUMBER+" fps "+NUMBER+" dropped (-1|[0-9]{1,8})")) session(event,false);
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap) skipped") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap) (sd|high) "+PROFILE+" "+MODE+" (pass|failed|resolution) "+DIM+" firstMs (-1|[0-9]{1,8}) sampleMs "+NUMBER+" frames "+NUMBER+" fps "+NUMBER+" dropped (-1|[0-9]{1,8})")) session(event,false);
             return;
         }
         if (event.startsWith("Session renewal ")) {
-            if (event.matches("Session renewal C[1-9][0-9]{0,3} (manual|automatic|setup) (requested|success|failed)")) session(event, true);
+            if (event.matches("Session renewal C(?:0|[1-9][0-9]{0,3}) (manual|automatic|setup) (requested|success|failed)")) session(event, true);
             return;
         }
         if (event.startsWith("Playback ")) {

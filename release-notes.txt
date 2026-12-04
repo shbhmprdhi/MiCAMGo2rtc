@@ -1,4 +1,4 @@
-• Separate slow startup (30 s budget) from established-stream stalls (12 s).
-• Allow bounded in-flight dial settlement; stop on unknown status rather than blindly reconnecting.
-• Foreground-only, engine-guarded automatic local recovery after typed transport failure: up to three retries with 5/15/30 s backoff per retained session/engine lifetime, or until explicit retry resets the budget. No new cloud recovery path.
-• Preserve independent playback, credentials, diagnostics, signer, audio/PTZ and sequential profiles; physical power-cut recovery validation pending.
+• Shared anonymous camera labels across dashboard, session, protocol and benchmark diagnostics within each engine run.
+• Performance report includes top-to-bottom dashboard order, recent chronological session attempts and last UTC timestamp per recent event; old engine callbacks excluded.
+• Prior bounded history and benchmark retained; camera names, addresses, credentials and tickets remain excluded.
+• No change to camera dials, playback modes, credential recovery, UI design or signing identity. Seamless switching remains inactive.

@@ -80,6 +80,22 @@ public class DiagnosticsTest {
         Diagnostics.frontend("Benchmark cancelled");
         if(Diagnostics.report().contains("firstMs 400"))throw new AssertionError("Old benchmark included");
         Diagnostics.clearSessions();
+        Diagnostics.clear();
+        long first=Diagnostics.engineRunStarted();
+        Diagnostics.frontend("Camera order C2 C1");
+        Diagnostics.engineForRun(first,"homecam_session_detail C2 A1 age 20 min failed media-probe eof 100 ms");
+        Diagnostics.add("Old generation event");
+        long second=Diagnostics.engineRunStarted();
+        Diagnostics.frontendForRun(second,"Camera order C1 C2");
+        Diagnostics.frontendForRun(first,"Camera order C2 C1");
+        Diagnostics.addForRun(first,"Late old generation event");
+        Diagnostics.frontend("Camera order C1 privateToken");
+        Diagnostics.engineForRun(first,"homecam_session_detail C2 A9 age 21 min unreachable transport timeout 50 ms");
+        Diagnostics.engineForRun(second,"homecam_session_detail C1 A1 age 22 min accepted none none 100 ms");
+        Diagnostics.engineForRun(second,"homecam_session_detail C1 A2 age 22 min accepted none none 101 ms");
+        String correlated=Diagnostics.report();
+        if(!correlated.contains("Dashboard order, top to bottom: C1 C2")||!correlated.contains("failed media-probe eof: 1")||!correlated.contains("accepted none none: 2")||!correlated.contains("C1 A1 age 22")||!correlated.contains("C1 A2 age 22")||correlated.contains("C2 A1 age 20")||correlated.contains("C2 A9")||correlated.contains("Old generation event")||correlated.contains("Late old generation event")||correlated.contains("privateToken"))throw new AssertionError(correlated);
+        Diagnostics.clearSessions();
         if(!Diagnostics.sessionSnapshot().isEmpty())throw new AssertionError("History clear");
         System.out.println("PASS: diagnostic allowlist, secret exclusion, bounded buffer and persistent history");
     }
