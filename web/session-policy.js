@@ -158,3 +158,50 @@ export function benchmarkOutcome(profile,width,height,frames,stalled,failed){
     if(profile==='high'&&width>=2304&&height>=1296)return 'pass';
     return 'resolution';
 }
+
+// Experimental handoff admission only. The player/engine must enforce this
+// deadline and independently confirm that the released producer has stopped.
+// No overlap is enabled by importing this policy.
+export const overlapBudgetMs=3000;
+export const overlapCooldownMs=30000;
+export class OverlapGate {
+    constructor(){this.sequence=0;this.pending=null;this.disabled=false;this.nextAt=0;}
+    begin({enabled,foreground,card,source,target,mode,ageMs,width,height,now}){
+        if(enabled!==true||foreground!==true||this.disabled||this.pending||
+            !Number.isFinite(now)||now<this.nextAt||!isCard(card)||!card.ready||
+            card.sessionState==='checking'||mode!=='mse'||
+            !Number.isFinite(ageMs)||ageMs<0||ageMs>1500||
+            width!==640||height!==360||source!=='hc_'+card.id+'_sd'||
+            source!==card.sd||target!=='hc_'+card.id+'_q3'||
+            !Array.isArray(card.candidates)||!card.candidates.includes(target))return null;
+        const token=++this.sequence;
+        this.pending={token,deadline:now+overlapBudgetMs,lastAt:now,outcome:null};
+        return {token,deadline:this.pending.deadline};
+    }
+    // Once a terminal decision is made, neither this token nor any new one can
+    // admit another candidate until cleanup is confirmed. At the exact deadline
+    // timeout wins even if a frame callback arrives in the same event-loop turn.
+    decide(token,{now,foreground,rendered=false,width=0,height=0,failed=false}){
+        const p=this.pending;
+        if(!p||p.token!==token||p.outcome!==null)return 'stale';
+        let outcome='wait';
+        if(!Number.isFinite(now)||now<p.lastAt||foreground!==true)outcome='cancel';
+        else if(now>=p.deadline)outcome='timeout';
+        else if(failed)outcome='error';
+        else if(rendered)outcome=width===2304&&height===1296?'commit':'resolution';
+        if(Number.isFinite(now)&&now>=p.lastAt)p.lastAt=now;
+        if(outcome!=='wait')p.outcome=outcome;
+        return outcome;
+    }
+    // A failed/unknown cleanup disables overlap for the entire controller
+    // lifetime. Confirmation must concern camera producer release, not DOM removal.
+    released(token,now,confirmed){
+        const p=this.pending;
+        if(!p||p.token!==token||p.outcome===null)return false;
+        const safe=confirmed===true&&Number.isFinite(now)&&now>=p.lastAt;
+        this.pending=null;
+        if(!safe||p.outcome!=='commit')this.disabled=true;
+        else this.nextAt=now+overlapCooldownMs;
+        return safe;
+    }
+}

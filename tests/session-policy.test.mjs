@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,OverlapGate,overlapBudgetMs,overlapCooldownMs}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -163,4 +163,55 @@ test('benchmark selects only ready registered distinct profiles and classifies m
     assert.equal(benchmarkOutcome('high',640,360,50,false,false),'resolution');
     assert.equal(benchmarkOutcome('sd',640,360,50,true,false),'failed');
     assert.equal(benchmarkOutcome('sd',640,360,0,false,false),'failed');
+});
+
+const overlapId='0123456789abcdef0123456789abcdef';
+const overlapSd='hc_'+overlapId+'_sd',overlapHigh='hc_'+overlapId+'_q3';
+const overlapArgs={enabled:true,foreground:true,card:{id:overlapId,name:'Camera',ready:true,sd:overlapSd,hd:'hc_'+overlapId+'_hd',candidates:[overlapHigh,overlapSd]},source:overlapSd,target:overlapHigh,mode:'mse',ageMs:100,width:640,height:360,now:1000};
+test('overlap requires opt-in, foreground, fresh exact registered SD and q3 MSE',()=>{
+  for(const overrides of [{enabled:false},{foreground:false},{ageMs:1501},{ageMs:-1},{mode:'webrtc'},{source:overlapHigh},{target:'hc_'+overlapId+'_hd'},{width:320},{card:{...overlapArgs.card,ready:false}},{card:{...overlapArgs.card,candidates:[]}},{card:{...overlapArgs.card,sessionState:'checking'}},{now:NaN}]){
+    assert.equal(new OverlapGate().begin({...overlapArgs,...overrides}),null);
+  }
+  const gate=new OverlapGate(),lease=gate.begin(overlapArgs);
+  assert.deepEqual(lease,{token:1,deadline:1000+overlapBudgetMs});
+});
+test('single app-wide candidate, target frame commit and confirmed release cooldown',()=>{
+  const g=new OverlapGate(),{token}=g.begin(overlapArgs);
+  assert.equal(g.begin({...overlapArgs,now:1100}),null);
+  assert.equal(g.decide(token,{now:1100,foreground:true}), 'wait');
+  assert.equal(g.decide(token,{now:2500,foreground:true,rendered:true,width:2304,height:1296}),'commit');
+  assert.equal(g.begin({...overlapArgs,now:2600}),null);
+  assert.equal(g.decide(token,{now:2600,foreground:true}),'stale');
+  assert.equal(g.released(token,2700,true),true);
+  assert.equal(g.begin({...overlapArgs,now:2700+overlapCooldownMs-1}),null);
+  const next=g.begin({...overlapArgs,now:2700+overlapCooldownMs});
+  assert.equal(next.token,token+1);
+  assert.equal(g.released(token,33000,true),false);
+  assert.equal(g.decide(token,{now:33000,foreground:true}),'stale');
+});
+test('deadline wins over late frame; no retries after failure',()=>{
+  const g=new OverlapGate(),{token,deadline}=g.begin(overlapArgs);
+  assert.equal(g.decide(token,{now:deadline,foreground:true,rendered:true,width:2304,height:1296}),'timeout');
+  assert.equal(g.released(token,deadline+100,true),true);
+  assert.equal(g.begin({...overlapArgs,now:999999}),null);
+});
+test('wrong size, player failure and background cancellation all close the admission gate',()=>{
+  for(const [input,expected] of [[{foreground:true,rendered:true,width:640,height:360},'resolution'],[{foreground:true,failed:true},'error'],[{foreground:false,rendered:true,width:2304,height:1296},'cancel']]){
+    const g=new OverlapGate(),{token}=g.begin(overlapArgs);
+    assert.equal(g.decide(token,{now:1200,...input}),expected);
+    assert.equal(g.begin({...overlapArgs,now:1300}),null);
+    assert.equal(g.released(token,1400,true),true);
+    assert.equal(g.begin({...overlapArgs,now:999999}),null);
+  }
+});
+test('release must be terminal, confirmed and monotonic; unknown cleanup disables further overlap',()=>{
+  const g=new OverlapGate(),{token}=g.begin(overlapArgs);
+  assert.equal(g.released(token,1200,true),false);
+  assert.equal(g.decide(token,{now:2500,foreground:true,rendered:true,width:2304,height:1296}),'commit');
+  assert.equal(g.released(token,2600,false),false);
+  assert.equal(g.begin({...overlapArgs,now:999999}),null);
+  const h=new OverlapGate(),lease=h.begin(overlapArgs);
+  assert.equal(h.decide(lease.token,{now:900,foreground:true}),'cancel');
+  assert.equal(h.released(lease.token,900,true),false);
+  assert.equal(h.begin({...overlapArgs,now:999999}),null);
 });
