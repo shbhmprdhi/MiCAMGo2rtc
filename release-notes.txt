@@ -1,5 +1,5 @@
-• Remove the fixed 750 ms delay between quality probes; accept decoded target resolution immediately.
-• Reuse healthy playback across views when the requested registered profile and transport already match.
-• Bound hidden-player warm handoff and release retained connections on Settings/background.
-• Preserve local-first playback, account safeguards, encrypted settings, audio/PTZ, diagnostics and signing identity.
-• Physical performance measurements pending; no UI redesign or simultaneous SD/2K profile experiment.
+• On-device SD, 2K and same-camera profile overlap benchmark, explicit and foreground-only.
+• Measure rendered first frame, decoded size, frame rate/drops, sample duration, host PSS and Go heap snapshots.
+• Single condensed performance report with benchmark results, session outcomes and recent useful diagnostics; optional detailed logging and one Copy/Clear menu.
+• Existing encrypted credentials, diagnostic history, local-only transport and signing identity preserved. No benchmark cloud requests or recordings.
+• Physical camera capacity and memory measurements pending; normal playback still uses sequential profiles.

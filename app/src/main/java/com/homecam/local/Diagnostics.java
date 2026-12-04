@@ -77,14 +77,14 @@ final class Diagnostics {
         for (String line : history) {
             if (!line.contains(prefix)) continue;
             String e = line.substring(line.indexOf(prefix)+prefix.length());
-            if (e.equals("Benchmark begin")) bench.clear();
+            if (e.equals("Benchmark begin")) { bench.clear(); bench.add("Started UTC: "+line.substring(0,line.indexOf(prefix)).trim()); }
             if (e.startsWith("Benchmark ")) { if (bench.size()<32) bench.add(e.substring(10)); continue; }
             if (e.startsWith("Session C")) {
                 String[] parts=e.split(" ");
                 if(parts.length==11 && !parts[6].equals("attempt")) {
                     String key=parts[6]+" "+parts[7]+" "+parts[8];
                     sessionCounts.merge(key,1,Integer::sum);
-                    latest.put(parts[1]+" "+key,line);
+                    String id=parts[1]+" "+key; latest.remove(id); latest.put(id,line);
                 }
             } else if(e.startsWith("Xiaomi cloud:")||e.startsWith("Account protection:")) sessionCounts.merge(e,1,Integer::sum);
         }
@@ -177,7 +177,7 @@ final class Diagnostics {
             if(event.matches("Benchmark (begin|complete|cancelled|unavailable)") ||
                 event.matches("Benchmark C[1-9][0-9]{0,3} (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})") ||
                 event.matches("Benchmark C[1-9][0-9]{0,3} (sd|high|overlap) skipped") ||
-                event.matches("Benchmark C[1-9][0-9]{0,3} (sd|high|overlap) (sd|high) "+PROFILE+" "+MODE+" (pass|failed|resolution) "+DIM+" firstMs (-1|[0-9]{1,8}) frames "+NUMBER+" fps "+NUMBER+" dropped (-1|[0-9]{1,8})")) session(event,false);
+                event.matches("Benchmark C[1-9][0-9]{0,3} (sd|high|overlap) (sd|high) "+PROFILE+" "+MODE+" (pass|failed|resolution) "+DIM+" firstMs (-1|[0-9]{1,8}) sampleMs "+NUMBER+" frames "+NUMBER+" fps "+NUMBER+" dropped (-1|[0-9]{1,8})")) session(event,false);
             return;
         }
         if (event.startsWith("Session renewal ")) {

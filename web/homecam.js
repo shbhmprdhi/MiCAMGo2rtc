@@ -50,7 +50,7 @@ let prefs={region:"i2",auto:false,wifi:false}, firstLogin=true, page="home", onb
 const renewalAttempts=new Set();
 const sessionToast=status=>nativeCall("session-toast",{status}).catch(()=>{});
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;return prefs;}
+async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback||protocolDebug;return prefs;}
 const sessions=new Map();
 let startupHints={};
 let protocolDebug=false;
@@ -674,18 +674,19 @@ async function benchMemory(run,camera,phase){
 }
 async function benchmarkPhase(run,session,phase,sources,mode){
     const camera=session.number,items=[];
+    let passed=true;
     $('benchmarkStatus').textContent='Camera '+camera+' · '+phase+' · testing local video';
     try{
         for(const [source,profile] of sources){
             if(!benchActive(run))return;
             const item=startBenchPlayer(run,source,mode,profile);items.push(item);
             // Establish SD before the overlap dial; one same-camera dial at a time.
-            if(!await benchFirst(run,item))break;
+            if(!await benchFirst(run,item)){passed=false;break;}
         }
         if(!benchActive(run))return;
         const before=items.map(benchCounter),started=performance.now();
         await benchMemory(run,camera,phase);
-        while(benchActive(run)&&performance.now()-started<4000&&!items.some(i=>i.failed))await sleep(100);
+        while(passed&&benchActive(run)&&performance.now()-started<4000&&!items.some(i=>i.failed))await sleep(100);
         if(!benchActive(run))return;
         const elapsed=Math.max(1,performance.now()-started);
         for(let i=0;i<items.length;i++){
@@ -695,23 +696,27 @@ async function benchmarkPhase(run,session,phase,sources,mode){
             const frames=v.requestVideoFrameCallback?Math.max(0,after.frames-prev.frames):delta?delta.frames-delta.dropped:0;
             const stalled=v.requestVideoFrameCallback?item.last===null||performance.now()-item.last>1500:!(after.time>prev.time);
             const outcome=benchmarkOutcome(item.profile,v.videoWidth,v.videoHeight,frames,stalled,item.failed||item.first===null||elapsed<3500);
-            await benchmarkLog('C'+camera+' '+phase+' '+item.profile+' '+profileName(item.source)+' '+mode+' '+outcome+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' firstMs '+(item.first===null?-1:metric(item.first-item.started))+' frames '+metric(frames)+' fps '+metric(frames*1000/elapsed)+' dropped '+(delta?metric(delta.dropped):-1));
+            if(outcome!=='pass')passed=false;
+            await benchmarkLog('C'+camera+' '+phase+' '+item.profile+' '+profileName(item.source)+' '+mode+' '+outcome+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' firstMs '+(item.first===null?-1:metric(item.first-item.started))+' sampleMs '+metric(elapsed)+' frames '+metric(frames)+' fps '+metric(frames*1000/elapsed)+' dropped '+(delta?metric(delta.dropped):-1));
         }
-        if(items.length<sources.length)await benchmarkLog('C'+camera+' '+phase+' skipped');
+        if(items.length<sources.length){await benchmarkLog('C'+camera+' '+phase+' skipped');passed=false;}
+        return passed;
     }finally{
         for(const item of items)closeBenchPlayer(item);
         run.players=run.players.filter(i=>!i.closed);
     }
 }
 async function runBenchmark(){
-    if(benchmarkRun||cloudBusy||nativeTesting||!active||document.hidden||page!=='settings')return;
+    if(benchmarkRun)return;
+    if(cloudBusy||nativeTesting||!active||document.hidden||page!=='settings'){$('benchmarkStatus').textContent='Another operation is active; start the benchmark when it finishes.';return;}
     const run={players:[],cancelled:false};benchmarkRun=run;cloudBusy=true;
     $('benchmark').disabled=true;$('benchmarkStop').hidden=false;
     let outcome='complete';
     try{
         await benchmarkLog('begin');
-        await releaseWarm();
+        const release=await releaseWarm();
         if(!benchActive(run))return;
+        if(!release?.ok){outcome='unavailable';return;}
         // Read only the registry; never invoke prepare, even if credentials are missing.
         const cards=await(await api('homecam/cameras')).json();
         const selected=cards.filter(isCard).map(card=>({card,session:sessions.get(card.id),sources:benchmarkProfiles(card)})).filter(x=>x.session&&x.sources.length===2).slice(0,2);
@@ -720,12 +725,16 @@ async function runBenchmark(){
         for(const {session,sources:[sd,high]} of selected){
             if(!benchActive(run))break;
             await benchMemory(run,session.number,'idle');
-            await benchmarkPhase(run,session,'sd',[[sd,'sd']],mode);
+            const sdOK=await benchmarkPhase(run,session,'sd',[[sd,'sd']],mode);
             if(!benchActive(run))break;
+            if(!sdOK){await benchmarkLog('C'+session.number+' high skipped');await benchmarkLog('C'+session.number+' overlap skipped');continue;}
             await sleep(200);
-            await benchmarkPhase(run,session,'high',[[high,'high']],mode);
             if(!benchActive(run))break;
+            const highOK=await benchmarkPhase(run,session,'high',[[high,'high']],mode);
+            if(!benchActive(run))break;
+            if(!highOK){await benchmarkLog('C'+session.number+' overlap skipped');continue;}
             await sleep(200);
+            if(!benchActive(run))break;
             await benchmarkPhase(run,session,'overlap',[[sd,'sd'],[high,'high']],mode);
         }
     }catch{outcome='unavailable';}
@@ -737,7 +746,7 @@ async function runBenchmark(){
         $('benchmarkStatus').textContent=outcome==='complete'?'Benchmark finished. Open the performance report to copy the measured results.':outcome==='cancelled'?'Benchmark stopped. Partial results are in the report.':'No prepared camera or local benchmark unavailable. Try normal viewing first.';
     }
 }
-function releaseWarm(){return controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>{});}
+function releaseWarm(){return controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>null);}
 function showPage(next){
     if(next!=='home'&&next!=='settings')return;
     if(next!=='settings')cancelBenchmark();
@@ -916,7 +925,7 @@ window.homecamStart=async()=>{
         if(!/^[0-9a-f]{64}$/.test(data.ticket)||!Array.isArray(data.cards))throw Error('Invalid local bootstrap');
         mediaTicket=data.ticket;startupHints=data.hints||{};
         prefs=data.prefs||prefs;verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;
-        protocolDebug=data.protocolDebug===true;
+        protocolDebug=data.protocolDebug===true;$('verbose').checked=verbosePlayback||protocolDebug;
         hostActive=data.foreground===true;setActive(hostActive);
         renderCards(data.cards);window.homecamReady=true;
         nativeCall('dashboard-ready').catch(()=>{});

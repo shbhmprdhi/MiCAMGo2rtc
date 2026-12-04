@@ -66,8 +66,8 @@ public class DiagnosticsTest {
         Diagnostics.clearSessions();
         Diagnostics.frontend("Benchmark begin");
         Diagnostics.frontend("Benchmark C1 idle memory hostPssKiB 1234 goHeapKiB -1");
-        Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 frames 60 fps 15 dropped 0");
-        Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 frames 60 fps 15 dropped 0 privateToken");
+        Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 sampleMs 4000 frames 60 fps 15 dropped 0");
+        Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 sampleMs 4000 frames 60 fps 15 dropped 0 privateToken");
         Diagnostics.frontend("Benchmark complete");
         Diagnostics.engine("homecam_session_detail C2 A1 age 127 min unreachable auth-unknown other 120 ms");
         String report=Diagnostics.report();
