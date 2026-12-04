@@ -20,7 +20,7 @@ BRANCH = re.compile(r"agent/[1-9][0-9]*-[a-z0-9-]+")
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?")
 COMMAND = re.compile(r"/release ([0-9a-f]{40})")
 ALLOWED_PREFIXES = ("app/src/", "engine/", "web/", "patches/go2rtc/", "tests/", "docs/")
-ALLOWED_FILES = {"gradle.properties", "release-notes.txt", "README.md", "SECURITY.md", "AGENTS.md"}
+ALLOWED_FILES = {"gradle.properties", "release-notes.txt", "README.md", "SECURITY.md", "AGENTS.md", "scripts/check-streaming-scope.py"}
 
 
 class Hold(Exception):
@@ -81,7 +81,9 @@ def check_versions(old, new, notes):
     previous = int(before.pop("homecamVersionCode"))
     name, old_name = after.pop("homecamVersionName"), before.pop("homecamVersionName")
     need(code == previous + 1 and name != old_name, "candidate must increment version code by one and change version name")
-    need(before == after, "non-version Gradle properties require manual integration")
+    def non_version_lines(text):
+        return [line for line in text.splitlines() if not line.startswith(("homecamVersionCode=", "homecamVersionName="))]
+    need(before == after and non_version_lines(old) == non_version_lines(new), "non-version Gradle properties require manual integration")
     need(0 < len(notes.strip()) <= 6000, "missing or oversized release notes")
     return code
 
@@ -205,6 +207,7 @@ def self_test():
     assert check_versions(old, new, "new notes") == 40
     files = [{"filename": p} for p in ("gradle.properties", "release-notes.txt", "web/homecam.js")]
     check_files(files, 3)
+    check_files(files + [{"filename": "scripts/check-streaming-scope.py"}], 4)
     def blocked(fn, *args):
         try:
             fn(*args)
@@ -213,6 +216,7 @@ def self_test():
         raise AssertionError("ineligible promotion accepted")
     blocked(check_versions, old, old, "notes")
     blocked(check_versions, old, new.replace("1.9.15", "1.9.16"), "notes")
+    blocked(check_versions, old, new + "org.gradle.jvmargs:-Xmx4g\n", "notes")
     blocked(check_files, files + [{"filename": ".github/workflows/android.yml"}], 4)
     blocked(check_files, files + [{"filename": "docs/x", "previous_filename": "scripts/sign-apk.py"}], 4)
     blocked(check_files, files, 4)
