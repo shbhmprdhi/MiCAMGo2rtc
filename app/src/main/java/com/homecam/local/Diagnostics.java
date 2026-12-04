@@ -26,6 +26,9 @@ final class Diagnostics {
     static synchronized void engineForRun(long generation,String line) {
         if(generation==engineGeneration)engine(line);
     }
+    static synchronized long currentEngineGeneration(){return engineGeneration;}
+    static synchronized void frontendForRun(long generation,String event){if(generation==engineGeneration)frontend(event);}
+    static synchronized void addForRun(long generation,String event){if(generation==engineGeneration)add(event);}
     private static boolean scheduled, dirtyRecent, dirtyHistory, storageError;
     private static final ScheduledExecutorService writer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "diagnostic-store"); t.setDaemon(true); return t;
@@ -78,7 +81,7 @@ final class Diagnostics {
     static synchronized String sessionSnapshot() { return String.join("\n", history); }
     // One compact report; preserve the bounded historical stores, but never dump them.
     static synchronized String report() {
-        StringBuilder out = new StringBuilder("Latest benchmark (local only; -1 = unavailable)\n");
+        StringBuilder out = new StringBuilder("Latest benchmark (may predate current engine run; local only; -1 = unavailable)\n");
         ArrayList<String> bench = new ArrayList<>();
         java.util.LinkedHashMap<String,Integer> sessionCounts = new java.util.LinkedHashMap<>();
         java.util.LinkedHashMap<String,String> latest = new java.util.LinkedHashMap<>();

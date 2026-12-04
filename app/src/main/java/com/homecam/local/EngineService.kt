@@ -225,9 +225,9 @@ class EngineService : Service() {
                 child.inputStream.bufferedReader(Charsets.UTF_8).useLines { lines ->
                     lines.forEach { Diagnostics.engineForRun(diagnosticGeneration,it) }
                 }
-                Diagnostics.add("Engine output closed")
+                Diagnostics.addForRun(diagnosticGeneration,"Engine output closed")
             } catch (_: IOException) {
-                Diagnostics.add("Engine output interrupted")
+                Diagnostics.addForRun(diagnosticGeneration,"Engine output interrupted")
             }
         }.apply { isDaemon = true; start() }
         val connection = try { channel.connect(vaultPath.absolutePath, initial) } finally { initial.fill(0) }

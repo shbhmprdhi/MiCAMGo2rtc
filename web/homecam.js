@@ -623,6 +623,11 @@ function exitFullscreen(){
 window.homecamBack=()=>{if(exitFullscreen())return true;if(page==='settings'){showPage('home');return true;}return false;};
 window.homecamNativeClosed=()=>{nativeTesting=false;syncPlaybackTicker();for(const s of sessions.values())if(s.eligible())s.start();};
 window.addEventListener('resize',()=>{if(focused)focused.applyZoom();});
+function publishCameraOrder(force=false){
+    const order='Camera order'+[...sessions.values()].slice(0,16).map(s=>' C'+s.number).join('');
+    if(force||order!==lastCameraOrder){lastCameraOrder=order;return event(order);}
+    return Promise.resolve();
+}
 function renderCards(cards){
     if(!Array.isArray(cards))throw new Error('Invalid camera registry');
     const safe=cards.filter(isCard), ids=new Set(safe.map(c=>c.id));
@@ -632,8 +637,7 @@ function renderCards(cards){
         if(!session){session=new CameraSession(card);sessions.set(card.id,session);$('cameras').append(session.node);session.start();}
         else session.update(card);
     }
-    const order='Camera order'+[...sessions.values()].slice(0,16).map(s=>' C'+s.number).join('');
-    if(order!==lastCameraOrder){lastCameraOrder=order;event(order);}
+    publishCameraOrder();
     syncPlaybackTicker();
     $('empty').hidden=safe.length>0;
     $('emptyMessage').textContent='No cameras found yet. Sign in to sync your Xiaomi cameras.';
@@ -822,7 +826,7 @@ $('settings').onclick=openSetup;
 $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};
-$('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
+$('diagnostics').onclick=async()=>{await publishCameraOrder(true);nativeCall('diagnostics').catch(()=>{});};
 $('benchmark').onclick=runBenchmark;$('benchmarkStop').onclick=cancelBenchmark;
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
 $('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});getProtocolDebug(verbosePlayback);};
