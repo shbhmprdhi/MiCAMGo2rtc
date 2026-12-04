@@ -407,8 +407,10 @@ class CameraSession {
                 // its own retry budget and backoff. No prepare POST/cloud path.
                 const r=await controlFetch('homecam/session-retry',{src:this.card.hd,automatic:'1'},{method:'POST'});
                 if(!current())return;
-                if(r.status!==204){this.trace('local recovery refused');return;}
-                this.trace('local recovery admitted');
+                if(r.status!==204&&r.status!==409){this.trace('local recovery refused');return;}
+                this.trace(r.status===204?'local recovery admitted':'local recovery refused');
+                // 409 can also mean a prior accepted retry was cancelled after
+                // the engine unblocked the key. Read registry, only dial if ready.
                 const cards=await(await api('homecam/cameras')).json();
                 if(!current())return;
                 const card=Array.isArray(cards)?cards.find(c=>isCard(c)&&c.id===this.card.id):null;
@@ -424,7 +426,9 @@ class CameraSession {
         const current=()=>this.lifecycle.current(token)&&sessions.get(this.card.id)===this&&this.eligible();
         try{
             if(this.card.sessionState==='unreachable'){
-                await api('homecam/session-retry',{src:this.card.hd},{method:'POST'});
+                const r=await controlFetch('homecam/session-retry',{src:this.card.hd},{method:'POST'});
+                event('API POST homecam/session-retry '+r.status);
+                if(r.status!==204&&r.status!==409)throw Error('Local retry unavailable');
             }
             if(!current())return;
             const cards=await(await api('homecam/cameras')).json();if(!current())return;
