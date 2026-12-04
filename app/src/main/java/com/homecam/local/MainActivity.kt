@@ -426,19 +426,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showDiagnostics() {
-        Diagnostics.add("Default network: " + networkType())
-        AlertDialog.Builder(this)
-            .setTitle("Diagnostics")
-            .setItems(arrayOf("Recent playback logs", "Session history · saved on device")) { _, which -> showDiagnosticLog(which == 1) }
-            .setNegativeButton("Close", null).show()
-    }
-
-    private fun showDiagnosticLog(sessions: Boolean) {
         val heading = getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME + " | go2rtc " + BuildConfig.GO2RTC_VERSION
-        val body = if (sessions) Diagnostics.sessionSnapshot() else Diagnostics.snapshot()
-        val description = if (sessions) "Last 1,000 session events · UTC · retained across restarts" else "Last 250 events · UTC · retained across restarts"
         val warning = if (Diagnostics.storageFailed()) "\nWarning: local history storage reported an error." else ""
-        val snapshot = heading + "\n" + description + warning + "\n\n" + body.ifEmpty { "No recorded events yet." }
+        val snapshot = heading + "\nAndroid API " + Build.VERSION.SDK_INT + " | " + networkType() +
+            "\nHost PSS excludes WebView renderer/engine; Go heap is allocated objects, not RSS." +
+            warning + "\n\n" + Diagnostics.report()
         val scroll = ScrollView(this)
         scroll.addView(TextView(this).apply {
             text = snapshot
@@ -448,17 +440,17 @@ class MainActivity : ComponentActivity() {
             setPadding(24, 16, 24, 16)
         })
         AlertDialog.Builder(this)
-            .setTitle(if (sessions) "Session history" else "Recent diagnostics")
+            .setTitle("Performance report")
             .setView(scroll)
-            .setPositiveButton("Copy logs") { _, _ ->
+            .setPositiveButton("Copy report") { _, _ ->
                 getSystemService(ClipboardManager::class.java)
-                    .setPrimaryClip(ClipData.newPlainText("MiCamGo2RTC diagnostics", snapshot))
-                Toast.makeText(this, "Diagnostics copied", Toast.LENGTH_SHORT).show()
+                    .setPrimaryClip(ClipData.newPlainText("MiCamGo2RTC performance", snapshot))
+                Toast.makeText(this, "Report copied", Toast.LENGTH_SHORT).show()
             }
             .setNeutralButton("Clear") { _, _ ->
-                AlertDialog.Builder(this).setTitle(if (sessions) "Clear saved session history?" else "Clear recent logs?")
-                    .setMessage("Only the selected diagnostic record is removed, not your camera credentials.")
-                    .setPositiveButton("Clear") { _, _ -> if (sessions) Diagnostics.clearSessions() else Diagnostics.clear() }
+                AlertDialog.Builder(this).setTitle("Clear diagnostic history?")
+                    .setMessage("Clears saved benchmark and diagnostic events only, not camera credentials or settings.")
+                    .setPositiveButton("Clear") { _, _ -> Diagnostics.clearSessions(); Diagnostics.clear() }
                     .setNegativeButton("Cancel", null).show()
             }
             .setNegativeButton("Close", null).show()

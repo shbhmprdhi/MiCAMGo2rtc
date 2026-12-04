@@ -64,6 +64,18 @@ public class DiagnosticsTest {
             java.nio.file.Files.delete(file.toPath());java.nio.file.Files.delete(dir.toPath());
         } catch(java.io.IOException e){throw new AssertionError(e);}
         Diagnostics.clearSessions();
+        Diagnostics.frontend("Benchmark begin");
+        Diagnostics.frontend("Benchmark C1 idle memory hostPssKiB 1234 goHeapKiB -1");
+        Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 frames 60 fps 15 dropped 0");
+        Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 frames 60 fps 15 dropped 0 privateToken");
+        Diagnostics.frontend("Benchmark complete");
+        Diagnostics.engine("homecam_session_detail C2 A1 age 127 min unreachable auth-unknown other 120 ms");
+        String report=Diagnostics.report();
+        if(!report.contains("hostPssKiB 1234")||!report.contains("firstMs 400")||!report.contains("unreachable auth-unknown other: 1")||report.contains("privateToken"))throw new AssertionError(report);
+        Diagnostics.frontend("Benchmark begin");
+        Diagnostics.frontend("Benchmark cancelled");
+        if(Diagnostics.report().contains("firstMs 400"))throw new AssertionError("Old benchmark included");
+        Diagnostics.clearSessions();
         if(!Diagnostics.sessionSnapshot().isEmpty())throw new AssertionError("History clear");
         System.out.println("PASS: diagnostic allowlist, secret exclusion, bounded buffer and persistent history");
     }

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -151,4 +151,16 @@ test('target resolution locks on first frame, lower fullscreen profiles stabiliz
     assert.equal(shouldObserveQuality(p,2304,1296,3000,true),false);
     assert.equal(shouldObserveQuality(new ResolutionPlan(['sd'],['mse'],1),640,360,0,false),true);
     assert.equal(warmHandoffBudgetMs,250);
+});
+
+test('benchmark selects only ready registered distinct profiles and classifies measured resolution',()=>{
+    const id='0123456789abcdef0123456789abcdef',hd='hc_'+id+'_hd',sd='hc_'+id+'_sd',q3='hc_'+id+'_q3';
+    const card={id,hd,sd,ready:true,candidates:[q3,hd,sd]};
+    assert.deepEqual(benchmarkProfiles(card),[sd,q3]);
+    assert.deepEqual(benchmarkProfiles({...card,ready:false}),[]);
+    assert.deepEqual(benchmarkProfiles({...card,sessionState:'checking'}),[]);
+    assert.equal(benchmarkOutcome('high',2304,1296,50,false,false),'pass');
+    assert.equal(benchmarkOutcome('high',640,360,50,false,false),'resolution');
+    assert.equal(benchmarkOutcome('sd',640,360,50,true,false),'failed');
+    assert.equal(benchmarkOutcome('sd',640,360,0,false,false),'failed');
 });

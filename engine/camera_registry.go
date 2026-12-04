@@ -51,6 +51,7 @@ func InitHomeCamRegistry() {
     api.HandleFunc("api/homecam/protocol", apiHomeCamProtocol)
     api.HandleFunc("api/homecam/warm", apiHomeCamWarm)
     api.HandleFunc("api/homecam/native", apiHomeCamNative)
+    api.HandleFunc("api/homecam/benchmark-memory", apiHomeCamBenchmarkMemory)
     api.HandleFunc("api/homecam/session-retry", apiHomeCamSessionRetry)
 }
 

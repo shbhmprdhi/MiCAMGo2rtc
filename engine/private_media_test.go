@@ -6,3 +6,10 @@ func TestHomeCamPrivateMedia(t *testing.T){
         w=httptest.NewRecorder();apiHomeCamWarm(w,httptest.NewRequest("POST","/api/homecam/warm"+path,nil));if w.Code!=400{t.Fatal("invalid warm request")}
     }
 }
+
+func TestHomeCamPrivateMediaMemory(t *testing.T){
+    for _,tc:=range []struct{method,path string;want int}{{"GET","/api/homecam/benchmark-memory",200},{"POST","/api/homecam/benchmark-memory",400},{"GET","/api/homecam/benchmark-memory?src=other",400}}{
+        w:=httptest.NewRecorder();apiHomeCamBenchmarkMemory(w,httptest.NewRequest(tc.method,tc.path,nil))
+        if w.Code!=tc.want{t.Fatalf("unexpected memory status %d",w.Code)}
+    }
+}

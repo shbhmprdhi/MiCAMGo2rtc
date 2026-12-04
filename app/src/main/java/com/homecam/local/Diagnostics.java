@@ -67,6 +67,46 @@ final class Diagnostics {
     }
     static synchronized String snapshot() { return String.join("\n", lines); }
     static synchronized String sessionSnapshot() { return String.join("\n", history); }
+    // One compact report; preserve the bounded historical stores, but never dump them.
+    static synchronized String report() {
+        StringBuilder out = new StringBuilder("Latest benchmark (local only; -1 = unavailable)\n");
+        ArrayList<String> bench = new ArrayList<>();
+        java.util.LinkedHashMap<String,Integer> sessionCounts = new java.util.LinkedHashMap<>();
+        java.util.LinkedHashMap<String,String> latest = new java.util.LinkedHashMap<>();
+        String prefix = "[" + version + "] ";
+        for (String line : history) {
+            if (!line.contains(prefix)) continue;
+            String e = line.substring(line.indexOf(prefix)+prefix.length());
+            if (e.equals("Benchmark begin")) bench.clear();
+            if (e.startsWith("Benchmark ")) { if (bench.size()<32) bench.add(e.substring(10)); continue; }
+            if (e.startsWith("Session C")) {
+                String[] parts=e.split(" ");
+                if(parts.length==11 && !parts[6].equals("attempt")) {
+                    String key=parts[6]+" "+parts[7]+" "+parts[8];
+                    sessionCounts.merge(key,1,Integer::sum);
+                    latest.put(parts[1]+" "+key,line);
+                }
+            } else if(e.startsWith("Xiaomi cloud:")||e.startsWith("Account protection:")) sessionCounts.merge(e,1,Integer::sum);
+        }
+        if(bench.isEmpty())out.append("Not run on this version.\n");else for(String e:bench)out.append(e).append('\n');
+        out.append("\nSession outcomes (retained events, current version)\n");
+        for(var item:sessionCounts.entrySet())out.append(item.getKey()).append(": ").append(item.getValue()).append('\n');
+        ArrayList<String> outcomes=new ArrayList<>(latest.values()); 
+        for(int i=Math.max(0,outcomes.size()-12);i<outcomes.size();i++)out.append(outcomes.get(i)).append('\n');
+        out.append("\nRecent useful events (deduplicated, current version)\n");
+        java.util.LinkedHashMap<String,Integer> counts=new java.util.LinkedHashMap<>();
+        for(String line:lines){
+            if(!line.contains(prefix))continue;
+            String e=line.substring(line.indexOf(prefix)+prefix.length());
+            if(e.startsWith("Benchmark ")||e.startsWith("Session ")||e.startsWith("API GET ")||e.startsWith("Playback ")&&e.contains(" media "))continue;
+            int count=counts.getOrDefault(e,0);counts.remove(e);counts.put(e,count+1);
+        }
+        ArrayList<String> keys=new ArrayList<>(counts.keySet());
+        for(int i=Math.max(0,keys.size()-24);i<keys.size();i++){
+            String key=keys.get(i);out.append(key);if(counts.get(key)>1)out.append(" (x").append(counts.get(key)).append(')');out.append('\n');
+        }
+        return out.toString();
+    }
     static synchronized boolean storageFailed() { return storageError; }
     static synchronized void clear() { lines.clear(); dirtyRecent = true; schedule(); }
     static synchronized void clearSessions() { history.clear(); dirtyHistory = true; schedule(); }
@@ -133,6 +173,13 @@ final class Diagnostics {
     private static final String AUDIO = "(aac|flac|opus|pcma|pcmu|none|unknown)";
     static boolean isVerbose() { return verbose; }
     static void frontend(String event) {
+        if(event.startsWith("Benchmark ")) {
+            if(event.matches("Benchmark (begin|complete|cancelled|unavailable)") ||
+                event.matches("Benchmark C[1-9][0-9]{0,3} (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})") ||
+                event.matches("Benchmark C[1-9][0-9]{0,3} (sd|high|overlap) skipped") ||
+                event.matches("Benchmark C[1-9][0-9]{0,3} (sd|high|overlap) (sd|high) "+PROFILE+" "+MODE+" (pass|failed|resolution) "+DIM+" firstMs (-1|[0-9]{1,8}) frames "+NUMBER+" fps "+NUMBER+" dropped (-1|[0-9]{1,8})")) session(event,false);
+            return;
+        }
         if (event.startsWith("Session renewal ")) {
             if (event.matches("Session renewal C[1-9][0-9]{0,3} (manual|automatic|setup) (requested|success|failed)")) session(event, true);
             return;

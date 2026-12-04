@@ -146,3 +146,15 @@ export function shouldObserveQuality(plan,width,height,elapsedMs,fullscreen){
     return width*height>=plan.targetPixels||!fullscreen||elapsedMs>=2000;
 }
 export const warmHandoffBudgetMs=250;
+
+ // Explicit benchmark uses one known SD and one registered high profile, no fallback dial.
+export function benchmarkProfiles(card){
+    const high=cameraCandidates(card).find(s=>s.endsWith('_q3'))||card.hd;
+    return card.ready&&card.sessionState!=='checking'&&card.sd&&high&&card.sd!==high?[card.sd,high]:[];
+}
+export function benchmarkOutcome(profile,width,height,frames,stalled,failed){
+    if(failed||stalled||frames<1)return 'failed';
+    if(profile==='sd'&&width>0&&height>0&&width<=640&&height<=360)return 'pass';
+    if(profile==='high'&&width>=2304&&height>=1296)return 'pass';
+    return 'resolution';
+}

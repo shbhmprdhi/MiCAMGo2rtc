@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -56,7 +56,7 @@ let startupHints={};
 let protocolDebug=false;
 async function getProtocolDebug(enabled){
     try{const r=await nativeCall("protocol-debug",typeof enabled==="boolean"?{enabled}:{});if(r.status!==200)return;
-        const was=protocolDebug;protocolDebug=JSON.parse(r.body).enabled===true;$('protocolDebug').checked=protocolDebug;
+        const was=protocolDebug;protocolDebug=JSON.parse(r.body).enabled===true;
         if(protocolDebug&&!was)for(const s of sessions.values())if(s.first!==null&&s.player)s.sampleProtocol();
     }catch{}
 }
@@ -622,9 +622,125 @@ async function refreshCards(){
     finally{refreshing=false;}
 }
 
+
+ // Benchmark-only consumers. No fallback, automatic recovery, PTZ or audio.
+ // Only explicit foreground testing permits two profiles of one camera.
+let benchmarkRun=null;
+function benchmarkLog(message){return nativeCall('event',{event:'Benchmark '+message}).catch(()=>{});}
+function benchActive(run){return benchmarkRun===run&&!run.cancelled&&active&&!document.hidden&&page==='settings';}
+function closeBenchPlayer(item){
+    if(item.closed)return;item.closed=true;
+    const p=item.player;p.disposed=true;
+    if(item.callback&&p.video.cancelVideoFrameCallback)p.video.cancelVideoFrameCallback(item.callback);
+    clearTimeout(p.reconnectTID);clearTimeout(p.disconnectTID);p.ondisconnect();item.node.remove();
+}
+function cancelBenchmark(){
+    const run=benchmarkRun;if(!run)return;run.cancelled=true;
+    for(const item of run.players)closeBenchPlayer(item);
+}
+function startBenchPlayer(run,source,mode,profile){
+    const node=el('div','view'),p=document.createElement('homecam-video');
+    const item={node,player:p,source,mode,profile,started:performance.now(),first:null,last:null,frames:0,failed:false,closed:false,callback:0};
+    run.players.push(item);p.mode=mode;p.media='video';p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;p.visibilityThreshold=0;
+    p.onFailure=()=>{item.failed=true;};
+    node.append(p);$('benchmarkViews').append(node);
+    const v=p.video;
+    const frame=()=>{
+        if(item.closed||!benchActive(run))return;
+        if(v.videoWidth>0&&v.videoHeight>0){const now=performance.now();if(item.first===null)item.first=now;item.last=now;item.frames++;}
+        if(v.requestVideoFrameCallback)item.callback=v.requestVideoFrameCallback(frame);
+    };
+    if(v.requestVideoFrameCallback)item.callback=v.requestVideoFrameCallback(frame);
+    else v.addEventListener('playing',frame);
+    v.addEventListener('error',()=>{item.failed=true;});
+    p.src=endpoint('ws',{src:source});return item;
+}
+function benchCounter(item){
+    const v=item.player.video;
+    const q=v.getVideoPlaybackQuality?.();
+    const total=q?.totalVideoFrames,dropped=q?.droppedVideoFrames;
+    return {frames:item.frames,total:Number.isFinite(total)?total:null,dropped:Number.isFinite(dropped)?dropped:null,time:v.currentTime};
+}
+async function benchFirst(run,item){
+    const deadline=item.started+6000;
+    while(benchActive(run)&&!item.failed&&item.first===null&&performance.now()<deadline)await sleep(100);
+    return item.first!==null&&!item.failed;
+}
+async function benchMemory(run,camera,phase){
+    if(!benchActive(run))return;
+    let host=-1,heap=-1;
+    try{const r=await nativeCall('benchmark-memory',{},2500);if(r.status===200){const m=JSON.parse(r.body);if(Number.isFinite(m.hostPssKiB)&&m.hostPssKiB>=0)host=metric(m.hostPssKiB);if(Number.isFinite(m.goHeapKiB)&&m.goHeapKiB>=0)heap=metric(m.goHeapKiB);}}catch{}
+    if(benchActive(run))await benchmarkLog('C'+camera+' '+phase+' memory hostPssKiB '+host+' goHeapKiB '+heap);
+}
+async function benchmarkPhase(run,session,phase,sources,mode){
+    const camera=session.number,items=[];
+    $('benchmarkStatus').textContent='Camera '+camera+' · '+phase+' · testing local video';
+    try{
+        for(const [source,profile] of sources){
+            if(!benchActive(run))return;
+            const item=startBenchPlayer(run,source,mode,profile);items.push(item);
+            // Establish SD before the overlap dial; one same-camera dial at a time.
+            if(!await benchFirst(run,item))break;
+        }
+        if(!benchActive(run))return;
+        const before=items.map(benchCounter),started=performance.now();
+        await benchMemory(run,camera,phase);
+        while(benchActive(run)&&performance.now()-started<4000&&!items.some(i=>i.failed))await sleep(100);
+        if(!benchActive(run))return;
+        const elapsed=Math.max(1,performance.now()-started);
+        for(let i=0;i<items.length;i++){
+            const item=items[i],v=item.player.video,after=benchCounter(item),prev=before[i];
+            const counted=prev.total!==null&&after.total!==null&&prev.dropped!==null&&after.dropped!==null;
+            const delta=counted?frameDelta(after.total,after.dropped,prev.total,prev.dropped,elapsed):null;
+            const frames=v.requestVideoFrameCallback?Math.max(0,after.frames-prev.frames):delta?delta.frames-delta.dropped:0;
+            const stalled=v.requestVideoFrameCallback?item.last===null||performance.now()-item.last>1500:!(after.time>prev.time);
+            const outcome=benchmarkOutcome(item.profile,v.videoWidth,v.videoHeight,frames,stalled,item.failed||item.first===null||elapsed<3500);
+            await benchmarkLog('C'+camera+' '+phase+' '+item.profile+' '+profileName(item.source)+' '+mode+' '+outcome+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' firstMs '+(item.first===null?-1:metric(item.first-item.started))+' frames '+metric(frames)+' fps '+metric(frames*1000/elapsed)+' dropped '+(delta?metric(delta.dropped):-1));
+        }
+        if(items.length<sources.length)await benchmarkLog('C'+camera+' '+phase+' skipped');
+    }finally{
+        for(const item of items)closeBenchPlayer(item);
+        run.players=run.players.filter(i=>!i.closed);
+    }
+}
+async function runBenchmark(){
+    if(benchmarkRun||cloudBusy||nativeTesting||!active||document.hidden||page!=='settings')return;
+    const run={players:[],cancelled:false};benchmarkRun=run;cloudBusy=true;
+    $('benchmark').disabled=true;$('benchmarkStop').hidden=false;
+    let outcome='complete';
+    try{
+        await benchmarkLog('begin');
+        await releaseWarm();
+        if(!benchActive(run))return;
+        // Read only the registry; never invoke prepare, even if credentials are missing.
+        const cards=await(await api('homecam/cameras')).json();
+        const selected=cards.filter(isCard).map(card=>({card,session:sessions.get(card.id),sources:benchmarkProfiles(card)})).filter(x=>x.session&&x.sources.length===2).slice(0,2);
+        if(!selected.length){outcome='unavailable';return;}
+        const mode=playableModes()[0];if(!mode){outcome='unavailable';return;}
+        for(const {session,sources:[sd,high]} of selected){
+            if(!benchActive(run))break;
+            await benchMemory(run,session.number,'idle');
+            await benchmarkPhase(run,session,'sd',[[sd,'sd']],mode);
+            if(!benchActive(run))break;
+            await sleep(200);
+            await benchmarkPhase(run,session,'high',[[high,'high']],mode);
+            if(!benchActive(run))break;
+            await sleep(200);
+            await benchmarkPhase(run,session,'overlap',[[sd,'sd'],[high,'high']],mode);
+        }
+    }catch{outcome='unavailable';}
+    finally{
+        for(const item of run.players)closeBenchPlayer(item);
+        if(run.cancelled||!benchActive(run))outcome='cancelled';
+        await benchmarkLog(outcome);
+        benchmarkRun=null;cloudBusy=false;$('benchmark').disabled=false;$('benchmarkStop').hidden=true;
+        $('benchmarkStatus').textContent=outcome==='complete'?'Benchmark finished. Open the performance report to copy the measured results.':outcome==='cancelled'?'Benchmark stopped. Partial results are in the report.':'No prepared camera or local benchmark unavailable. Try normal viewing first.';
+    }
+}
 function releaseWarm(){return controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>{});}
 function showPage(next){
     if(next!=='home'&&next!=='settings')return;
+    if(next!=='settings')cancelBenchmark();
     // Change eligibility before exiting fullscreen so hidden feeds never restart.
     page=next;
     if(focused&&next!=='home')exitFullscreen();
@@ -667,9 +783,9 @@ $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};
 $('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
+$('benchmark').onclick=runBenchmark;$('benchmarkStop').onclick=cancelBenchmark;
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
-$('protocolDebug').onchange=()=>getProtocolDebug($('protocolDebug').checked);
-$('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});};
+$('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});getProtocolDebug(verbosePlayback);};
 $('region').onchange=()=>getPrefs(true).catch(()=>{});
 $('auto').onchange=()=>getPrefs(true).then(()=>automaticRenewal()).catch(()=>{});
 $('reauth').onclick=()=>{$('login').hidden=false;$('login').elements.username.focus();};
@@ -777,7 +893,7 @@ $('login').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams(new Fo
 $('challenge').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams([[challengeType,$('code').value]]);$('code').value='';auth(data);};
 function setActive(value){
     const next=!!value&&!document.hidden;
-    if(active===next)return;active=next;syncPlaybackTicker();
+    if(active===next)return;active=next;if(!active)cancelBenchmark();syncPlaybackTicker();
     for(const session of sessions.values()){
         session.mute();session.stop('pause');session.policy.reset();
         if(active)session.start();else session.setStatus('Paused');
@@ -788,7 +904,7 @@ function setActive(value){
 let hostActive=true;
 window.homecamSetActive=value=>{hostActive=!!value;setActive(hostActive);};
 document.addEventListener('visibilitychange',()=>setActive(hostActive));
-window.addEventListener('pagehide',()=>{setActive(false);for(const session of sessions.values())session.stop();});
+window.addEventListener('pagehide',()=>{cancelBenchmark();setActive(false);for(const session of sessions.values())session.stop();});
 let bootAttempts=0, bootBusy=false;
 window.homecamStart=async()=>{
     if(window.homecamReady||bootBusy||bootAttempts>=3)return;
@@ -800,7 +916,7 @@ window.homecamStart=async()=>{
         if(!/^[0-9a-f]{64}$/.test(data.ticket)||!Array.isArray(data.cards))throw Error('Invalid local bootstrap');
         mediaTicket=data.ticket;startupHints=data.hints||{};
         prefs=data.prefs||prefs;verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;
-        protocolDebug=data.protocolDebug===true;$('protocolDebug').checked=protocolDebug;
+        protocolDebug=data.protocolDebug===true;
         hostActive=data.foreground===true;setActive(hostActive);
         renderCards(data.cards);window.homecamReady=true;
         nativeCall('dashboard-ready').catch(()=>{});

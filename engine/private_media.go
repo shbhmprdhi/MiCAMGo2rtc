@@ -4,6 +4,8 @@ import (
     "net/http"
     "net/url"
     "sync"
+    "runtime/metrics"
+    "github.com/AlexxIT/go2rtc/internal/api"
     "time"
     "github.com/AlexxIT/go2rtc/internal/app"
     "github.com/AlexxIT/go2rtc/pkg/core"
@@ -77,4 +79,13 @@ func apiHomeCamNative(w http.ResponseWriter,r *http.Request){
     w.Header().Set("Content-Type","video/mp4")
     w.Header().Set("Cache-Control","no-store")
     _,_=cons.WriteTo(flushWriter{w})
+}
+
+ // Private, read-only runtime counter; no stream or camera interaction.
+func apiHomeCamBenchmarkMemory(w http.ResponseWriter,r *http.Request){
+    if r.Method!=http.MethodGet||r.URL.RawQuery!=""||r.URL.RawPath!=""||r.ContentLength!=0{http.Error(w,"invalid metrics request",400);return}
+    samples:=[]metrics.Sample{{Name:"/memory/classes/heap/objects:bytes"}}
+    metrics.Read(samples)
+    if samples[0].Value.Kind()!=metrics.KindUint64{http.Error(w,"metrics unavailable",503);return}
+    api.ResponseJSON(w,map[string]uint64{"goHeapKiB":samples[0].Value.Uint64()/1024})
 }

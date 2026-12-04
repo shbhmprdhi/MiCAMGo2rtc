@@ -18,6 +18,7 @@ func TestHomeCamMediaOnly(t *testing.T) {
         {"GET", "/private/video-rtc.js", "", 204},
         {"GET", "/private/session-policy.js", "", 204},
         {"GET", "/private/api/homecam/cameras", "", 404},
+        {"GET", "/private/api/homecam/benchmark-memory", "", 404},
         {"GET", "/private/api/homecam/protocol?src=homecam_hd", "", 404},
         {"GET", "/private/api/homecam/protocol?src=homecam_hd", "http://127.0.0.1:1234", 404},
         {"GET", "/private/api/homecam/native?src=homecam_hd", "", 404},

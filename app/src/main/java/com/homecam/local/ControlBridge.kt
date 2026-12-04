@@ -84,6 +84,25 @@ internal class ControlBridge(
                         send(reply, id, EngineControl.Reply(503, "Local control busy", null))
                     }
                 }
+                "benchmark-memory" -> {
+                    if (!foreground()) {
+                        send(reply,id,EngineControl.Reply(409,"Not in foreground",null))
+                        return@addWebMessageListener
+                    }
+                    try {
+                        localWorker.execute {
+                            val result = try {
+                                val response = control.request("GET","api/homecam/benchmark-memory",timeout=1_800)
+                                val heap = if(response.status==200) JSONObject(response.body).optLong("goHeapKiB",-1L) else -1L
+                                val host = android.os.Debug.getPss()
+                                EngineControl.Reply(200,JSONObject().put("hostPssKiB",host).put("goHeapKiB",heap).toString(),null)
+                            } catch (_: Exception) { EngineControl.Reply(503,"Metrics unavailable",null) }
+                            main.post { if(!closed) send(reply,id,result) }
+                        }
+                    } catch (_: java.util.concurrent.RejectedExecutionException) {
+                        send(reply,id,EngineControl.Reply(503,"Local control busy",null))
+                    }
+                }
                 "dashboard-ready" -> {
                     dashboardReady()
                     send(reply, id, EngineControl.Reply(200, "", null))
