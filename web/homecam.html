@@ -46,7 +46,7 @@ body.focus-mode .card.expanded .meta>.row+.row{margin-top:6px}
 <div class="panel"><div class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><h2>Xiaomi account</h2></div>
 <div id="signedIn" class="signed" hidden><span>Signed in</span><button id="reauth" type="button">Sign in again</button></div>
 <label class="settingLabel">Mi Home region<select id="region"><option value="i2">India</option><option value="cn">China</option><option value="sg">Singapore</option><option value="de">Europe</option><option value="us">US</option><option value="ru">Russia</option></select></label>
-<label class="check"><span>Renew expired sessions on Wi-Fi</span><input id="auto" type="checkbox" checked></label>
+<label class="check"><span>Connect automatically on Wi-Fi</span><input id="auto" type="checkbox" checked></label>
 <p class="muted">Saved local keys are tried first. Standard MISS credentials are retained encrypted for up to 7 days while we measure their real validity. Renewal uses Xiaomi cloud only when needed; account protection always applies.</p>
 <form id="login" hidden><label>Xiaomi email / phone<input name="username" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="off"></label><button class="primary">Sign in</button></form>
 <form id="challenge" hidden><img id="captcha" alt="CAPTCHA" hidden><span id="hint"></span><label>Verification code<input id="code" required autocomplete="off"></label><button class="primary">Verify</button></form>

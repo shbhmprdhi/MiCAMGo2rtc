@@ -24,7 +24,7 @@ type preparedCamera struct {
     source string
     issued, expires, lastAccepted time.Time
     attemptedAt time.Time
-    checking, validated, blocked, rejected bool
+    checking, validated, blocked, rejected, recoverable bool
 }
 
 var offlineMu sync.RWMutex
@@ -33,6 +33,8 @@ const maxCameraSessions = 8
 const originalSessionLifetime = time.Hour
 const sessionLifetime = 7*24*time.Hour
 const localRetryInterval = 20*time.Second
+// Avoid cycling freshly issued keys on ambiguous auth replies; this is not a Xiaomi expiry claim.
+const unknownAuthRecoveryAge = 5*time.Minute
 
 type savedSession struct {
     Source string `yaml:"source"`
@@ -192,6 +194,7 @@ func localSessionStatus(u *url.URL,now time.Time) string{
     if !ok{return "missing"}
     if c.rejected{return "rejected"}
     if !now.Before(c.expires){return "expired"}
+    if c.recoverable{return "auth-unknown"}
     if c.blocked{return "unreachable"}
     if c.checking{return "checking"}
     return "ready"
@@ -226,7 +229,7 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
     started:=time.Now()
     producer,err:=dial(raw)
     outcome:="unreachable"
-    if err==nil{outcome="accepted"}else if errors.Is(err,miss.ErrHomeCamAuthRejected){outcome="rejected"}else if !stale{outcome="failed"}
+    if err==nil{outcome="accepted"}else if errors.Is(err,miss.ErrHomeCamAuthRejected){outcome="rejected"}else if !stale&&!errors.Is(err,miss.ErrHomeCamAuthUnknown){outcome="failed"}
     stage,kind:=sessionFailure(err)
     elapsed:=time.Since(started).Milliseconds();if elapsed>99999999{elapsed=99999999}
     fmt.Printf("homecam_session_detail C%d A%d age %d min %s %s %s %d ms\n",slot,attempt,age,outcome,stage,kind,elapsed)
@@ -240,14 +243,18 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
             if persist!=nil{if e:=persist(cameraID(u),nil);e!=nil{log.Warn().Msg("homecam session invalidation persistence failed")}}
             current.source=""
         case "accepted":
-            current.validated=true;current.blocked=false
+            current.validated=true;current.blocked=false;current.recoverable=false
             accepted:=time.Now().Truncate(time.Second)
             if current.lastAccepted.IsZero()||accepted.Sub(current.lastAccepted)>=time.Hour{
                 current.lastAccepted=accepted
                 if persist!=nil{if e:=persist(cameraID(u),current.saved());e!=nil{log.Warn().Msg("homecam session observation persistence failed")}}
             }
         case "unreachable":
-            current.blocked=true
+            current.blocked=true;current.attemptedAt=now
+            // An unknown authentication reply is not proof of rejection. Keep the key
+            // encrypted, but allow one consented foreground recovery for older material.
+            // Transport, decoder and fresh-key failures never authorize cloud recovery.
+            current.recoverable=errors.Is(err,miss.ErrHomeCamAuthUnknown)&&now.Sub(current.issued)>=unknownAuthRecoveryAge
         }
         offlineCache[key]=current
     }
@@ -261,7 +268,7 @@ func retryLocalSession(u *url.URL,now time.Time) int{
     key:=offlineKey(u);c,ok:=offlineCache[key]
     if !ok||c.rejected||!now.Before(c.expires)||!c.blocked||c.checking{return 409}
     if now.Sub(c.attemptedAt)<localRetryInterval{return 429}
-    c.blocked=false;c.validated=false;offlineCache[key]=c
+    c.blocked=false;c.recoverable=false;c.validated=false;offlineCache[key]=c
     return 204
 }
 func apiHomeCamSessionRetry(w http.ResponseWriter,r *http.Request){

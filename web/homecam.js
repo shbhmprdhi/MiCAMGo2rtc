@@ -47,9 +47,9 @@ let mediaTicket='';
 const endpoint=(name,params={})=>new URL('api/'+name+'?'+new URLSearchParams({...params,ticket:mediaTicket}),location.href);
 let active=true, cloudBusy=false, challengeType='verify', accountsLoaded=false, loadingAccounts=false;
 let prefs={region:"i2",auto:false,wifi:false}, firstLogin=true, page="home", onboardingAttempted=false;
-const renewalAttempts=new Set();let priorityCamera=null;
+const renewalAttempts=new Set();
 const sessionToast=status=>nativeCall("session-toast",{status}).catch(()=>{});
-const needsRenewal=card=>!card.ready&&["missing","expired","rejected"].includes(card.sessionState||"missing");
+const needsRenewal=card=>!card.ready&&["missing","expired","rejected","auth-unknown"].includes(card.sessionState||"missing");
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;return prefs;}
 const sessions=new Map();
@@ -117,14 +117,13 @@ class CameraSession {
         const meta=el('div','meta'),row=el('div','row between');this.title=el('span','name',card.name);this.state=el('span','state','Connecting');
         this.state.setAttribute('role','status');row.append(this.title,this.state);
         this.stats=el('div','stats');const actions=el('div','actions');
-        this.prepare=el('button','primary','Restore connection');this.prepare.onclick=()=>prepareCamera(this);
         this.retry=el('button',null,'Retry');this.retry.onclick=()=>{this.resetPlan();this.recheck();};
         this.audio=el('button','audio-toggle','Unmute');this.audio.onclick=()=>{this.toggleAudio();if(this.expanded)this.showControls();};
         this.full=el('button','expand-control','Fullscreen');this.full.onclick=()=>this.fullscreen();
         this.fitButton=el('button',null,'Fill');this.fitButton.hidden=true;this.fitButton.onclick=()=>{this.fill=!this.fill;this.fitButton.textContent=this.fill?'Fit':'Fill';this.resetZoom();this.showControls();};
         this.resetButton=el('button',null,'Reset zoom');this.resetButton.hidden=true;this.resetButton.onclick=()=>{this.resetZoom();this.showControls();};
         this.nativeButton=el('button',null,'Native test');this.nativeButton.hidden=true;this.nativeButton.onclick=()=>this.nativeTest();
-        actions.append(this.prepare,this.retry,this.audio,this.fitButton,this.resetButton,this.nativeButton,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
+        actions.append(this.retry,this.audio,this.fitButton,this.resetButton,this.nativeButton,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
         this.view.setAttribute('role','button');this.view.setAttribute('tabindex','0');this.view.setAttribute('aria-label','Open '+card.name+' fullscreen');
         this.view.onclick=()=>{if(!this.expanded)this.fullscreen();};
         this.view.addEventListener('keydown',e=>{if(!this.expanded&&(e.key==='Enter'||e.key===' ')){e.preventDefault();this.fullscreen();}});
@@ -133,7 +132,7 @@ class CameraSession {
         this.view.addEventListener('pointerup',e=>this.pointerEnd(e,false));
         this.view.addEventListener('pointercancel',e=>this.pointerEnd(e,true));
         meta.addEventListener('pointerdown',()=>{if(this.expanded)this.showControls();});
-        this.prepare.hidden=this.retry.hidden=this.audio.hidden=this.full.hidden=true;
+        this.retry.hidden=this.audio.hidden=this.full.hidden=true;
     }
     trace(message){event("Playback C"+this.number+" "+(this.expanded?"full":"home")+" "+message);}
     setStatus(text,live=false,overlay=text){
@@ -196,12 +195,9 @@ class CameraSession {
         if(this.player||this.timer||this.checkingFailure)return;
         if(!this.hintsLoaded){this.loadHints();return;}
         this.retry.hidden=true;
-        this.prepare.hidden=!needsRenewal(this.card)&&this.card.sessionState!=='unreachable';
-        this.prepare.textContent=this.card.sessionState==='unreachable'?'Refresh credentials':'Restore connection';
         if(!this.card.ready){
             if(this.card.sessionState==='unreachable'){this.setStatus('Camera unreachable',false,'Saved credentials retained');this.retry.hidden=false;}
-            else if(this.card.sessionState==='rejected'){this.setStatus('Session rejected',false,'Refresh required');}
-            else this.setStatus('Connecting',false,'Waiting for local session');
+            else this.setStatus('Connecting…',false,'Establishing local connection');
             return;
         }
         const mode=this.plan.locked?(this.retryMode||this.plan.mode):this.plan.mode;
@@ -320,7 +316,7 @@ class CameraSession {
         try{status=await(await api('homecam/prepare',{src:this.card.hd})).json();}catch{}
         this.checkingFailure=false;
         if(sessions.get(this.card.id)!==this||this.player||!this.eligible())return;
-        if(status&&['rejected','unreachable','expired','missing'].includes(status.sessionState)){
+        if(status&&['rejected','unreachable','expired','missing','auth-unknown'].includes(status.sessionState)){
             const prior=this.card.sessionState;
             this.card={...this.card,ready:false,sessionState:status.sessionState};this.start();
             if(prior!==status.sessionState&&status.sessionState==='unreachable')sessionToast('unreachable');
@@ -565,7 +561,7 @@ function renderCards(cards){
     $('connection').textContent=safe.length+' '+(safe.length===1?'camera':'cameras')+' · Local';
     $('devices').replaceChildren(...(safe.length?safe.map(card=>{
         const row=el('div','deviceRow'),info=el('div');info.append(el('strong',null,card.name),el('p','muted',card.model||'Xiaomi camera'));
-        row.append(info,el('span','deviceStatus'+(card.ready?' ready':''),card.ready?'Prepared':card.sessionState==='unreachable'?'Local retry':'Needs renewal'));return row;
+        row.append(info,el('span','deviceStatus'+(card.ready?' ready':''),card.ready?'Prepared':card.sessionState==='unreachable'?'Unavailable':'Connecting'));return row;
     }):[el('p','muted','No cameras registered yet.')]));
 
 }
@@ -625,88 +621,51 @@ $('region').onchange=()=>getPrefs(true).catch(()=>{});
 $('auto').onchange=()=>getPrefs(true).catch(()=>{});
 $('reauth').onclick=()=>{$('login').hidden=false;$('login').elements.username.focus();};
 
-// A successful cloud operation starts a mandatory 20-second guard cooldown.
-// Wait once, do not poll or retry after a server/guard error. Stop when backgrounded.
-async function normalWait(){
-    for(let i=21;i>0;i--){
-        if(!active||document.hidden)throw new Error('Continue when the app is open.');
-        setupStatus('Connecting cameras automatically… '+i+'s');
-        await sleep(1000);
-    }
-    if(!active||document.hidden)throw new Error('Continue when the app is open.');
-}
-// Read the authoritative backend guard. No failed cloud request is retried.
-async function waitForRenewal(session,manual=false){
-    const status=await(await api('homecam/prepare',{src:session.card.hd})).json();
-    if(status.ready||(!manual&&status.sessionState==='unreachable'))return false;
-    const seconds=Math.ceil(Number(status.retryAfter));
-    if(status.busy)throw Error('Another cloud request or verification is in progress.');
-    if(status.security||!Number.isFinite(seconds)||seconds>21){sessionToast('paused');throw Error('Cloud renewal paused for account protection.');}
-    for(let i=seconds;i>0;i--){
-        if(!active||document.hidden)throw Error('Continue when the app is open.');
-        session.setStatus('Refreshing in '+i+'s',false,'Waiting for safe cloud cooldown · '+i+'s');
-        await sleep(1000);
-    }
-    if(!active||document.hidden)throw Error('Continue when the app is open.');
-    return true;
-}
-async function prepareOne(session,manual=false,automatic=false){
-    session.prepare.disabled=true;
+// No countdown on successful operations. A blocked guard returns immediately;
+// the app never schedules another cloud request in response to that block.
+async function prepareOne(session,automatic=false){
     try{
-        if(!await waitForRenewal(session,manual)){
+        const status=await(await api('homecam/prepare',{src:session.card.hd})).json();
+        if(status.ready||!['missing','expired','rejected','auth-unknown'].includes(status.sessionState)){
             renderCards(await(await api('homecam/cameras')).json());return;
         }
-        if(automatic){await getPrefs();if(!prefs.auto||!prefs.wifi)throw Error('Renewal requires your consent and validated Wi-Fi.');}
+        if(status.busy)throw Error('Another Xiaomi request or verification is in progress.');
+        if(status.security||!Number.isFinite(Number(status.retryAfter))||Number(status.retryAfter)>0){
+            sessionToast('paused');throw Error('Xiaomi requests paused for account protection.');
+        }
+        if(automatic){await getPrefs();if(!prefs.auto||!prefs.wifi)throw Error('Connection requires your consent and validated Wi-Fi.');}
         if(!active||document.hidden)throw Error('Continue when the app is open.');
-        session.stop();session.setStatus('Refreshing…',false,'Restoring local session');sessionToast('renewing');
-        const renewalMode=manual?'manual':automatic?'automatic':'setup';
+        session.stop();session.setStatus('Connecting…',false,'Establishing local connection');
+        const renewalMode=automatic?'automatic':'setup';
         event('Session renewal C'+session.number+' '+renewalMode+' requested');
         const r=await controlFetch('homecam/prepare',{src:session.card.hd},{method:'POST'});
         event('Session renewal C'+session.number+' '+renewalMode+' '+(r.ok?'success':'failed'));
         event('API POST homecam/prepare '+r.status);
-        if(!r.ok){if(r.status===423||r.status===429)sessionToast('paused');throw Error(cloudError(r)||'Session renewal unavailable');}
-        sessionToast('renewed');
+        if(!r.ok){if(r.status===423||r.status===429)sessionToast('paused');throw Error(cloudError(r)||'Connection unavailable.');}
         renderCards(await(await api('homecam/cameras')).json());
-    }catch(e){session.setStatus('Connection unavailable',false,e.message);session.prepare.hidden=!needsRenewal(session.card)&&session.card.sessionState!=='unreachable';throw e;}
-    finally{session.prepare.disabled=false;}
+    }catch(e){session.setStatus('Connection unavailable',false,e.message);throw e;}
 }
-async function renewAll(waitFirst=false,automatic=false){
-    // Guard status replaces fixed per-camera wait, including after discovery.
-    const completed=new Set();
+async function renewAll(automatic=false){
     for(let n=0;n<8;n++){
         if(!active||document.hidden)break;
-        const pending=[...sessions.values()].filter(s=>needsRenewal(s.card)&&!completed.has(s.card.id)&&(!automatic||!renewalAttempts.has(s.card.id)));
-        if(!pending.length)break;
-        const session=pending.find(s=>s.card.id===priorityCamera)||pending[0];priorityCamera=null;
+        const session=[...sessions.values()].find(s=>needsRenewal(s.card)&&!renewalAttempts.has(s.card.id));
+        if(!session)break;
         if(automatic){await getPrefs();if(!prefs.auto||!prefs.wifi)break;}
-        completed.add(session.card.id);renewalAttempts.add(session.card.id);
-        await prepareOne(session,false,automatic);
+        renewalAttempts.add(session.card.id);
+        await prepareOne(session,automatic);
     }
 }
 async function automaticRenewal(){
     if(cloudBusy||!active||document.hidden||![...sessions.values()].some(s=>needsRenewal(s.card)&&!renewalAttempts.has(s.card.id)))return;
     try{await getPrefs();}catch{return;}
     if(cloudBusy||!active||document.hidden)return;
-    if(!prefs.auto||!prefs.wifi){for(const s of sessions.values())if(needsRenewal(s.card))s.setStatus('Unavailable',false,'Restore connection when online');return;}
+    if(!prefs.auto||!prefs.wifi){for(const s of sessions.values())if(needsRenewal(s.card))s.setStatus('Unavailable',false,'Enable automatic connections in Settings on Wi-Fi');return;}
     cloudBusy=true;
-    try{await renewAll(false,true);setupStatus('');}
+    try{await renewAll(true);setupStatus('');}
     catch(e){setupStatus(e.message);}
     finally{cloudBusy=false;}
 }
-async function prepareCamera(session){
-    if(!needsRenewal(session.card)&&session.card.sessionState!=='unreachable')return;
-    if(cloudBusy){
-        if(needsRenewal(session.card)){priorityCamera=session.card.id;session.setStatus('Queued',false,'Next available renewal');}
-        else session.setStatus('Camera unreachable',false,'Wait for current renewal, then retry locally or refresh');
-        return;
-    }
-    cloudBusy=true;
-    try{renewalAttempts.add(session.card.id);await prepareOne(session,true);}
-    catch(e){setupStatus(e.message);}
-    finally{cloudBusy=false;}
-}
-async function syncAll(waitFirst=false){
-    if(waitFirst)await normalWait();
+async function syncAll(){
     if(!active||document.hidden)throw new Error('Continue when the app is open.');
     const account=$('accounts').value;
     if(!account)throw new Error('Sign in first.');
@@ -725,7 +684,7 @@ async function syncAll(waitFirst=false){
     if(!saved&&!sessions.size)throw new Error('No compatible cameras with a local address found. Check region and Wi-Fi.');
     firstLogin=false;showPage('home');
     setupStatus(saved+' cameras synced'+(skipped?' · '+skipped+' unavailable':''));
-    await renewAll(true);
+    await renewAll();
     setupStatus('');
 }
 async function syncRequested(){
@@ -747,13 +706,11 @@ async function auth(form){
             $('challenge').hidden=false;$('captcha').hidden=!data.captcha;
             if(data.captcha)$('captcha').src='data:image/jpeg;base64,'+data.captcha;
             $('hint').textContent=data.captcha?'Enter CAPTCHA':'Enter verification code';
-            $('challenge').querySelector('button').disabled=true;
-            try{await normalWait();}finally{$('challenge').querySelector('button').disabled=false;}
             setupStatus('Verification required');return;
         }
         if(!r.ok)throw new Error(cloudError(r)||'Sign-in failed. Do not repeatedly retry.');
         $('challenge').hidden=true;$('login').reset();await refreshAccounts();firstLogin=false;
-        await syncAll(true);
+        await syncAll();
     }catch(e){setupStatus(e.message);if(!sessions.size)showPage('settings');}
     finally{cloudBusy=false;}
 }
@@ -768,7 +725,7 @@ function setActive(value){
         if(active)session.start();else session.setStatus('Paused');
     }
     if(!active)controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>{});
-    if(active&&window.homecamReady)refreshCards();
+    if(active&&window.homecamReady){renewalAttempts.clear();refreshCards();}
 }
 let hostActive=true;
 window.homecamSetActive=value=>{hostActive=!!value;setActive(hostActive);};

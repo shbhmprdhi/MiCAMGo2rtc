@@ -16,6 +16,8 @@ import (
 type guardState struct {
     Until time.Time
     Security bool
+    WindowStart time.Time
+    Count int
 }
 
 type cloudGuard struct {
@@ -27,7 +29,9 @@ type cloudGuard struct {
 
 var protection = cloudGuard{path:"homecam-cloud-guard.json"}
 
-const normalCooldown = 20*time.Second
+// No fixed delay after success; bound bursts across process restarts.
+const cloudWindow = 10*time.Minute
+const cloudBudget = 12
 const errorCooldown = 15*time.Minute
 const securityCooldown = 24*time.Hour
 
@@ -88,14 +92,20 @@ func (g *cloudGuard) run(w http.ResponseWriter,r *http.Request,op string,handler
     } else if g.challenge!="" && now.Before(g.challengeUntil) {
         http.Error(w,"complete the existing verification challenge",409);return
     }
+    if state.WindowStart.IsZero() || !now.Before(state.WindowStart.Add(cloudWindow)) {
+        state.WindowStart=now;state.Count=0
+    }
+    if state.Count>=cloudBudget {blockCloud(w,429,state.WindowStart.Add(cloudWindow).Sub(now));return}
+    state.Count++
     // A crash or restart during a cloud action leaves a durable conservative cooldown.
-    if err=g.save(guardState{Until:now.Add(errorCooldown)});err!=nil {
+    state.Until=now.Add(errorCooldown);state.Security=false
+    if err=g.save(state);err!=nil {
         blockCloud(w,423,securityCooldown);return
     }
     rec:=httptest.NewRecorder()
     handler(rec,r)
     code:=rec.Code
-    next:=guardState{Until:time.Now().Add(normalCooldown)}
+    next:=guardState{WindowStart:state.WindowStart,Count:state.Count}
     if op=="auth" && code==401 {
         var challenge struct{Captcha []byte; VerifyPhone string `json:"verify_phone"`; VerifyEmail string `json:"verify_email"`}
         if json.Unmarshal(rec.Body.Bytes(),&challenge)==nil {
@@ -140,5 +150,6 @@ func(g *cloudGuard) remaining()(seconds int,security,busy bool){
     if err!=nil{return int(securityCooldown/time.Second),true,false}
     if g.challenge!=""&&time.Now().Before(g.challengeUntil){return 0,false,true}
     if left:=time.Until(state.Until);left>0{return int(left/time.Second)+1,state.Security,false}
+    if state.Count>=cloudBudget {if left:=time.Until(state.WindowStart.Add(cloudWindow));left>0{return int(left/time.Second)+1,false,false}}
     return 0,false,false
 }

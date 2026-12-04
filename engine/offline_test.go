@@ -118,3 +118,22 @@ func TestHomeCamOfflineFailureStage(t *testing.T){
     if stage,_:=sessionFailure(miss.ErrHomeCamAuthRejected);stage!="auth-rejected"{t.Fatal("explicit rejection classification")}
     if stage,kind:=sessionFailure(nil);stage!="none"||kind!="none"{t.Fatal("success classification")}
 }
+
+func TestHomeCamOfflineUnknownAuthRecovery(t *testing.T) {
+    offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()
+    defer func(){offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()}()
+    u,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=sd")
+    v,_:=url.Parse(offlineKey(u));q:=v.Query();q.Set("vendor","cs2");v.RawQuery=q.Encode()
+    now:=time.Now().Truncate(time.Second)
+    for _,tc:=range []struct{age time.Duration;err error;want string}{{20*time.Minute,miss.ErrHomeCamAuthUnknown,"auth-unknown"},{time.Minute,miss.ErrHomeCamAuthUnknown,"unreachable"},{2*time.Hour,miss.ErrHomeCamTransport,"unreachable"}} {
+        issued:=now.Add(-tc.age)
+        offlineMu.Lock();offlineCache[offlineKey(u)]=preparedCamera{source:v.String(),issued:issued,expires:issued.Add(sessionLifetime)};offlineMu.Unlock()
+        raw,err:=offlineSource(u);if err!=nil{t.Fatal(err)}
+        calls:=0
+        dial:=func(string)(core.Producer,error){calls++;return nil,tc.err}
+        persist:=func(string,any)error{t.Fatal("ambiguous auth deleted or rewrote stored key");return nil}
+        if _,err=dialCached(u,raw,dial,persist);err==nil{t.Fatal("failure hidden")}
+        if got:=localSessionStatus(u,now);got!=tc.want{t.Fatalf("got %s want %s",got,tc.want)}
+        if _,err=dialCached(u,raw,dial,persist);err==nil||calls!=1{t.Fatal("blocked key retried")}
+    }
+}
