@@ -54,6 +54,9 @@ class MainActivity : ComponentActivity() {
     private var firstDrawLogged = false
     private lateinit var updater: AppUpdater
     private var updateCheckScheduled = false
+    private var dashboardView: WebView? = null
+    private var firstFrameView: WebView? = null
+    private var resumed = false
     private var nativeBenchmark: NativeVideoTest? = null
     private val playbackHints by lazy { PlaybackHints(this) }
     private var priorOrientation: Int? = null
@@ -93,11 +96,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumed = true
         updater.resumed()
         web?.evaluateJavascript("window.homecamSetActive?.(true)", null)
     }
 
     override fun onPause() {
+        resumed = false
         updater.paused()
         nativeBenchmark?.close()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
@@ -135,6 +140,8 @@ class MainActivity : ComponentActivity() {
             it.destroy()
         }
         web = null
+        dashboardView = null
+        firstFrameView = null
     }
 
     private fun applySystemColors() {
@@ -223,7 +230,8 @@ class MainActivity : ComponentActivity() {
             cacheMode = WebSettings.LOAD_NO_CACHE
         }
         val pageRoot = checkNotNull(root)
-        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request) { source ->
+        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
+            playbackHints::snapshot, { resumed }, { onDashboardReady(player) }, { onFirstCameraFrame(player) }) { source ->
             if (priorOrientation == null || nativeBenchmark != null || !NativeVideoTest.validSource(source)) false
             else {
                 nativeBenchmark = NativeVideoTest(this, socket, base, source) {
@@ -243,12 +251,9 @@ class MainActivity : ComponentActivity() {
         player.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String) {
                 if (url == pageRoot + "homecam.html") {
-                    // Explicitly bootstrap after the main document is committed.
+                    // Idempotent fallback to module self-start; no repeated readiness polling.
                     Log.i("HomeCam", "Web document committed")
-                    view.evaluateJavascript("typeof window.homecamStart === 'function'") { value ->
-                        Log.i("HomeCam", if (value == "true") "Web module loaded" else "Web module not loaded at commit")
-                    }
-                    checkUiReady(view, 0)
+                    view.evaluateJavascript("window.homecamStart?.()", null)
                 }
             }
             override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -319,22 +324,34 @@ class MainActivity : ComponentActivity() {
         player.loadUrl(checkNotNull(root) + "homecam.html")
     }
 
-    private fun checkUiReady(view: WebView, attempt: Int) {
-        if (closed || view != web || !allowed(Uri.parse(view.url ?: ""))) return
-        view.evaluateJavascript("if (typeof window.homecamStart === 'function') window.homecamStart(); Boolean(window.homecamReady === true && document.getElementById('cameras') && document.getElementById('setup'))") { value ->
-            if (closed || view != web) return@evaluateJavascript
-            if (value == "true") {
-                Diagnostics.add("Web interface ready")
-                Log.i("HomeCam", "Engine and login screen ready")
-                Log.i("HomeCam", "Camera dashboard ready " + (SystemClock.elapsedRealtime() - activityStart) + " ms")
-                if (!updateCheckScheduled) {
-                    updateCheckScheduled = true
-                    view.postDelayed({ if (!closed && view == web) updater.check(false) }, 5000)
-                }
-            } else if (attempt < 60) {
-                view.postDelayed({ checkUiReady(view, attempt + 1) }, 500)
-            } else Log.w("HomeCam", "Web interface readiness timeout")
-        }
+    private fun onDashboardReady(view: WebView) {
+        if (closed || view !== web || dashboardView === view || !allowed(Uri.parse(view.url ?: ""))) return
+        dashboardView = view
+        Diagnostics.add("Web interface ready")
+        Log.i("HomeCam", "Engine and login screen ready")
+        val message = "Camera dashboard ready " + (SystemClock.elapsedRealtime() - activityStart) + " ms"
+        Log.i("HomeCam", message)
+        Diagnostics.add(message)
+        // Empty registry/offline cameras must not suppress update checks forever.
+        view.postDelayed({ scheduleUpdate(view) }, 15_000)
+    }
+
+    private fun onFirstCameraFrame(view: WebView) {
+        if (closed || view !== web || firstFrameView === view) return
+        firstFrameView = view
+        val message = "App to first camera frame " + (SystemClock.elapsedRealtime() - activityStart) + " ms"
+        Diagnostics.add(message)
+        Log.i("HomeCam", message)
+        scheduleUpdate(view)
+    }
+
+    private fun scheduleUpdate(view: WebView) {
+        if (closed || view !== web || updateCheckScheduled || !resumed) return
+        updateCheckScheduled = true
+        view.postDelayed({
+            if (!closed && view === web && resumed) updater.check(false)
+            else updateCheckScheduled = false
+        }, 1_000)
     }
 
     // Region and consent only; account tokens and camera secrets remain in the vault.

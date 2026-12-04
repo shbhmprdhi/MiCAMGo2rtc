@@ -129,8 +129,11 @@ class EngineService : Service() {
         while (active && !Thread.currentThread().isInterrupted) {
             var readyAt = 0L
             try {
+                val started = SystemClock.elapsedRealtime()
                 val (child, endpoint, socket, base, mediaTicket) = launch()
+                val launched = SystemClock.elapsedRealtime()
                 awaitReady(child, endpoint, socket, base)
+                Diagnostics.add("Engine launch " + (launched - started) + " ms; readiness " + (SystemClock.elapsedRealtime() - launched) + " ms")
                 if (!active) break
                 readyAt = SystemClock.elapsedRealtime()
                 Diagnostics.add("Local API ready")

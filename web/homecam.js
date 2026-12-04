@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -52,6 +52,7 @@ const sessionToast=status=>nativeCall("session-toast",{status}).catch(()=>{});
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;return prefs;}
 const sessions=new Map();
+let startupHints={};
 let protocolDebug=false;
 async function getProtocolDebug(enabled){
     try{const r=await nativeCall("protocol-debug",typeof enabled==="boolean"?{enabled}:{});if(r.status!==200)return;
@@ -100,8 +101,8 @@ class CameraSession {
         this.number=++nextCameraNumber;this.card=card;this.modes=playableModes();this.policy=new PlaybackPolicy(this.modes);
         this.expanded=false;this.audioWanted=false;this.audioPlayer=null;this.audioTimer=null;
         this.zoom=1;this.panX=0;this.panY=0;this.fill=false;this.pointers=new Map();this.gesture=null;this.controlTimer=null;this.tapTimer=null;this.lastTap=0;
-        this.hints=[null,null];this.plans=[viewingPlan(card,this.modes,false),viewingPlan(card,this.modes,true)];this.plan=this.plans[0];
-        this.hintsLoaded=false;this.hintsLoading=false;
+        this.hints=bootstrapHints(startupHints,card.id);this.plans=[viewingPlan(card,this.modes,false,this.hints[0]),viewingPlan(card,this.modes,true,this.hints[1])];this.plan=this.plans[0];
+        this.lifecycle=new PlaybackEpoch();this.checkingFailure=false;
         this.player=null;this.timer=null;this.frameId=0;
         this.node=el('article','card');this.view=el('div','view');this.overlay=el('div','placeholder','Connecting…');
         this.view.append(this.overlay);
@@ -142,12 +143,6 @@ class CameraSession {
         if(this.expanded&&!live)this.showControls();
         if(this.expanded&&live)this.showControls();
         updateHomeStatus();
-    }
-    async loadHints(){
-        if(this.hintsLoaded||this.hintsLoading)return;
-        this.hintsLoading=true;
-        await Promise.all(['home','full'].map(async(slot,i)=>{try{const r=await nativeCall('playback-hint',{camera:this.card.id,slot},800);if(r.status===200)this.hints[i]=JSON.parse(r.body);}catch{}}));
-        this.hintsLoading=false;this.hintsLoaded=true;this.resetPlan();this.start();
     }
     saveHint(source,mode,pixels){
         if(!(this.expanded?pixels>=2304*1296:source===this.card.sd&&pixels<=640*360))return;
@@ -192,7 +187,6 @@ class CameraSession {
     start(){
         if(!this.eligible()){this.setStatus('Paused');return;}
         if(this.player||this.timer||this.checkingFailure)return;
-        if(!this.hintsLoaded){this.loadHints();return;}
         this.retry.hidden=true;
         if(!this.card.ready){
             if(this.card.sessionState==='unreachable'){this.setStatus('Camera unreachable',false,'Saved credentials retained');this.retry.hidden=false;}
@@ -292,6 +286,7 @@ class CameraSession {
         this.trace('sample '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' video '+vc+' audio '+ac+' fps '+fps+' frames '+interval.frames+' dropped '+interval.dropped+' buffered '+buffered+' ms');
     }
     stop(reason="other"){
+        this.lifecycle.invalidate();this.checkingFailure=false;
         this.motorCheck++;this.motorState='inactive';this.updateMotorControls(false);
         if(this.player)this.trace("stop "+reason);
         this.stopAudio();
@@ -312,10 +307,22 @@ class CameraSession {
         this.stop("failure");
         if(!this.eligible())return;
         this.checkingFailure=true;
-        let status;
-        try{status=await(await api('homecam/prepare',{src:this.card.hd})).json();}catch{}
+        const token=this.lifecycle.token();
+        const current=()=>this.lifecycle.current(token)&&sessions.get(this.card.id)===this&&!this.player&&this.eligible();
+        let status, waited=false;
+        try{
+            status=await(await api('homecam/prepare',{src:this.card.hd})).json();
+            // Only a genuinely in-flight same-camera dial triggers bounded local status checks.
+            // No repeated camera dial and no cloud traffic while it is in progress.
+            const deadline=performance.now()+10000;
+            while(status?.sessionState==='checking'&&current()&&performance.now()<deadline){
+                waited=true;await sleep(250);
+                if(!current())return;
+                status=await(await api('homecam/prepare',{src:this.card.hd})).json();
+            }
+        }catch{}
+        if(!current())return;
         this.checkingFailure=false;
-        if(sessions.get(this.card.id)!==this||this.player||!this.eligible())return;
         if(status&&['rejected','unreachable','expired','missing','auth-unknown'].includes(status.sessionState)){
             const prior=this.card.sessionState;
             this.card={...this.card,ready:false,sessionState:status.sessionState};this.start();
@@ -325,8 +332,9 @@ class CameraSession {
             return;
         }
         if(status?.sessionState==='checking'){
-            this.setStatus('Checking…',false,'Waiting for local camera response');this.retry.hidden=false;return;
+            this.setStatus('Connection unavailable',false,'Local connection still busy');this.retry.hidden=false;return;
         }
+        if(waited&&status?.sessionState==='ready'){this.start();return;}
         this.setStatus('Reconnecting…');this.stats.textContent='';
         if(!this.plan.locked){
             const old=profileName(this.currentSource);
@@ -351,13 +359,17 @@ class CameraSession {
     }
     async recheck(){
         this.stop();this.setStatus('Checking…');
+        const token=this.lifecycle.token();this.checkingFailure=true;
+        const current=()=>this.lifecycle.current(token)&&sessions.get(this.card.id)===this&&this.eligible();
         try{
             if(this.card.sessionState==='unreachable'){
                 await api('homecam/session-retry',{src:this.card.hd},{method:'POST'});
             }
-            const cards=await(await api('homecam/cameras')).json();renderCards(cards);if(!this.player&&!this.timer)this.start();
+            if(!current())return;
+            const cards=await(await api('homecam/cameras')).json();if(!current())return;
+            this.checkingFailure=false;renderCards(cards);if(!this.player&&!this.timer)this.start();
             if(needsRenewal(this.card))automaticRenewal();
-        }catch(e){this.setStatus('Connection unavailable',false,'Try again in a moment');this.retry.hidden=false;}
+        }catch(e){if(current()){this.checkingFailure=false;this.setStatus('Connection unavailable',false,'Try again in a moment');this.retry.hidden=false;}}
     }
     mute(){
         this.audioWanted=false;this.stopAudio();this.audio.textContent='Unmute';
@@ -612,7 +624,7 @@ async function resumeOnboarding(){
 $('settings').onclick=openSetup;
 $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
-$('reload').onclick=refreshCards;
+$('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};
 $('diagnostics').onclick=()=>nativeCall('diagnostics').catch(()=>{});
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
 $('protocolDebug').onchange=()=>getProtocolDebug($('protocolDebug').checked);
@@ -737,12 +749,27 @@ let hostActive=true;
 window.homecamSetActive=value=>{hostActive=!!value;setActive(hostActive);};
 document.addEventListener('visibilitychange',()=>setActive(hostActive));
 window.addEventListener('pagehide',()=>{for(const session of sessions.values())session.stop();});
-let bootAttempts=0, nextBoot=0, bootBusy=false;
+let bootAttempts=0, bootBusy=false;
 window.homecamStart=async()=>{
-    if(window.homecamReady||refreshing||bootBusy||bootAttempts>=3||performance.now()<nextBoot)return;
+    if(window.homecamReady||bootBusy||bootAttempts>=3)return;
     bootAttempts++;bootBusy=true;
-    getPrefs().catch(()=>{});getProtocolDebug();
-    try{const r=await nativeCall('media-ticket');if(r.status!==200||!/^[0-9a-f]{64}$/.test(r.body))throw Error('Media authorization unavailable');mediaTicket=r.body;}
-    catch{nextBoot=performance.now()+500*bootAttempts;bootBusy=false;return;}
-    try{if(!await refreshCards())nextBoot=performance.now()+500*bootAttempts;}finally{bootBusy=false;}
+    try{
+        const r=await nativeCall('bootstrap',{},6000);
+        if(r.status!==200)throw Error('Local bootstrap unavailable');
+        const data=JSON.parse(r.body);
+        if(!/^[0-9a-f]{64}$/.test(data.ticket)||!Array.isArray(data.cards))throw Error('Invalid local bootstrap');
+        mediaTicket=data.ticket;startupHints=data.hints||{};
+        prefs=data.prefs||prefs;verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback;
+        protocolDebug=data.protocolDebug===true;$('protocolDebug').checked=protocolDebug;
+        hostActive=data.foreground===true;setActive(hostActive);
+        renderCards(data.cards);window.homecamReady=true;
+        nativeCall('dashboard-ready').catch(()=>{});
+        if(active&&!document.hidden){if(sessions.size)automaticRenewal();else if(!onboardingAttempted)resumeOnboarding();}
+    }catch{
+        $('connection').textContent='Unavailable';$('empty').hidden=false;
+        $('emptyMessage').textContent='Local connection unavailable';$('reload').hidden=false;
+        if(bootAttempts<3)setTimeout(()=>window.homecamStart(),250*bootAttempts);
+    }finally{bootBusy=false;}
 };
+// All modules and DOM references are initialized; native onPageFinished is an idempotent fallback.
+window.homecamStart();

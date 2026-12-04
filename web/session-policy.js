@@ -121,3 +121,15 @@ export function needsRenewal(card){
 export function nextRenewal(cards,attempted){
     return cards.find(card=>needsRenewal(card)&&!attempted.has(card.id));
 }
+
+// A new playback intent (pause, profile change, disposal) invalidates pending work.
+export class PlaybackEpoch {
+    constructor(){this.value=0;}
+    invalidate(){this.value++;}
+    token(){return this.value;}
+    current(token){return token===this.value;}
+}
+export function bootstrapHints(snapshot,id){
+    if(!/^[0-9a-f]{32}$/.test(id)||!snapshot||typeof snapshot!=='object')return [null,null];
+    return ['home','full'].map(slot=>snapshot[id+':'+slot]||null);
+}

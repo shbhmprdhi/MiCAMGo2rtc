@@ -6,6 +6,16 @@ import org.json.JSONObject
 /** Only non-secret quality hints. Bounded, generation-independent, advisory. */
 internal class PlaybackHints(context: Context) {
     private val prefs = context.getSharedPreferences("playback_hints_v1", Context.MODE_PRIVATE)
+    // One bounded, non-secret snapshot replaces two bridge reads per camera.
+    fun snapshot(): JSONObject {
+        val result = JSONObject()
+        prefs.all.entries.sortedBy { it.key }.take(16).forEach { (key, value) ->
+            if (key.matches(Regex("[0-9a-f]{32}:(home|full)")) && value is String && value.length <= 512) {
+                try { result.put(key, JSONObject(value)) } catch (_: Exception) { /* advisory only */ }
+            }
+        }
+        return result
+    }
     fun request(obj: JSONObject): JSONObject {
         val id = obj.optString("camera")
         val slot = obj.optString("slot")

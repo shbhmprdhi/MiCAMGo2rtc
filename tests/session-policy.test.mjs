@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -111,4 +111,23 @@ test('automatic credential requests are independent, finite and never triggered 
     assert.equal(needsRenewal({...a,ready:true}),false);
     assert.equal(needsRenewal(c),false);
     assert.equal(needsRenewal({...c,sessionState:'rejected'}),true);
+});
+
+test('bootstrap hints are scoped per camera and never need a per-player bridge read',()=>{
+    const a='0123456789abcdef0123456789abcdef',b='1123456789abcdef0123456789abcdef';
+    const hint={source:'hc_'+a+'_sd',mode:'mse',pixels:640*360};
+    assert.deepEqual(bootstrapHints({[a+':home']:hint},a),[hint,null]);
+    assert.deepEqual(bootstrapHints({[a+':home']:hint},b),[null,null]);
+    assert.deepEqual(bootstrapHints({},'invalid'),[null,null]);
+});
+test('stopping or changing playback invalidates old asynchronous completion',()=>{
+    const a=new PlaybackEpoch(),b=new PlaybackEpoch();
+    const old=a.token(),other=b.token();
+    a.invalidate();
+    assert.equal(a.current(old),false);
+    assert.equal(b.current(other),true);
+    const newer=a.token();
+    assert.equal(a.current(newer),true);
+    a.invalidate();
+    assert.equal(a.current(newer),false);
 });

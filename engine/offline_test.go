@@ -137,3 +137,24 @@ func TestHomeCamOfflineUnknownAuthRecovery(t *testing.T) {
         if _,err=dialCached(u,raw,dial,persist);err==nil||calls!=1{t.Fatal("blocked key retried")}
     }
 }
+
+func TestHomeCamOfflineDialAdmission(t *testing.T) {
+    offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()
+    defer func(){offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()}()
+    a,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=sd")
+    alias,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=3")
+    b,_:=url.Parse("xiaomi://123:i2@192.168.1.10?did=two&model=test.camera.two&subtype=sd")
+    resolver:=func(v *url.URL)(string,error){q:=v.Query();q.Set("vendor","cs2");q.Set("client_private","synthetic");v.RawQuery=q.Encode();return v.String(),nil}
+    for _,u:=range []*url.URL{a,b}{if err:=prepareOffline(u,resolver);err!=nil{t.Fatal(err)}}
+    rawA,_:=offlineSource(a);rawAlias,_:=offlineSource(alias);rawB,_:=offlineSource(b)
+    entered:=make(chan struct{});release:=make(chan struct{});finished:=make(chan error,1)
+    defer func(){select{case <-release:default:close(release)};select{case <-finished:case <-time.After(time.Second):}}()
+    go func(){_,err:=dialCached(a,rawA,func(string)(core.Producer,error){close(entered);<-release;return nil,nil},nil);finished<-err}()
+    select{case <-entered:case <-time.After(time.Second):t.Fatal("first dial did not enter")}
+    if got:=localSessionStatus(alias,time.Now());got!="checking"{t.Fatalf("alias status %s",got)}
+    if _,err:=dialCached(alias,rawAlias,func(string)(core.Producer,error){t.Fatal("overlapping alias dial admitted");return nil,nil},nil);err==nil{t.Fatal("busy dial accepted")}
+    if _,err:=dialCached(b,rawB,func(string)(core.Producer,error){return nil,nil},nil);err!=nil{t.Fatal("other camera blocked")}
+    close(release)
+    select{case err:=<-finished:if err!=nil{t.Fatal(err)};finished<-nil;case <-time.After(time.Second):t.Fatal("dial did not finish")}
+    if _,err:=dialCached(alias,rawAlias,func(string)(core.Producer,error){return nil,nil},nil);err!=nil{t.Fatal("alias did not resume")}
+}

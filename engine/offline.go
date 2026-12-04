@@ -211,8 +211,8 @@ func dialOffline(u *url.URL,raw string,dial sessionDial)(core.Producer,error){
     return dialCached(u,raw,dial,app.SaveHomeCamSession)
 }
 
-// Single stale validation across aliases in this engine generation. After
-// acceptance, ordinary reconnects are allowed; never renew on unknown errors.
+// Admit only one in-flight dial for a camera identity across all quality aliases.
+// Other cameras remain independent. Upstream owns established producers; no producer is shared here.
 func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(core.Producer,error){
     if !localCamera(u){return nil,errOffline}
     key:=offlineKey(u);now:=time.Now()
@@ -223,7 +223,7 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
         offlineMu.Unlock();return nil,errOffline
     }
     stale:=!c.validated&&now.Sub(c.issued)>=originalSessionLifetime
-    if stale{c.checking=true;c.attemptedAt=now;offlineCache[key]=c}
+    c.checking=true;c.attemptedAt=now;offlineCache[key]=c
     slot:=sessionSlotLocked(key)
     offlineMu.Unlock()
     attempt:=sessionAttempt.Add(1)
@@ -238,7 +238,7 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
     fmt.Printf("homecam_session_detail C%d A%d age %d min %s %s %s %d ms\n",slot,attempt,age,outcome,stage,kind,elapsed)
     offlineMu.Lock()
     current,exists:=offlineCache[key]
-    if exists&&current.source==c.source&&current.issued.Equal(c.issued)&&!current.rejected{
+    if exists&&current.source==c.source&&current.issued.Equal(c.issued)&&current.checking&&current.attemptedAt.Equal(c.attemptedAt)&&!current.rejected{
         current.checking=false
         switch outcome{
         case "rejected":

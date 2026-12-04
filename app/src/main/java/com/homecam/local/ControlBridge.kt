@@ -24,6 +24,10 @@ internal class ControlBridge(
     private val fullscreen: (Boolean) -> Unit,
     private val verbose: (Boolean) -> Unit,
     private val hints: (JSONObject) -> JSONObject,
+    private val hintSnapshot: () -> JSONObject,
+    private val foreground: () -> Boolean,
+    private val dashboardReady: () -> Unit,
+    private val firstFrame: () -> Unit,
     private val nativeVideo: (String) -> Boolean
 ) {
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
@@ -50,6 +54,40 @@ internal class ControlBridge(
             val id = obj.optString("id")
             if (!id.matches(Regex("[0-9]{1,12}"))) return@addWebMessageListener
             when (obj.optString("kind")) {
+                "bootstrap" -> {
+                    // Same origin/main-frame checks and private allowlisted Unix request.
+                    // No camera secrets, account tokens or raw configuration are added.
+                    try {
+                        localWorker.execute {
+                            if (closed) return@execute
+                            val cards = try {
+                                val response = control.request("GET", "api/homecam/cameras", timeout = 1_800)
+                                if (response.status != 200) throw java.io.IOException("Registry unavailable")
+                                org.json.JSONArray(response.body)
+                            } catch (_: Exception) { null }
+                            main.post {
+                                if (!closed) {
+                                    val result = try {
+                                        if (cards == null) throw java.io.IOException("Registry unavailable")
+                                        val protocol = view.context.getSharedPreferences("diagnostics", android.content.Context.MODE_PRIVATE).getBoolean("protocolDebug", false)
+                                        val payload = JSONObject().put("cards", cards).put("ticket", mediaTicket)
+                                            .put("prefs", onboarding(JSONObject())).put("hints", hintSnapshot())
+                                            .put("protocolDebug", protocol).put("foreground", foreground())
+                                        android.util.Log.i("HomeCam", "Web control handshake received")
+                                        EngineControl.Reply(200, payload.toString(), null)
+                                    } catch (_: Exception) { EngineControl.Reply(503, "Local bootstrap unavailable", null) }
+                                    send(reply, id, result)
+                                }
+                            }
+                        }
+                    } catch (_: java.util.concurrent.RejectedExecutionException) {
+                        send(reply, id, EngineControl.Reply(503, "Local control busy", null))
+                    }
+                }
+                "dashboard-ready" -> {
+                    dashboardReady()
+                    send(reply, id, EngineControl.Reply(200, "", null))
+                }
                 "playback-hint" -> {
                     val result = try { EngineControl.Reply(200, hints(obj).toString(), null) } catch (_: Exception) { EngineControl.Reply(400, "Invalid hint", null) }
                     send(reply,id,result)
@@ -72,7 +110,9 @@ internal class ControlBridge(
                 }
                 "media-ticket" -> send(reply, id, EngineControl.Reply(200, mediaTicket, null))
                 "event" -> {
-                    Diagnostics.frontend(obj.optString("event").take(200))
+                    val event = obj.optString("event").take(200)
+                    Diagnostics.frontend(event)
+                    if (event.matches(Regex("Camera first frame [0-9]{1,8} ms"))) firstFrame()
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
                 "diagnostics" -> {
