@@ -1,3 +1,3 @@
-• Target the remaining Go networking, cryptography and WebSocket scanner findings with exact scanner-recommended module versions.
-• Preserve Go 1.26.11 and the go2rtc source pin; verify selected versions and module checksums and record the resolved dependency graph in CI.
-• No changes to camera playback, credentials, signing identity or app UI. Review both ABI audit results and physical stability before release; Guava remediation remains separate.
+• Target the four remaining Go binary vulnerability findings with exact scanner-recommended networking, cryptography and WebSocket module revisions; retain Go 1.26.11 and the pinned go2rtc source.
+• Constrain Guava to 33.8.0-android, including the deserialization allocation fix and newer hash-flooding hardening. Verify both Android runtime graphs; build both variants on same-repository PRs without release signing.
+• Record and verify dependency resolution and both ABI audits. No changes to camera protocol, credentials, playback, UI or signing identity. Final combined CI and physical validation pending.

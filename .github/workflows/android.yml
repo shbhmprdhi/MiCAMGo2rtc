@@ -160,9 +160,11 @@ jobs:
       - name: Build APK without signing secrets
         env:
           TRUSTED_UPDATE: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+          SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         shell: bash
         run: |
           set -euo pipefail
+          ./gradlew --no-daemon :app:verifyGuavaRuntime
           if [ "$TRUSTED_UPDATE" = true ]; then
             # Retry transient Maven/Google repository failures without bypassing lint.
             for attempt in 1 2 3 4; do
@@ -176,7 +178,12 @@ jobs:
             echo "DEBUG_APK=$PWD/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
           else
             echo "::notice::PR/CI-only debug APK. Do not install it over the normal signed MiCamGo2RTC app."
-            ./gradlew --no-daemon :app:assembleDebug
+            if [ "$SAME_REPO_PR" = true ]; then
+              ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
+              test -s app/build/outputs/apk/release/app-release-unsigned.apk
+            else
+              ./gradlew --no-daemon :app:assembleDebug
+            fi
             APK=MiCamGo2RTC-v${HOMECAM_VERSION}-debug.apk
             cp app/build/outputs/apk/debug/app-debug.apk "$APK"
           fi
