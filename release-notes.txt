@@ -1,4 +1,3 @@
-• Rebuild the embedded engine with exact Go 1.26.11 security-patched toolchain; disable automatic toolchain substitution.
-• Check the compiler version of both ABI binaries and of both engines actually packaged inside the APK.
-• Report-only dependency audits also run on same-repository unsigned PR builds; verify findings before release. Third-party module remediation remains separate.
-• Keep go2rtc 1.9.15 source pin, camera protocols, credentials, playback, signing and update identity unchanged. Physical validation pending.
+• Target the remaining Go networking, cryptography and WebSocket scanner findings with exact scanner-recommended module versions.
+• Preserve Go 1.26.11 and the go2rtc source pin; verify selected versions and module checksums and record the resolved dependency graph in CI.
+• No changes to camera playback, credentials, signing identity or app UI. Review both ABI audit results and physical stability before release; Guava remediation remains separate.
