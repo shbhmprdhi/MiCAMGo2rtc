@@ -303,16 +303,3 @@ test('MSE history removal batches half-second increments; rate smoothing preserv
     assert.equal(bufferedAheadMs(ranges,6.5),500);assert.equal(bufferedAheadMs(ranges,3),-1);
     assert.equal(bufferedAheadMs(null,1),-1);
 });
-
-
-test('reference UI preserves required controls and opt-in handoff',()=>{
-  const html=readFileSync(new URL('../web/homecam.html',import.meta.url),'utf8');
-  const js=readFileSync(new URL('../web/homecam.js',import.meta.url),'utf8');
-  const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
-  assert.equal(new Set(ids).size,ids.length);
-  for(const id of ['home','setup','cameras','settings','backHome','devices','sync','login','challenge','discover','region','auto','verbose','runtimeHandoff','sustainedBenchmark','benchmark','benchmarkStop','benchmarkViews','diagnostics','updates','oledBlack','appearanceStatus'])assert.ok(ids.includes(id),id);
-  assert.match(html,/<input id="runtimeHandoff" type="checkbox">/);
-  for(const theme of ['system','light','dark'])assert.ok(html.includes('name="appearance" value="'+theme+'"'));
-  assert.match(js,/saveAppearance:true/);
-  assert.match(js,/aria-label','More playback controls'/);
-});

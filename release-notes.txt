@@ -1,3 +1,2 @@
-• Redesigned Home, fullscreen and Settings to match the supplied OLED-black and teal camera viewer reference.
-• Rounded live camera cards, real resolution and connection status, floating fullscreen controls, circular PTZ pad and grouped settings. Saved System/Light/Dark appearance and OLED black preference.
-• Existing streaming, credential protection, audio/PTZ, quality handoff and update identity preserved; smooth handoff remains session-only and opt-in. Physical visual and lifecycle regression validation pending.
+• Stable live-viewing baseline with SD Home previews, maximum-quality fullscreen, audio, PTZ and zoom.
+• Retains bounded MSE buffering, optional smooth quality switching, local session reuse and signed in-place updates.

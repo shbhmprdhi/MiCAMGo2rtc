@@ -148,15 +148,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun applySystemColors() {
-        val appearance = getSharedPreferences("appearance", MODE_PRIVATE)
-        val systemDark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        val dark = when (appearance.getString("theme", "dark")) { "dark" -> true; "light" -> false; else -> systemDark }
-        val background = if (dark) {
-            if (appearance.getBoolean("oledBlack", true)) Color.BLACK else Color.rgb(9,15,16)
-        } else Color.rgb(245,247,247)
-        window.statusBarColor = background
-        window.navigationBarColor = background
-        web?.setBackgroundColor(background)
+        window.statusBarColor = getColor(R.color.app_background)
+        window.navigationBarColor = getColor(R.color.app_background)
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         val flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         window.decorView.systemUiVisibility = if (dark) window.decorView.systemUiVisibility and flags.inv() else window.decorView.systemUiVisibility or flags
     }
@@ -227,7 +221,7 @@ class MainActivity : ComponentActivity() {
         WebView.setWebContentsDebuggingEnabled(false)
         val player = WebView(this)
         web = player
-        applySystemColors()
+        player.setBackgroundColor(getColor(R.color.app_background))
         player.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = false
@@ -382,12 +376,6 @@ class MainActivity : ComponentActivity() {
         if (request.optBoolean("save") && region in setOf("i2","cn","sg","de","us","ru")) {
             prefs.edit().putString("region", region).putBoolean("auto", request.optBoolean("auto")).apply()
         }
-        val appearance = getSharedPreferences("appearance", MODE_PRIVATE)
-        val theme = request.optString("appearance")
-        if (request.optBoolean("saveAppearance") && theme in setOf("system", "light", "dark")) {
-            appearance.edit().putString("theme", theme).putBoolean("oledBlack", request.optBoolean("oledBlack", true)).apply()
-            if (priorOrientation == null) applySystemColors()
-        }
         val manager = getSystemService(ConnectivityManager::class.java)
         val caps = manager.getNetworkCapabilities(manager.activeNetwork)
         val wifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
@@ -395,8 +383,6 @@ class MainActivity : ComponentActivity() {
         return org.json.JSONObject().put("region", prefs.getString("region", "i2"))
             .put("auto", prefs.getBoolean("auto", false)).put("wifi", wifi)
             .put("verbose", Diagnostics.isVerbose())
-            .put("appearance", appearance.getString("theme", "dark"))
-            .put("oledBlack", appearance.getBoolean("oledBlack", true))
     }
 
     private fun networkType(): String = try {
