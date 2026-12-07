@@ -1,6 +1,5 @@
 package com.homecam.local
 
-import android.app.Dialog
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
 import android.net.Uri
@@ -105,13 +104,13 @@ internal class UnixVideoSource(private val path:String,private val base:String,p
 
 /** Explicit video-only benchmark. The normal player remains the fallback. */
 @UnstableApi
-internal class NativeVideoTest(private val activity:MainActivity,private val path:String,private val base:String,private val source:String,private val camera:Int,private val control:EngineControl,private val finished:()->Unit){
+internal class NativeVideoTest(private val activity:MainActivity,private val path:String,private val base:String,private val source:String,private val camera:Int,private val control:EngineControl,private val parent:FrameLayout,private val automated:Boolean,private val finished:(String)->Unit){
     companion object {
         fun validSource(s:String)=s.matches(Regex("(homecam_(hd|sd)|hc_[0-9a-f]{32}_(hd|sd|q3|qauto))"))
     }
     private val main=Handler(Looper.getMainLooper())
     private var player:ExoPlayer?=null
-    private var dialog:Dialog?=null
+    private var overlay:FrameLayout?=null
     @Volatile private var closed=false
     private var first=false
     private val lease=NativeSocketLease()
@@ -124,7 +123,10 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
     private var videoHeight=0
     private var aspect=0.0
     private var fill=false
-    private var endReason="closed"
+    private var endReason=if(automated)"cancelled" else "closed"
+    private var renderedAtFirst=-1
+    private var droppedAtFirst=-1
+    fun cancelAutomated(){if(automated)close()}
     private var motorReady=false
     private var motorBusy=false
     private var motorLast=0L
@@ -136,10 +138,10 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
         motorButtons.forEach{it.isEnabled=first&&!closed&&motorReady&&!motorBusy}
     }
     private fun motorRequest(direction:String?=null){
-        if(closed||!first||motorBusy)return
+        if(automated||closed||!first||motorBusy)return
         if(direction!=null){
             if(!motorReady||direction !in setOf("left","right","up","down")||
-                dialog?.window?.decorView?.hasWindowFocus()!=true)return
+                overlay?.hasWindowFocus()!=true)return
             val now=SystemClock.elapsedRealtime()
             if(now-motorLast<650L)return
             motorLast=now
@@ -169,8 +171,10 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
     }
 
     fun show(){
-        val d=Dialog(activity,android.R.style.Theme_Material_NoActionBar_Fullscreen);dialog=d
-        val frame=FrameLayout(activity).apply{setBackgroundColor(Color.BLACK)}
+        val frame=FrameLayout(activity).apply{
+            setBackgroundColor(Color.BLACK);isClickable=true;isFocusableInTouchMode=true
+        }
+        overlay=frame
         val viewport=FrameLayout(activity).apply{clipChildren=true;clipToPadding=true}
         frame.addView(viewport,FrameLayout.LayoutParams(-1,-1))
         val surface=SurfaceView(activity)
@@ -238,7 +242,7 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
         viewport.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,or,ob->
             if(r-l!=or-ol||b-t!=ob-ot)resizeVideo()
         }
-        val status=TextView(activity).apply{text="Native video test · connecting";setTextColor(Color.WHITE);setBackgroundColor(0x99000000.toInt());setPadding(16,12,16,12)}
+        val status=TextView(activity).apply{text=if(automated)"Benchmark · Camera $camera · Native 2K connecting" else "Native · connecting";setTextColor(Color.WHITE);setBackgroundColor(0x99000000.toInt());setPadding(16,12,16,12)}
         frame.addView(status,FrameLayout.LayoutParams(-1,-2,android.view.Gravity.TOP))
         val controls=android.widget.LinearLayout(activity).apply{
             orientation=android.widget.LinearLayout.VERTICAL
@@ -253,17 +257,19 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
             }
             motorButtons.add(button);motorRow.addView(button)
         }
-        controls.addView(motorRow)
+        if(!automated)controls.addView(motorRow)
         motorStatus=TextView(activity).apply{text="PTZ checking after first frame";setTextColor(Color.WHITE);setPadding(12,4,12,4)}
-        controls.addView(motorStatus)
+        if(!automated)controls.addView(motorStatus)
         val row=android.widget.LinearLayout(activity).apply{gravity=android.view.Gravity.END}
         val fit=Button(activity).apply{text="Fill";setOnClickListener{fill=!fill;zoom.reset();text=if(fill)"Fit" else "Fill";resizeVideo()}}
         val reset=Button(activity).apply{text="1×";contentDescription="Reset digital zoom";setOnClickListener{zoom.reset();applyZoom()}}
-        val close=Button(activity).apply{text="Return to normal player";setOnClickListener{close()}}
-        row.addView(fit);row.addView(reset);row.addView(close);controls.addView(row)
+        val close=Button(activity).apply{text=if(automated)"Stop benchmark" else "WebView";setOnClickListener{close()}}
+        if(!automated){row.addView(fit);row.addView(reset)}
+        row.addView(close);controls.addView(row)
+        if(automated)viewport.setOnTouchListener(null)
         frame.addView(controls,FrameLayout.LayoutParams(-2,-2,android.view.Gravity.BOTTOM or android.view.Gravity.END))
-        d.setContentView(frame);d.setOnDismissListener{close()};d.show()
-        d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT)
+        // Replace only the surface layer inside the existing Activity.
+        parent.addView(frame,FrameLayout.LayoutParams(-1,-1));frame.requestFocus()
         val began=SystemClock.elapsedRealtime()
         startedAt=began
         Diagnostics.addForRun(generation,"Native test started")
@@ -287,8 +293,14 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
                     firstAt=SystemClock.elapsedRealtime()
                     val elapsed=firstAt-began
                     Diagnostics.addForRun(generation,"Native first frame $elapsed ms")
-                    status.text="Native video test · first frame $elapsed ms · muted"
-                    motorRequest()
+                    status.text=if(automated)"Benchmark · Camera $camera · Native 2K sampling" else "Native · first frame $elapsed ms · muted"
+                    if(automated){
+                        val counters=p.videoDecoderCounters
+                        counters?.ensureUpdated()
+                        renderedAtFirst=counters?.renderedOutputBufferCount?:-1
+                        droppedAtFirst=counters?.droppedBufferCount?:-1
+                        main.postDelayed({if(!closed){endReason="sampled";close()}},4000)
+                    }else motorRequest()
                 }
                 override fun onVideoSizeChanged(videoSize:VideoSize){
                     if(closed)return
@@ -314,7 +326,7 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
                 }).createMediaSource(MediaItem.fromUri("homecam-private://video"))
             p.setMediaSource(media);p.prepare();p.playWhenReady=true
             main.postDelayed({if(!first){endReason="timeout";Diagnostics.addForRun(generation,"Native first frame timeout");close()}},12000)
-            main.postDelayed({endReason="limit";close()},85000)
+            main.postDelayed({endReason=if(automated)"timeout" else "limit";close()},if(automated)18000L else 85000L)
         } catch(_:Exception){endReason="error";Diagnostics.addForRun(generation,"Native test initialization failed");close()}
     }
     fun close(){
@@ -330,18 +342,23 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
             counters?.ensureUpdated()
             val profile=when(source.substringAfterLast('_')){"q3"->"3";"qauto"->"auto";"sd"->"sd";"hd"->"hd";else->"unknown"}
             val elapsed=(now-startedAt).coerceIn(0L,999999L)
+            val firstMs=startup.offset(firstAt,startedAt,elapsed)
+            val rendered=counters?.renderedOutputBufferCount?:-1
+            val dropped=counters?.droppedBufferCount?:-1
+            val sampleRendered=if(automated)NativeBenchmarkPolicy.delta(renderedAtFirst,rendered) else rendered
+            val sampleDropped=if(automated)NativeBenchmarkPolicy.delta(droppedAtFirst,dropped) else dropped
+            if(automated&&endReason=="sampled")endReason=NativeBenchmarkPolicy.result(videoWidth,videoHeight,firstMs,elapsed,sampleRendered)
             val hostPss=try{android.os.Debug.getPss().takeIf{it in 1L..99999999L}?:-1L}catch(_:Exception){-1L}
             if(startedAt>0L)Diagnostics.nativeSample(generation,camera,profile,endReason,hardware,videoWidth,videoHeight,
-                elapsed,startup.offset(firstAt,startedAt,elapsed),
-                counters?.renderedOutputBufferCount?:-1,counters?.droppedBufferCount?:-1,
+                elapsed,firstMs,sampleRendered,sampleDropped,
                 startup.offset(startup.headerAt,startedAt,elapsed),startup.offset(startup.firstReadAt,startedAt,elapsed),
-                startup.offset(startup.decoderAt,startedAt,elapsed),hostPss)
-        }catch(_:Exception){/* Optional measurement must not interrupt shutdown. */}
+                startup.offset(startup.decoderAt,startedAt,elapsed),hostPss,automated)
+        }catch(_:Exception){if(automated&&endReason=="sampled")endReason="failed"}
         try{p?.release()}catch(_:RuntimeException){Diagnostics.addForRun(generation,"Native release failed")}
-        try{dialog?.dismiss()}finally{
-            dialog=null
+        try{overlay?.let{parent.removeView(it)}}finally{
+            overlay=null
             Diagnostics.addForRun(generation,"Native test ended")
-            finished()
+            finished(endReason)
         }
     }
 }
