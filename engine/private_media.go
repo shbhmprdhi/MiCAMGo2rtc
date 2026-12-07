@@ -61,19 +61,32 @@ func(f flushWriter) Write(b []byte)(int,error){
     return n,err
 }
 
-// Only registered local sources, video only, private Unix HTTP/1.0.
+// Only registered local sources, private Unix HTTP/1.0. Automated tests
+// request video only; explicit manual native viewing may negotiate audio.
+func nativeMedias(audio bool) []*core.Media {
+    medias:=[]*core.Media{{Kind:core.KindVideo,Direction:core.DirectionSendonly,Codecs:[]*core.Codec{{Name:core.CodecH264},{Name:core.CodecH265}}}}
+    if audio {
+        // Use the pinned MP4 muxer's existing AAC/Opus and G.711 to FLAC paths.
+        medias=append(medias,&core.Media{Kind:core.KindAudio,Direction:core.DirectionSendonly,Codecs:[]*core.Codec{{Name:core.CodecAAC},{Name:core.CodecOpus},{Name:core.CodecPCMA},{Name:core.CodecPCMU}}})
+    }
+    return medias
+}
 // Native experiment is deliberately bounded in duration and concurrency.
 var nativeSlot=make(chan struct{},1)
 func apiHomeCamNative(w http.ResponseWriter,r *http.Request){
     q,err:=url.ParseQuery(r.URL.RawQuery)
-    if err!=nil||r.Method!=http.MethodGet||r.ContentLength!=0||r.URL.RawPath!=""||len(q)!=1||len(q["src"])!=1||!app.IsHomeCamStreamName(q.Get("src")){http.Error(w,"invalid native request",400);return}
+    audio:=len(q)==2&&len(q["audio"])==1&&q.Get("audio")=="1"
+    if err!=nil||r.Method!=http.MethodGet||r.ContentLength!=0||r.URL.RawPath!=""||(len(q)!=1&&!audio)||len(q["src"])!=1||!app.IsHomeCamStreamName(q.Get("src")){http.Error(w,"invalid native request",400);return}
     stream:=registeredMotorStream(q.Get("src"))
     if stream==nil{http.Error(w,"camera unavailable",404);return}
     select{case nativeSlot<-struct{}{}:default:http.Error(w,"native busy",409);return}
     defer func(){<-nativeSlot}()
-    cons:=mp4.NewConsumer([]*core.Media{{Kind:core.KindVideo,Direction:core.DirectionSendonly,Codecs:[]*core.Codec{{Name:core.CodecH264},{Name:core.CodecH265}}}})
+    cons:=mp4.NewConsumer(nativeMedias(audio))
     if err:=stream.AddConsumer(cons);err!=nil{http.Error(w,"video unavailable",503);return}
     defer stream.RemoveConsumer(cons)
+    video:=false
+    for _,codec:=range cons.Codecs(){if codec.Name==core.CodecH264||codec.Name==core.CodecH265{video=true}}
+    if !video{http.Error(w,"video unavailable",503);return}
     done:=make(chan struct{});defer close(done)
     go func(){
         timer:=time.NewTimer(90*time.Second);defer timer.Stop()
