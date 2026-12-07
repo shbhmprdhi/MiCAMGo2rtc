@@ -222,3 +222,29 @@ export function handoffFrameReady(profile,width,height,age,failed,frameCallbacks
     return profile==='sd'?width===640&&height===360:profile==='high'&&width===2304&&height===1296;
 }
 export function benchmarkCancelReason(reason){return ['user','navigation','hidden','background','native','deadline'].includes(reason)?reason:'unknown';}
+
+// Runtime overlap is explicitly enabled per WebView instance. Only the exact
+// registered SD/q3 MSE pair is eligible, never generic HD or automatic profiles.
+export function runtimeHandoffPair(card,from,to,fromMode,toMode,width,height,age,callbacks){
+    if(!isCard(card)||!card.ready||fromMode!=='mse'||toMode!=='mse')return false;
+    const sd='hc_'+card.id+'_sd',high='hc_'+card.id+'_q3';
+    if(card.sd!==sd||!cameraCandidates(card).includes(high))return false;
+    if(from===sd&&to===high)return handoffFrameReady('sd',width,height,age,false,callbacks);
+    if(from===high&&to===sd)return handoffFrameReady('high',width,height,age,false,callbacks);
+    return false;
+}
+export class RuntimeHandoffGate {
+    constructor(){this.lease=null;this.disabled=false;this.nextAt=0;}
+    acquire(now){
+        if(this.disabled||this.lease||!Number.isFinite(now)||now<this.nextAt)return null;
+        return this.lease={};
+    }
+    owns(lease){return lease!==null&&this.lease===lease;}
+    finish(lease,now,success,clean){
+        if(!this.owns(lease))return false;
+        this.lease=null;
+        if(success!==true||clean!==true||!Number.isFinite(now))this.disabled=true;
+        else this.nextAt=now+30000;
+        return true;
+    }
+}

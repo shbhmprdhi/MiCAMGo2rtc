@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -67,6 +67,7 @@ function syncPlaybackTicker(){
     else if(!wanted&&playbackTicker!==null){clearInterval(playbackTicker);playbackTicker=null;}
 }
 let focused=null, previousScroll=0, lastCameraOrder='', verbosePlayback=false;
+const runtimeHandoffGate=new RuntimeHandoffGate();
 const profileName=source=>source?.endsWith('_q3')?'3':source?.endsWith('_qauto')?'auto':source?.endsWith('_sd')?'sd':source?.endsWith('_hd')?'hd':'unknown';
 const metric=n=>Math.max(0,Math.min(99999999,Math.round(Number.isFinite(n)?n:0)));
 function videoCodec(raw){
@@ -110,7 +111,7 @@ class CameraSession {
         this.zoom=1;this.panX=0;this.panY=0;this.fill=false;this.pointers=new Map();this.gesture=null;this.controlTimer=null;this.tapTimer=null;this.lastTap=0;
         this.hints=bootstrapHints(startupHints,card.id);this.plans=[viewingPlan(card,this.modes,false,this.hints[0]),viewingPlan(card,this.modes,true,this.hints[1])];this.plan=this.plans[0];
         this.lifecycle=new PlaybackEpoch();this.checkingFailure=false;this.localRecovery=new LocalRecovery();
-        this.player=null;this.timer=null;this.frameId=0;
+        this.player=null;this.timer=null;this.frameId=0;this.handoff=null;
         this.node=el('article','card');this.view=el('div','view');this.overlay=el('div','placeholder','Connecting…');
         this.view.append(this.overlay);
         this.motorBusy=false;this.motorLast=0;this.motorState='inactive';this.motorCheck=0;this.motorNotice=el('span','motor-notice');this.motorNotice.setAttribute('role','status');
@@ -165,16 +166,24 @@ class CameraSession {
         if(this.expanded===value)return;
         const old=profileName(this.currentSource||this.plan.source);
         const nextPlan=this.plans[Number(value)];
-        const retain=this.eligible()&&this.player&&this.card.ready&&!this.checkingFailure&&
+        const retain=!this.handoff&&this.eligible()&&this.player&&this.card.ready&&!this.checkingFailure&&
             reusablePlayback(nextPlan,this.currentSource,this.currentMode,this.first!=null,performance.now()-this.lastFrame);
+        const v=this.player?.video;
+        const lease=!retain&&!this.handoff&&!cloudBusy&&!this.motorBusy&&this.eligible()&&this.first!==null&&v&&
+            $('runtimeHandoff').checked&&runtimeHandoffPair(this.card,this.currentSource,nextPlan.source,this.currentMode,nextPlan.mode,
+                v.videoWidth,v.videoHeight,performance.now()-this.lastFrame,!!v.requestVideoFrameCallback)
+            ?runtimeHandoffGate.acquire(performance.now()):null;
         for(const s of sessions.values())s.mute();
-        if(!retain)this.stop("switch");else this.lifecycle.invalidate();
+        if(lease){
+            this.lifecycle.invalidate();
+            this.handoff={lease,old:this.player,from:this.currentSource,to:nextPlan.source,candidate:null,callback:0,adopted:false};
+        }else if(!retain)this.stop("switch");else this.lifecycle.invalidate();
         this.expanded=value;this.policy.reset();this.retryMode=null;
         this.plan=nextPlan;this.probeObserved=false;this.qualityProbeAt=performance.now();
         this.trace("switch "+old+" to "+profileName(this.plan.source)+" "+(value?"fullscreen":"home"));
         this.full.textContent=value?'Close':'Fullscreen';this.full.hidden=false;
         this.node.classList.toggle('expanded',value);
-        this.motorState='inactive';this.motorNotice.textContent='Connecting…';this.updateMotorControls(false);
+        this.motorCheck++;this.motorState='inactive';this.motorNotice.textContent='Connecting…';this.updateMotorControls(false);
         this.fitButton.hidden=this.resetButton.hidden=this.nativeButton.hidden=!value;
         this.fill=false;this.fitButton.textContent='Fill';this.resetZoom();this.clearGestures();
         this.node.classList.remove('controls-hidden');
@@ -184,6 +193,9 @@ class CameraSession {
             this.setStatus('Live',true,'');this.applyZoom();
             if(value)this.checkMotor();
             this.observeQuality();
+        }else if(lease){
+            this.setStatus('Switching quality…',true,'');this.applyZoom();
+            this.runRuntimeHandoff(this.handoff).catch(()=>{if(this.handoff){this.cancelRuntimeHandoff();this.stop('switch');this.start();}});
         }else this.start();
     }
     update(card){
@@ -231,9 +243,13 @@ class CameraSession {
         this.setStatus('Connecting…');this.stats.textContent='';
         const p=document.createElement('homecam-video');this.player=p;
         p.mode=mode;p.pcConfig={...p.pcConfig,iceServers:[]};p.background=false;p.visibilityCheck=false;p.visibilityThreshold=0;
-        p.onFailure=reason=>{if(this.player===p)this.fail(reason);};
         this.view.insertBefore(p,this.overlay);
-        this.started=this.lastFrame=performance.now();this.first=null;this.lastMediaTime=-1;
+        this.bindPlayer(p,source,mode,performance.now());
+        p.src=endpoint('ws',{src:source});
+    }
+    bindPlayer(p,source,mode,started){
+        p.onFailure=reason=>{if(this.player===p)this.fail(reason);};
+        this.started=started;this.lastFrame=performance.now();this.first=null;this.lastMediaTime=-1;
         this.currentSource=source;this.currentMode=mode;this.lastSample=performance.now();this.lastFrames=0;this.lastDropped=0;this.waitCount=0;
         this.trace("start "+profileName(source)+" "+mode);
         const video=p.video;
@@ -249,7 +265,93 @@ class CameraSession {
         }
         this.probeObserved=false;this.qualityProbeAt=performance.now();
         this.currentSource=source;
-        p.src=endpoint('ws',{src:source});
+    }
+    closeRuntimeCandidate(job){
+        const p=job.candidate;job.candidate=null;
+        if(!p)return;
+        p.disposed=true;
+        if(job.callback&&p.video.cancelVideoFrameCallback)p.video.cancelVideoFrameCallback(job.callback);
+        clearTimeout(p.reconnectTID);clearTimeout(p.disconnectTID);p.ondisconnect();p.remove();
+    }
+    cancelRuntimeHandoff(){
+        const job=this.handoff;if(!job)return;
+        this.handoff=null;
+        runtimeHandoffGate.finish(job.lease,performance.now(),false,false);
+        this.closeRuntimeCandidate(job);
+        this.trace('handoff runtime cancelled');
+    }
+    async runRuntimeHandoff(job){
+        const valid=()=>this.handoff===job&&runtimeHandoffGate.owns(job.lease)&&this.eligible()&&this.card.ready&&
+            sessions.get(this.card.id)===this&&this.player===(job.adopted?job.player:job.old)&&this.plan.source===job.to;
+        const oldFresh=()=>{
+            const v=job.old.video;
+            return runtimeHandoffPair(this.card,job.from,job.to,'mse','mse',v.videoWidth,v.videoHeight,performance.now()-this.lastFrame,!!v.requestVideoFrameCallback);
+        };
+        const keepOld=()=>{
+            // Unknown local cleanup: keep the surviving stream, do not issue
+            // another dial. Normal explicit navigation/retry is still available.
+            const v=this.player?.video;
+            if(v&&this.first!==null){
+                this.plan.best={source:this.currentSource,mode:this.currentMode,pixels:v.videoWidth*v.videoHeight};
+                this.plan.locked=true;this.probeObserved=true;
+                this.setStatus('Live',true,'');
+                if(this.expanded)this.checkMotor();
+            }
+        };
+        this.trace('handoff runtime start');
+        let states=await observeIdle(valid,[[job.to,'high']]);
+        if(!valid())return;
+        if(!states.every(s=>s==='idle')||!oldFresh()){
+            this.handoff=null;runtimeHandoffGate.finish(job.lease,performance.now(),false,false);
+            this.trace('handoff runtime blocked');keepOld();return;
+        }
+        const p=document.createElement('homecam-video');job.candidate=p;
+        p.classList.add('handoff-candidate');p.mode='mse';p.pcConfig={...p.pcConfig,iceServers:[]};
+        p.background=false;p.visibilityCheck=false;p.visibilityThreshold=0;
+        let failed=false,first=null,last=null;
+        const started=performance.now(),deadline=started+3000;
+        p.onFailure=()=>{failed=true;};
+        this.view.insertBefore(p,this.overlay);
+        const v=p.video;
+        v.addEventListener('error',()=>{if(!job.adopted)failed=true;});
+        const profile=job.to===this.card.sd?'sd':'high';
+        const onframe=()=>{
+            if(!valid()||job.candidate!==p)return;
+            const now=performance.now();
+            if(handoffFrameReady(profile,v.videoWidth,v.videoHeight,0,failed,true)){
+                if(first===null)first=now;last=now;
+            }
+            job.callback=v.requestVideoFrameCallback(onframe);
+        };
+        if(v.requestVideoFrameCallback)job.callback=v.requestVideoFrameCallback(onframe);
+        else failed=true;
+        if(!failed)p.src=endpoint('ws',{src:job.to});
+        while(valid()&&!failed&&first===null&&performance.now()<deadline)await sleep(50);
+        if(!valid())return;
+        if(failed||first===null||first>deadline||!oldFresh()||
+            !handoffFrameReady(profile,v.videoWidth,v.videoHeight,last===null?-1:performance.now()-last,failed,!!v.requestVideoFrameCallback)){
+            this.closeRuntimeCandidate(job);
+            states=await observeIdle(valid,[[job.to,profile]]);
+            if(!valid())return;
+            const clean=states.every(s=>s==='idle');
+            this.handoff=null;runtimeHandoffGate.finish(job.lease,performance.now(),false,clean);
+            this.trace(clean?'handoff runtime fallback':'handoff runtime blocked');
+            if(clean)this.switchQuality();else keepOld();
+            return;
+        }
+        // Promote the already-decoded candidate; never reconnect it to commit.
+        if(job.callback)v.cancelVideoFrameCallback?.(job.callback);
+        job.candidate=null;job.adopted=true;job.player=p;
+        const old=job.old;this.player=p;old.disposed=true;
+        if(this.frameId)old.video.cancelVideoFrameCallback?.(this.frameId);
+        clearTimeout(old.reconnectTID);clearTimeout(old.disconnectTID);old.ondisconnect();old.remove();
+        this.frameId=0;p.classList.remove('handoff-candidate');
+        this.bindPlayer(p,job.to,'mse',started);this.frame();this.applyZoom();
+        states=await observeIdle(valid,[[job.from,'old']]);
+        if(!valid())return;
+        const clean=states.every(s=>s==='idle');
+        this.handoff=null;runtimeHandoffGate.finish(job.lease,performance.now(),true,clean);
+        this.trace(clean?'handoff runtime pass':'handoff runtime blocked');
     }
     frame(){
         const now=performance.now();this.lastFrame=now;
@@ -268,7 +370,7 @@ class CameraSession {
             if(verbosePlayback&&performance.now()-this.lastSample>=10000)this.sample(p,quality);
             const stats=(v.videoWidth?(v.videoWidth>=2304&&v.videoHeight>=1296?'2K · ':v.videoWidth<=640?'SD · ':'')+v.videoWidth+'×'+v.videoHeight:'Video')+' · Local';
             if(this.stats.textContent!==stats)this.stats.textContent=stats;
-            if(this.observeQuality())return;
+            if(!this.handoff&&this.observeQuality())return;
         }
         if(this.eligible()){const failure=watchdogFailure(this.first,this.lastFrame,performance.now());if(failure)this.fail(failure);}
     }
@@ -326,6 +428,7 @@ class CameraSession {
         this.trace('sample '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' video '+vc+' audio '+ac+' fps '+fps+' frames '+interval.frames+' dropped '+interval.dropped+' buffered '+buffered+' ms');
     }
     stop(reason="other"){
+        this.cancelRuntimeHandoff();
         this.lifecycle.invalidate();this.checkingFailure=false;
         this.motorCheck++;this.motorState='inactive';this.updateMotorControls(false);
         if(this.player)this.trace("stop "+reason);
@@ -492,7 +595,7 @@ class CameraSession {
         }
     }
     toggleAudio(){
-        if(!this.player||this.first===null)return;
+        if(this.handoff||!this.player||this.first===null)return;
         if(this.audioWanted){this.audioWanted=false;this.stopAudio();this.audio.textContent='Unmute';this.trace('audio muted');return;}
         for(const other of sessions.values())if(other!==this){other.audioWanted=false;other.stopAudio();other.audio.textContent='Unmute';}
         this.audioWanted=true;this.trace('audio requested');this.startAudio();
@@ -521,7 +624,7 @@ class CameraSession {
         }
     }
     async moveCamera(direction){
-        if(!this.expanded||!active||document.hidden||this.first===null||this.motorState!=='ready'||this.motorBusy||performance.now()-this.motorLast<650)return;
+        if(this.handoff||!this.expanded||!active||document.hidden||this.first===null||this.motorState!=='ready'||this.motorBusy||performance.now()-this.motorLast<650)return;
         const player=this.player,source=this.currentSource;
         this.motorLast=performance.now();this.motorBusy=true;this.updateMotorControls(true);this.showControls();
         this.motorNotice.textContent='Sending…';this.trace('motor '+direction+' requested');
@@ -595,7 +698,7 @@ class CameraSession {
         this.tapTimer=setTimeout(()=>{this.lastTap=0;if(!this.expanded)return;if(this.node.classList.contains('controls-hidden'))this.showControls();else if(this.first!==null){clearTimeout(this.controlTimer);this.node.classList.add('controls-hidden');}},310);
     }
     async nativeTest(){
-        if(!this.expanded||!this.player||this.first===null||nativeTesting||cloudBusy||!this.eligible())return;
+        if(this.handoff||!this.expanded||!this.player||this.first===null||nativeTesting||cloudBusy||!this.eligible())return;
         const source=this.currentSource,started=performance.now();
         nativeTesting=true;syncPlaybackTicker();
         // Alpha42 cold native starts were faster than retained-source starts.

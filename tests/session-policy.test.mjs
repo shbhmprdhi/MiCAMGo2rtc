@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -247,4 +247,21 @@ test('handoff requires fresh exact decoded dimensions and actual frame callbacks
 });
 test('benchmark cancellation reason is bounded',()=>{
     assert.equal(benchmarkCancelReason('deadline'),'deadline');assert.equal(benchmarkCancelReason('background'),'background');assert.equal(benchmarkCancelReason('privateToken'),'unknown');
+});
+
+test('runtime overlap admits only a ready registered SD/q3 MSE pair with fresh exact frames',()=>{
+    const id='a'.repeat(32),sd='hc_'+id+'_sd',high='hc_'+id+'_q3',hd='hc_'+id+'_hd';
+    const card={id,name:'test',hd,sd,ready:true,candidates:[high,hd,sd]};
+    assert.equal(runtimeHandoffPair(card,sd,high,'mse','mse',640,360,100,true),true);
+    assert.equal(runtimeHandoffPair(card,high,sd,'mse','mse',2304,1296,100,true),true);
+    for(const args of [[{...card,ready:false},sd,high,'mse','mse',640,360,100,true],[card,sd,hd,'mse','mse',640,360,100,true],[card,sd,high,'webrtc','mse',640,360,100,true],[card,sd,high,'mse','mse',640,360,1001,true],[card,high,sd,'mse','mse',640,360,100,true],[card,sd,high,'mse','mse',640,360,100,false]])assert.equal(runtimeHandoffPair(...args),false);
+});
+test('runtime overlap lease is global, rejects stale completions, cools down and fails closed',()=>{
+    const gate=new RuntimeHandoffGate(),a=gate.acquire(0);
+    assert.ok(a);assert.equal(gate.acquire(100),null);assert.equal(gate.finish({},100,true,true),false);
+    assert.equal(gate.finish(a,100,true,true),true);assert.equal(gate.acquire(30099),null);
+    const b=gate.acquire(30100);assert.ok(b);assert.equal(gate.finish(a,30101,false,false),false);
+    assert.equal(gate.finish(b,30101,true,false),true);assert.equal(gate.acquire(999999),null);
+    const cancelled=new RuntimeHandoffGate(),c=cancelled.acquire(10);
+    assert.equal(cancelled.finish(c,20,false,true),true);assert.equal(cancelled.acquire(999999),null);
 });

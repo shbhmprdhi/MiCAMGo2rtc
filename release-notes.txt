@@ -1,3 +1,2 @@
-• Keep the screen awake only during an explicit foreground benchmark, with a four-minute safety deadline, release on completion/cancellation/pause or bridge closure, and fixed cancellation reasons in the report.
-• Extend successful MSE overlap tests with bounded SD→2K and 2K→SD transition evidence: verify fresh expected decoded frames, close the old consumer, confirm local idle and check surviving frame progress. One extra SD admission per successful camera, no retries or normal-playback overlap activation.
-• Preserve native audio experiment, cold switch, existing credential/security policy and normal player. Physical screen-awake and handoff verification pending.
+• Default-off experimental smooth quality switching for the current app session: exact SD/q3 MSE only, one extra decoder, bounded 3-second candidate, fresh actual frame and local idle checks, 30-second cooldown, sequential fallback and fail-closed overlap after failure/cancellation.
+• Preserve normal WebView playback, native experiments, local credentials, cloud guard and signed update identity. Physical runtime transition, cancellation and camera load validation pending.

@@ -277,6 +277,7 @@ final class Diagnostics {
                 event.matches(PLAYBACK + "sample " + PROFILE + " " + MODE + " " + DIM + " video " + VIDEO + " audio " + AUDIO + " fps " + NUMBER + " frames " + NUMBER + " dropped " + NUMBER + " buffered " + NUMBER + " ms") ||
                 event.matches(PLAYBACK + "switch " + PROFILE + " to " + PROFILE + " (fullscreen|home|probe|best|fallback)") ||
                 event.matches(PLAYBACK + "handoff reuse " + PROFILE + " " + MODE) ||
+                event.matches(PLAYBACK + "handoff runtime (start|pass|fallback|blocked|cancelled)") ||
                 event.matches(PLAYBACK + "warm held") ||
                 event.matches(PLAYBACK + "local recovery (admitted|refused|unavailable)") ||
                 event.matches(PLAYBACK + "failure (socket|negotiation|media|watchdog|startup-timeout|stall-timeout|unknown) " + PROFILE + " " + MODE) ||
