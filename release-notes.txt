@@ -1,3 +1,3 @@
-• Add aspect-correct fit/fill and explicit one-step PTZ controls to the opt-in native video test, reusing the existing registered private motor route and cooldown; no new camera command, retry or connection.
-• Preserve the latest four sanitized native test summaries per app version in the existing bounded history, including anonymous camera label, profile, first-frame time, resolution, hardware status and decoder counters.
-• Keep native muted/video-only, normal MSE/WebRTC unchanged, and all Alpha38 credential recovery and security safeguards. Native controls and physical parity remain experimental; seamless switching not enabled.
+• Add 1–5× digital pinch zoom, bounded drag/pan, double-tap zoom/reset and explicit 1× reset to the opt-in native test; fit/fill resets zoom. Scale the existing SurfaceView without changing the source, resolution, camera connections or PTZ commands.
+• Keep existing native PTZ, fit/fill and retained test summaries; native playback remains muted and opt-in. Normal MSE/WebRTC gestures and player unchanged.
+• Pure geometry regression test added. Physical SurfaceView gesture/clipping and native performance validation pending.

@@ -163,6 +163,11 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
         frame.addView(viewport,FrameLayout.LayoutParams(-1,-1))
         val surface=SurfaceView(activity)
         viewport.addView(surface,FrameLayout.LayoutParams(-1,-1,android.view.Gravity.CENTER))
+        val zoom=NativeZoom()
+        fun applyZoom(){
+            surface.scaleX=zoom.scale().toFloat();surface.scaleY=zoom.scale().toFloat()
+            surface.translationX=zoom.x().toFloat();surface.translationY=zoom.y().toFloat()
+        }
         fun resizeVideo(){
             if(viewport.width<=0||viewport.height<=0||aspect<=0.0)return
             val available=viewport.width.toDouble()/viewport.height
@@ -171,6 +176,52 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
             val h=if(useWidth)(viewport.width/aspect).toInt().coerceAtLeast(1) else viewport.height
             val lp=surface.layoutParams as FrameLayout.LayoutParams
             if(lp.width!=w||lp.height!=h){lp.width=w;lp.height=h;surface.layoutParams=lp}
+            zoom.layout(viewport.width.toDouble(),viewport.height.toDouble(),w.toDouble(),h.toDouble())
+            applyZoom()
+        }
+        // Touch coordinates remain in the untransformed viewport. Scale the
+        // existing SurfaceView; no new surface/player, camera dial or command.
+        var focusX=0.0;var focusY=0.0
+        val pinch=android.view.ScaleGestureDetector(activity,object:android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            override fun onScaleBegin(detector:android.view.ScaleGestureDetector):Boolean{
+                focusX=detector.focusX.toDouble();focusY=detector.focusY.toDouble()
+                return first&&!closed&&aspect>0
+            }
+            override fun onScale(detector:android.view.ScaleGestureDetector):Boolean{
+                val x=detector.focusX.toDouble();val y=detector.focusY.toDouble()
+                zoom.zoom(detector.scaleFactor.toDouble(),focusX,focusY,x,y)
+                focusX=x;focusY=y;applyZoom();return true
+            }
+        }).apply{isQuickScaleEnabled=false}
+        var multi=false
+        val gestures=android.view.GestureDetector(activity,object:android.view.GestureDetector.SimpleOnGestureListener(){
+            override fun onDown(e:android.view.MotionEvent)=true
+            override fun onScroll(e1:android.view.MotionEvent?,e2:android.view.MotionEvent,dx:Float,dy:Float):Boolean{
+                if(first&&!closed&&!multi&&!pinch.isInProgress){zoom.pan(-dx.toDouble(),-dy.toDouble());applyZoom()}
+                return true
+            }
+            override fun onDoubleTap(e:android.view.MotionEvent):Boolean{
+                if(!first||closed||multi)return false
+                if(zoom.scale()>1.01)zoom.reset()
+                else zoom.zoom(2.0,e.x.toDouble(),e.y.toDouble(),e.x.toDouble(),e.y.toDouble())
+                applyZoom();return true
+            }
+            override fun onSingleTapUp(e:android.view.MotionEvent):Boolean{
+                viewport.performClick();return true
+            }
+        })
+        viewport.isClickable=true
+        viewport.contentDescription="Native video. Pinch to zoom, drag to pan, double tap to zoom or reset."
+        viewport.setOnTouchListener{_,event->
+            if(event.actionMasked==android.view.MotionEvent.ACTION_DOWN)multi=false
+            if(event.pointerCount>1)multi=true
+            pinch.onTouchEvent(event)
+            if(!multi)gestures.onTouchEvent(event)
+            else if(event.actionMasked==android.view.MotionEvent.ACTION_POINTER_DOWN){
+                val cancel=android.view.MotionEvent.obtain(event);cancel.action=android.view.MotionEvent.ACTION_CANCEL
+                gestures.onTouchEvent(cancel);cancel.recycle()
+            }
+            true
         }
         viewport.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,or,ob->
             if(r-l!=or-ol||b-t!=ob-ot)resizeVideo()
@@ -194,9 +245,10 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
         motorStatus=TextView(activity).apply{text="PTZ checking after first frame";setTextColor(Color.WHITE);setPadding(12,4,12,4)}
         controls.addView(motorStatus)
         val row=android.widget.LinearLayout(activity).apply{gravity=android.view.Gravity.END}
-        val fit=Button(activity).apply{text="Fill";setOnClickListener{fill=!fill;text=if(fill)"Fit" else "Fill";resizeVideo()}}
+        val fit=Button(activity).apply{text="Fill";setOnClickListener{fill=!fill;zoom.reset();text=if(fill)"Fit" else "Fill";resizeVideo()}}
+        val reset=Button(activity).apply{text="1×";contentDescription="Reset digital zoom";setOnClickListener{zoom.reset();applyZoom()}}
         val close=Button(activity).apply{text="Return to normal player";setOnClickListener{close()}}
-        row.addView(fit);row.addView(close);controls.addView(row)
+        row.addView(fit);row.addView(reset);row.addView(close);controls.addView(row)
         frame.addView(controls,FrameLayout.LayoutParams(-2,-2,android.view.Gravity.BOTTOM or android.view.Gravity.END))
         d.setContentView(frame);d.setOnDismissListener{close()};d.show()
         d.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT)
