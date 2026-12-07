@@ -15,6 +15,9 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    env:
+      HOMECAM_GO_VERSION: '1.26.11'
+      GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -40,8 +43,15 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version-file: upstream/go.mod
+          go-version: ${{ env.HOMECAM_GO_VERSION }}
+          check-latest: false
           cache-dependency-path: upstream/go.sum
+      - name: Verify pinned Go toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(go env GOVERSION)" = "go${HOMECAM_GO_VERSION}"
+          go version
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
@@ -135,6 +145,8 @@ jobs:
             mkdir -p "$ROOT/app/src/main/jniLibs/$abi"
             GOOS=android GOARCH="$arch" CGO_ENABLED=1 CC="$NDK/${target}26-clang" go build -trimpath -buildmode=pie -ldflags "-s -w -X main.engineVersion=$GO2RTC_VERSION -checklinkname=0 -extldflags=-Wl,-z,max-page-size=16384" -o "$ROOT/app/src/main/jniLibs/$abi/libgo2rtc.so" .
             "$NDK/llvm-readelf" -h "$ROOT/app/src/main/jniLibs/$abi/libgo2rtc.so"
+            # Check the compiler recorded in the actual ELF, not just the runner PATH.
+            test "$(go version "$ROOT/app/src/main/jniLibs/$abi/libgo2rtc.so" | awk '{print $NF}')" = "go${HOMECAM_GO_VERSION}"
           done
           cp LICENSE "$ROOT/app/src/main/assets-go2rtc-license.tmp"
           mkdir -p "$ROOT/app/src/main/assets"
@@ -165,11 +177,14 @@ jobs:
           echo "APK=$APK" >> "$GITHUB_ENV"
           echo "TRUSTED_UPDATE=$TRUSTED_UPDATE" >> "$GITHUB_ENV"
       - name: Audit shipped dependencies (report only)
-        if: env.TRUSTED_UPDATE == 'true'
+        if: env.TRUSTED_UPDATE == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         shell: bash
         run: |
           set +e
           mkdir -p security-report
+          for abi in arm64-v8a x86_64; do
+            go version -m "app/src/main/jniLibs/$abi/libgo2rtc.so" >"security-report/buildinfo-$abi.txt" 2>&1
+          done
           go install golang.org/x/vuln/cmd/govulncheck@v1.1.4 >security-report/scanner-install.txt 2>&1
           install_status=$?
           echo "scanner_install=$install_status" >security-report/status.txt
@@ -194,7 +209,7 @@ jobs:
           echo "See Security-Audit artifact for advisory details. Missing scans are not clean results." >> "$GITHUB_STEP_SUMMARY"
           exit 0
       - name: Upload dependency audit
-        if: env.TRUSTED_UPDATE == 'true'
+        if: env.TRUSTED_UPDATE == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Security-Audit
@@ -215,9 +230,15 @@ jobs:
           python3 scripts/sign-apk.py app/build/outputs/apk/release/app-release-unsigned.apk "$APK"
       - name: Verify APK and signature
         run: |
+          set -euo pipefail
           unzip -l "$APK" | grep 'lib/arm64-v8a/libgo2rtc.so'
           unzip -l "$APK" | grep 'lib/x86_64/libgo2rtc.so'
-          set -euo pipefail
+          for abi in arm64-v8a x86_64; do
+            engine="$RUNNER_TEMP/homecam-verify-$abi.so"
+            unzip -p "$APK" "lib/$abi/libgo2rtc.so" > "$engine"
+            test "$(go version "$engine" | awk '{print $NF}')" = "go${HOMECAM_GO_VERSION}"
+            rm -f "$engine"
+          done
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee SIGNING-CERTIFICATE.txt
           if [ "$TRUSTED_UPDATE" = true ]; then
             bash scripts/verify-update-signature.sh "$APK"
