@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,settleBudgetMs,LocalRecovery} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,settleBudgetMs,LocalRecovery} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -122,7 +122,7 @@ class CameraSession {
         const meta=el('div','meta'),row=el('div','row between');this.title=el('span','name',card.name);this.state=el('span','state','Connecting');
         this.state.setAttribute('role','status');row.append(this.title,this.state);
         this.stats=el('div','stats');const actions=el('div','actions');
-        this.retry=el('button',null,'Retry');this.retry.onclick=()=>{this.localRecovery.reset();this.resetPlan();this.recheck();};
+        this.retry=el('button',null,'Retry');this.retry.onclick=()=>{if(canRestoreConnection(this.card)){restoreConnection(this);return;}this.localRecovery.reset();this.resetPlan();this.recheck();};
         this.audio=el('button','audio-toggle','Unmute');this.audio.onclick=()=>{this.toggleAudio();if(this.expanded)this.showControls();};
         this.full=el('button','expand-control','Fullscreen');this.full.onclick=()=>this.fullscreen();
         this.fitButton=el('button',null,'Fill');this.fitButton.hidden=true;this.fitButton.onclick=()=>{this.fill=!this.fill;this.fitButton.textContent=this.fill?'Fit':'Fill';this.resetZoom();this.showControls();};
@@ -212,9 +212,13 @@ class CameraSession {
     start(){
         if(!this.eligible()){this.setStatus('Paused');return;}
         if(this.player||this.timer||this.checkingFailure)return;
-        this.retry.hidden=true;
+        this.retry.hidden=true;this.retry.textContent='Retry';
         if(!this.card.ready){
             if(this.card.sessionState==='unreachable'){this.setStatus('Camera unreachable',false,'Saved credentials retained');this.retry.hidden=false;this.scheduleLocalRecovery();}
+            else if(canRestoreConnection(this.card)){
+                this.retry.textContent='Restore via Xiaomi';this.retry.hidden=false;
+                this.setStatus('Connection unavailable',false,'Restore this camera’s connection using Xiaomi.');
+            }
             else if(renewalAttempts.has(this.card.id))this.setStatus('Connection unavailable',false,'Automatic connection attempt completed');
             else this.setStatus('Connecting…',false,'Establishing local connection');
             return;
@@ -830,7 +834,7 @@ $('reauth').onclick=()=>{$('login').hidden=false;$('login').elements.username.fo
 
 // No countdown on successful operations. A blocked guard returns immediately;
 // the app never schedules another cloud request in response to that block.
-async function prepareOne(session,automatic=false){
+async function prepareOne(session,automatic=false,manual=false){
     try{
         const status=await(await api('homecam/prepare',{src:session.card.hd})).json();
         if(status.ready||!['missing','expired','rejected','auth-unknown'].includes(status.sessionState)){
@@ -843,7 +847,7 @@ async function prepareOne(session,automatic=false){
         if(automatic){await getPrefs();if(!prefs.auto||!prefs.wifi)throw Error('Connection requires your consent and validated Wi-Fi.');}
         if(!active||document.hidden)throw Error('Continue when the app is open.');
         session.stop();session.setStatus('Connecting…',false,'Establishing local connection');
-        const renewalMode=automatic?'automatic':'setup';
+        const renewalMode=manual?'manual':automatic?'automatic':'setup';
         event('Session renewal C'+session.number+' '+renewalMode+' requested');
         const r=await controlFetch('homecam/prepare',{src:session.card.hd},{method:'POST'});
         event('Session renewal C'+session.number+' '+renewalMode+' '+(r.ok?'success':'failed'));
@@ -852,14 +856,30 @@ async function prepareOne(session,automatic=false){
         renderCards(await(await api('homecam/cameras')).json());
     }catch(e){session.setStatus('Connection unavailable',false,e.message);throw e;}
 }
+// A failure-only, explicitly selected cloud request. No discovery or forced
+// refresh of a healthy key; prepareOne and the engine recheck current status.
+async function restoreConnection(session){
+    if(cloudBusy||!session.eligible()||session.player||sessions.get(session.card.id)!==session||!canRestoreConnection(session.card))return;
+    cloudBusy=true;session.retry.disabled=true;session.retry.hidden=true;
+    renewalAttempts.add(session.card.id);
+    try{await prepareOne(session,false,true);setupStatus('');}
+    catch(e){setupStatus(e.message);}
+    finally{
+        cloudBusy=false;session.retry.disabled=false;
+        if(sessions.get(session.card.id)===session&&session.eligible()&&!session.player&&canRestoreConnection(session.card)){
+            session.retry.textContent='Restore via Xiaomi';session.retry.hidden=false;
+        }
+    }
+}
 async function renewAll(automatic=false){
+    const attempted=renewalPass(automatic,renewalAttempts);
     for(let n=0;n<8;n++){
         if(!active||document.hidden)break;
-        const card=nextRenewal([...sessions.values()].map(s=>s.card),renewalAttempts);
+        const card=nextRenewal([...sessions.values()].map(s=>s.card),attempted);
         if(!card)break;
         const session=sessions.get(card.id);
         if(automatic){await getPrefs();if(!prefs.auto||!prefs.wifi)break;}
-        renewalAttempts.add(session.card.id);
+        attempted.add(session.card.id);renewalAttempts.add(session.card.id);
         try{await prepareOne(session,automatic);}
         catch(e){
             // A guard block is account-wide; do not leave other pending cards spinning.
@@ -872,7 +892,7 @@ async function automaticRenewal(){
     if(cloudBusy||!active||document.hidden||![...sessions.values()].some(s=>needsRenewal(s.card)&&!renewalAttempts.has(s.card.id)))return;
     try{await getPrefs();}catch{return;}
     if(cloudBusy||!active||document.hidden)return;
-    if(!prefs.auto||!prefs.wifi){for(const s of sessions.values())if(needsRenewal(s.card))s.setStatus('Unavailable',false,'Enable automatic connections in Settings on Wi-Fi');return;}
+    if(!prefs.auto||!prefs.wifi){for(const s of sessions.values())if(s.eligible()&&canRestoreConnection(s.card)&&!s.player){s.setStatus('Connection unavailable',false,'Restore via Xiaomi, or enable automatic connections on Wi-Fi.');s.retry.textContent='Restore via Xiaomi';s.retry.hidden=false;}return;}
     cloudBusy=true;
     try{await renewAll(true);setupStatus('');}
     catch(e){setupStatus(e.message);}

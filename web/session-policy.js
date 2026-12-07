@@ -118,6 +118,14 @@ export function frameDelta(total,dropped,previousTotal,previousDropped,ms){
 export function needsRenewal(card){
     return !card.ready&&['missing','expired','rejected','auth-unknown'].includes(card.sessionState||'missing');
 }
+// Explicit recovery requires a known credential-related state, not a
+// missing/unknown status, a transport error, or an already usable session.
+export function canRestoreConnection(card){
+    return isCard(card)&&!card.ready&&['missing','expired','rejected','auth-unknown'].includes(card.sessionState);
+}
+// Explicit Sync is a fresh user-authorized pass, not a continuation of a
+// previously exhausted automatic pass. The engine cloud guard still applies.
+export function renewalPass(automatic,attempted){return automatic?attempted:new Set();}
 export function nextRenewal(cards,attempted){
     return cards.find(card=>needsRenewal(card)&&!attempted.has(card.id));
 }

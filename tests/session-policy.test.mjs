@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -178,4 +178,23 @@ test('local recovery has a finite independent budget, reset only explicitly',()=
   const a=new LocalRecovery(),b=new LocalRecovery();
   assert.deepEqual([a.next(),a.next(),a.next(),a.next(),a.next()],[5000,15000,30000,null,null]);
   assert.equal(b.next(),5000);a.reset();assert.equal(a.next(),5000);
+});
+
+test('targeted restore is available only for known credential recovery states',()=>{
+    const id='0123456789abcdef0123456789abcdef';
+    const card={id,name:'Camera',hd:'hc_'+id+'_hd',sd:'hc_'+id+'_sd',ready:false};
+    for(const state of ['missing','expired','rejected','auth-unknown'])assert.equal(canRestoreConnection({...card,sessionState:state}),true);
+    for(const state of ['unreachable','checking','ready','transport','media-probe',undefined])assert.equal(canRestoreConnection({...card,sessionState:state}),false);
+    assert.equal(canRestoreConnection({...card,ready:true,sessionState:'auth-unknown'}),false);
+    assert.equal(canRestoreConnection({...card,hd:'unregistered',sessionState:'auth-unknown'}),false);
+});
+test('explicit sync can recover a camera skipped by the automatic pass but visits it only once',()=>{
+    const card={id:'one',ready:false,sessionState:'auth-unknown'};
+    const tried=new Set(['one']);
+    assert.equal(nextRenewal([card],renewalPass(true,tried)),undefined);
+    const manual=renewalPass(false,tried);
+    assert.equal(nextRenewal([card],manual),card);
+    manual.add(card.id);
+    assert.equal(nextRenewal([card],manual),undefined);
+    assert.deepEqual([...tried],['one']);
 });
