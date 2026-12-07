@@ -206,3 +206,12 @@ export function mseBufferAttached(disposed,ms,sb){
 export function nativeBenchmarkResult(status,body){
     return status===200&&['pass','failed','resolution','error','timeout','cancelled'].includes(body)?body:'unavailable';
 }
+
+// Longer samples only for the matched standalone 2K comparison.
+export function benchmarkSampleMs(sustained,phase){return sustained===true&&['high','native'].includes(phase)?20000:4000;}
+export function energyDelta(before,after){
+    const thermal=v=>Number.isInteger(v)&&v>=0&&v<=6?v:-1;
+    const a=before?.hostCpuMs,b=after?.hostCpuMs;
+    const cpu=Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=0&&b>=a&&b-a<=99999999?b-a:-1;
+    return {cpu,before:thermal(before?.thermal),after:thermal(after?.thermal)};
+}

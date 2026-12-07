@@ -95,6 +95,10 @@ final class Diagnostics {
         if(automated)session("Benchmark C"+camera+" native "+metrics+" sampleMs "+(first<0?-1:elapsed-first),false);
         else session("Native sample C"+camera+" "+metrics,true);
     }
+    static synchronized void nativeEnergy(long generation,int camera,long cpu,int before,int after){
+        if(generation!=engineGeneration||camera<1||camera>9999||cpu< -1||cpu>99999999||before< -1||before>6||after< -1||after>6)return;
+        session("Benchmark C"+camera+" native energy hostCpuMs "+cpu+" thermal "+before+" to "+after,false);
+    }
     static synchronized String snapshot() { return String.join("\n", lines); }
     static synchronized String sessionSnapshot() { return String.join("\n", history); }
     // One compact report; preserve the bounded historical stores, but never dump them.
@@ -250,12 +254,14 @@ final class Diagnostics {
             if(event.matches("Camera order(?: C(?:0|[1-9][0-9]{0,3})){0,16}")) session(event,false);
             return;
         }
+        if(event.matches("Native cold handoff (unavailable|idle "+NUMBER+" ms)")){add(event);return;}
         if(event.startsWith("Benchmark ")) {
             if(event.matches("Benchmark (begin|complete|cancelled|unavailable)") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (preflight|sd|high|overlap|native) cleanup "+PROFILE+" (idle|busy|retained|unknown) "+NUMBER+" ms") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})( enginePssKiB (-1|[0-9]{1,8}) engineRssKiB (-1|[0-9]{1,8}))?") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap|native) skipped") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) native result (pass|failed|resolution|error|timeout|unavailable)") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) high energy hostCpuMs (-1|[0-9]{1,8}) thermal (-1|[0-6]) to (-1|[0-6])") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap) (sd|high) "+PROFILE+" "+MODE+" (pass|failed|resolution) "+DIM+" firstMs (-1|[0-9]{1,8}) sampleMs "+NUMBER+" frames "+NUMBER+" fps "+NUMBER+" dropped (-1|[0-9]{1,8})")) session(event,false);
             return;
         }

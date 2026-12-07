@@ -126,6 +126,11 @@ public class DiagnosticsTest {
         if(!correlated.contains("Dashboard order, top to bottom: C1 C2")||!correlated.contains("failed media-probe eof: 1")||!correlated.contains("accepted none none: 2")||!correlated.contains("C1 A1 age 22")||!correlated.contains("C1 A2 age 22")||correlated.contains("C2 A1 age 20")||correlated.contains("C2 A9")||correlated.contains("Old generation event")||correlated.contains("Late old generation event")||correlated.contains("privateToken"))throw new AssertionError(correlated);
         Diagnostics.frontend("Benchmark begin");
         Diagnostics.nativeSample(second,1,"3","pass","true",2304,1296,6000,2000,80,0,100,110,1800,12345,true);
+        Diagnostics.nativeEnergy(second,1,300,0,1);
+        Diagnostics.nativeEnergy(first,1,999,0,1);
+        Diagnostics.nativeEnergy(second,1,300,0,7);
+        Diagnostics.frontend("Benchmark C1 high energy hostCpuMs 250 thermal 0 to 1");
+        Diagnostics.frontend("Benchmark C1 high energy hostCpuMs 250 thermal 0 to 9");
         Diagnostics.frontend("Benchmark C1 native cleanup 3 idle 12 ms");
         Diagnostics.frontend("Benchmark C1 native result pass");
         Diagnostics.frontend("Benchmark C2 native skipped");
@@ -134,7 +139,9 @@ public class DiagnosticsTest {
         String combined=Diagnostics.report();
         if(!combined.contains("C1 native 3 pass hardware true")||!combined.contains("sampleMs 4000")||
             !combined.contains("C1 native cleanup 3 idle 12 ms")||!combined.contains("C1 native result pass")||
-            !combined.contains("C2 native skipped")||combined.contains("privateToken"))throw new AssertionError("Combined benchmark report");
+            !combined.contains("C2 native skipped")||!combined.contains("native energy hostCpuMs 300 thermal 0 to 1")||
+            !combined.contains("high energy hostCpuMs 250 thermal 0 to 1")||combined.contains("hostCpuMs 999")||
+            combined.contains("thermal 0 to 7")||combined.contains("thermal 0 to 9")||combined.contains("privateToken"))throw new AssertionError("Combined benchmark report");
         Diagnostics.clearSessions();
         if(!Diagnostics.sessionSnapshot().isEmpty())throw new AssertionError("History clear");
         System.out.println("PASS: diagnostic allowlist, secret exclusion, bounded buffer and persistent history");

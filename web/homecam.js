@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -596,17 +596,23 @@ class CameraSession {
     }
     async nativeTest(){
         if(!this.expanded||!this.player||this.first===null||nativeTesting||cloudBusy||!this.eligible())return;
-        const source=this.currentSource,p=this.player,token=this.lifecycle.token();nativeTesting=true;syncPlaybackTicker();
-        // Retain only the existing source, with a bounded UI wait and stale
-        // callback guard. An acknowledgement after cancellation releases holds.
-        const valid=()=>nativeHandoffAllowed(active,document.hidden,page,focused===this,this.player===p&&this.lifecycle.current(token),nativeTesting);
-        let timer;
-        const warm=controlFetch('homecam/warm',{src:source},{method:'POST'}).then(r=>{if(!nativeTesting||!active||document.hidden||page!=='home'||focused!==this)releaseWarm();return r;}).catch(()=>null);
-        try{await Promise.race([warm,new Promise(resolve=>{timer=setTimeout(resolve,warmHandoffBudgetMs);})]);}finally{clearTimeout(timer);}
-        if(!valid()){releaseWarm();window.homecamNativeClosed();return;}
+        const source=this.currentSource,started=performance.now();
+        nativeTesting=true;syncPlaybackTicker();
+        // Alpha42 cold native starts were faster than retained-source starts.
+        // Trial a fresh, locally idle source rather than waiting for a warm GOP.
         for(const s of sessions.values())s.suspend();
+        const token=this.lifecycle.token();
+        this.setStatus('Switching to Native…');
+        const valid=()=>nativeHandoffAllowed(active,document.hidden,page,focused===this,
+            !this.player&&this.lifecycle.current(token)&&sessions.get(this.card.id)===this&&this.card.ready,nativeTesting);
+        let released;
+        try{released=await nativeCall('request',{method:'POST',target:'api/homecam/warm?release=all',body:''},500);}catch{}
+        if(!valid()||released?.status!==204){window.homecamNativeClosed();return;}
+        const states=await observeIdle(valid,[[source,'high']]);
+        if(!valid()||!states.every(s=>s==='idle')){event('Native cold handoff unavailable');window.homecamNativeClosed();return;}
+        event('Native cold handoff idle '+metric(performance.now()-started)+' ms');
         try{const r=await nativeCall('native-video',{source,camera:this.number});if(r.status!==200)throw Error('Native test unavailable');}
-        catch{releaseWarm();window.homecamNativeClosed();}
+        catch{window.homecamNativeClosed();}
     }
     fullscreen(){
         if(this.expanded){exitFullscreen();return;}
@@ -722,13 +728,13 @@ async function benchMemory(run,camera,phase){
 }
 // Bounded local observation only. No new producer, cloud request or retry.
 // An idle snapshot is not an acknowledgement from the physical camera.
-async function benchReleased(run,camera,phase,sources){
-    if(!benchActive(run))return false;
-    const started=performance.now(),deadline=started+1500;
+async function observeIdle(valid,sources){
+    if(!valid())return sources.map(()=> 'unknown');
+    const deadline=performance.now()+1500;
     let states=sources.map(()=> 'unknown');
     do{
         const remaining=deadline-performance.now();
-        if(remaining<=0||!benchActive(run))break;
+        if(remaining<=0||!valid())break;
         states=await Promise.all(sources.map(async ([source])=>{
             try{
                 const q=new URLSearchParams({src:source,view:'state'});
@@ -737,14 +743,24 @@ async function benchReleased(run,camera,phase,sources){
             }catch{}
             return 'unknown';
         }));
-        if(!benchActive(run))return false;
+        if(!valid())return sources.map(()=> 'unknown');
         if(states.every(s=>s==='idle')||states.includes('unknown'))break;
         await sleep(100);
     }while(performance.now()<deadline);
+    return states;
+}
+async function benchReleased(run,camera,phase,sources){
+    if(!benchActive(run))return false;
+    const started=performance.now(),states=await observeIdle(()=>benchActive(run),sources);
     if(!benchActive(run))return false;
     const elapsed=metric(performance.now()-started);
     for(let i=0;i<sources.length;i++)await benchmarkLog('C'+camera+' '+phase+' cleanup '+profileName(sources[i][0])+' '+states[i]+' '+elapsed+' ms');
     return states.every(s=>s==='idle');
+}
+async function benchEnergy(run){
+    if(!benchActive(run))return null;
+    try{const r=await nativeCall('benchmark-energy',{},1000);if(r.status===200)return JSON.parse(r.body);}catch{}
+    return null;
 }
 async function benchmarkPhase(run,session,phase,sources,mode){
     const camera=session.number,items=[];
@@ -758,9 +774,12 @@ async function benchmarkPhase(run,session,phase,sources,mode){
             if(!await benchFirst(run,item)){passed=false;break;}
         }
         if(!benchActive(run))return;
+        const energyBefore=phase==='high'?await benchEnergy(run):null;
+        if(!benchActive(run))return;
+        const sampleMs=benchmarkSampleMs(run.sustained,phase);
         const before=items.map(benchCounter),started=performance.now();
         await benchMemory(run,camera,phase);
-        while(passed&&benchActive(run)&&performance.now()-started<4000&&!items.some(i=>i.failed))await sleep(100);
+        while(passed&&benchActive(run)&&performance.now()-started<sampleMs&&!items.some(i=>i.failed))await sleep(100);
         if(!benchActive(run))return;
         const elapsed=Math.max(1,performance.now()-started);
         for(let i=0;i<items.length;i++){
@@ -769,9 +788,13 @@ async function benchmarkPhase(run,session,phase,sources,mode){
             const delta=counted?frameDelta(after.total,after.dropped,prev.total,prev.dropped,elapsed):null;
             const frames=v.requestVideoFrameCallback?Math.max(0,after.frames-prev.frames):delta?delta.frames-delta.dropped:0;
             const stalled=v.requestVideoFrameCallback?item.last===null||performance.now()-item.last>1500:!(after.time>prev.time);
-            const outcome=benchmarkOutcome(item.profile,v.videoWidth,v.videoHeight,frames,stalled,item.failed||item.first===null||elapsed<3500);
+            const outcome=benchmarkOutcome(item.profile,v.videoWidth,v.videoHeight,frames,stalled,item.failed||item.first===null||elapsed<sampleMs-500);
             if(outcome!=='pass')passed=false;
             await benchmarkLog('C'+camera+' '+phase+' '+item.profile+' '+profileName(item.source)+' '+mode+' '+outcome+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' firstMs '+(item.first===null?-1:metric(item.first-item.started))+' sampleMs '+metric(elapsed)+' frames '+metric(frames)+' fps '+metric(frames*1000/elapsed)+' dropped '+(delta?metric(delta.dropped):-1));
+        }
+        if(phase==='high'&&benchActive(run)){
+            const energy=energyDelta(energyBefore,await benchEnergy(run));
+            if(benchActive(run))await benchmarkLog('C'+camera+' high energy hostCpuMs '+energy.cpu+' thermal '+energy.before+' to '+energy.after);
         }
         if(items.length<sources.length){await benchmarkLog('C'+camera+' '+phase+' skipped');passed=false;}
         return passed;
@@ -787,7 +810,8 @@ async function benchmarkNative(run,session,source){
     $('benchmarkStatus').textContent='Camera '+camera+' · native 2K';
     run.nativePending=true;
     try{
-        const reply=await nativeCall('native-benchmark',{source,camera},22000);
+        const sampleMs=benchmarkSampleMs(run.sustained,'native');
+        const reply=await nativeCall('native-benchmark',{source,camera,sampleMs},sampleMs+18000);
         const result=nativeBenchmarkResult(reply.status,reply.body);
         if(result==='cancelled'){run.cancelled=true;return;}
         if(!benchActive(run))return;
@@ -806,7 +830,7 @@ async function benchmarkNative(run,session,source){
 async function runBenchmark(){
     if(benchmarkRun)return;
     if(cloudBusy||nativeTesting||!active||document.hidden||page!=='settings'){$('benchmarkStatus').textContent='Another operation is active; start the benchmark when it finishes.';return;}
-    const run={players:[],cancelled:false,cleanupFailed:false,nativePending:false};benchmarkRun=run;cloudBusy=true;
+    const run={players:[],cancelled:false,cleanupFailed:false,nativePending:false,sustained:$('sustainedBenchmark').checked===true};benchmarkRun=run;cloudBusy=true;
     $('benchmark').disabled=true;$('benchmarkStop').hidden=false;
     let outcome='complete';
     try{
