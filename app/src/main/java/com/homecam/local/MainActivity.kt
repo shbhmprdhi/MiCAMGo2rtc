@@ -77,6 +77,10 @@ class MainActivity : ComponentActivity() {
     private var dashboardView: WebView? = null
     private var firstFrameView: WebView? = null
     private var resumed = false
+    private val notificationPermission = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { granted ->
+        if (!closed && resumed && !granted) Toast.makeText(this,
+            "Engine notification is optional. Enable it in Android settings to use Stop.", Toast.LENGTH_LONG).show()
+    }
     private var nativeBenchmark: NativeVideoTest? = null
     private val playbackHints by lazy { PlaybackHints(this) }
     private var priorOrientation: Int? = null
@@ -324,7 +328,7 @@ class MainActivity : ComponentActivity() {
         }
         player.setBackgroundColor(getColor(R.color.app_background))
         val pageRoot = checkNotNull(root)
-        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
+        val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::manageEngineNotification, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
             playbackHints::snapshot, { resumed }, { count -> onDashboardReady(player, count) },
             { onFirstCameraFrame(player) }, { ready, total -> onStartupFrames(player, ready, total) },
             { nativeBenchmark?.cancelAutomated() }) { source, camera, automated, sampleMs, done ->
@@ -524,6 +528,34 @@ class MainActivity : ComponentActivity() {
             if (!closed && view === web && resumed) updater.check(false)
             else updateCheckScheduled = false
         }, 1_000)
+    }
+
+    // Explicit Settings action only: never interrupt the first camera frame,
+    // login, or an update with a permission prompt on app launch.
+    private fun manageEngineNotification() {
+        if (closed || !resumed || priorOrientation != null || nativeBenchmark != null) return
+        val prefs = getSharedPreferences("notification_preferences", MODE_PRIVATE)
+        val permission = android.Manifest.permission.POST_NOTIFICATIONS
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(permission) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            !prefs.getBoolean("requested", false)) {
+            prefs.edit().putBoolean("requested", true).apply()
+            notificationPermission.launch(permission)
+            return
+        }
+        val manager = getSystemService(android.app.NotificationManager::class.java)
+        val intent = if (manager.areNotificationsEnabled() &&
+            manager.getNotificationChannel(EngineService.CHANNEL) != null) {
+            android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, EngineService.CHANNEL)
+        } else {
+            android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, packageName)
+        }
+        try { startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {
+            Toast.makeText(this, "Open Android app settings to manage notifications.", Toast.LENGTH_LONG).show()
+        }
     }
 
     // Region and consent only; account tokens and camera secrets remain in the vault.

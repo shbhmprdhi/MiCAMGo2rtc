@@ -44,7 +44,7 @@ class EngineService : Service() {
                              val launchMs: Long, val readinessMs: Long)
 
     companion object {
-        private const val CHANNEL = "camera_engine"
+        internal const val CHANNEL = "camera_engine"
         private const val NOTIFICATION = 41
         private const val STOP = "com.homecam.local.STOP_ENGINE"
         private const val MAX_FAILURES = 5

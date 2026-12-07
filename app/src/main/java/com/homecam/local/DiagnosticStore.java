@@ -116,19 +116,34 @@ final class StartupHistory {
             "Dashboard ready","First initial camera frame","All initial cameras first frames"};
         for(int i=0;i<labels.length;i++) out.append(labels[i]).append(": ").append(metric(p,i+5)).append('\n');
         out.append("Prepared WebView reused: ").append(p[4]).append("\nInitial cameras: ").append(p[17]).append('\n');
-        out.append("\nLast up to 10 fresh-engine Activity starts (current version; not proof of process-cold launch)\n");
+        out.append("\nLast up to 10 fresh-engine Activity starts (version-labelled; not proof of process-cold launch)\n");
         ArrayList<Long> first=new ArrayList<>(),all=new ArrayList<>();
-        int count=0;
+        int count=0, firstUnder=0, allUnder=0, completed=0;
         for(String[] q:rows) {
-            if(!q[0].equals(version)||!q[2].equals("fresh-engine"))continue;
-            count++;
+            if(!q[2].equals("fresh-engine"))continue;
             long a=Long.parseLong(q[15]), b=Long.parseLong(q[16]);
-            if(a>=0)first.add(a);if(b>=0)all.add(b);
-            out.append(q[1]).append(" ").append(q[3]).append(" first ").append(metric(q,15))
-                .append(" all ").append(metric(q,16)).append(" cameras ").append(q[17]).append('\n');
+            if(q[0].equals(version)) {
+                count++;
+                if(a>=0){first.add(a);if(a<1000)firstUnder++;}
+                if(b>=0){all.add(b);if(b<1000)allUnder++;}
+                if(q[3].equals("complete"))completed++;
+            }
+            out.append(q[1]).append(" [").append(q[0]).append("] ").append(q[3])
+                .append(" first ").append(metric(q,15)).append(" all ").append(metric(q,16))
+                .append(" cameras ").append(q[17]).append('\n');
+            out.append("  Shell ").append(metric(q,5)).append("; vault read ").append(metric(q,6))
+                .append("; vault prep ").append(metric(q,7)).append("; spawn ").append(metric(q,8))
+                .append("; vault ACK ").append(metric(q,9)).append("; launch ").append(metric(q,10))
+                .append("; readiness ").append(metric(q,11)).append("; WebView ").append(metric(q,12))
+                .append("; overlap ").append(metric(q,13)).append("; reused ").append(q[4])
+                .append("; dashboard ").append(metric(q,14)).append('\n');
         }
-        out.append("Retained starts: ").append(count).append("\nFirst frame: ").append(summary(first))
-            .append("\nAll frames: ").append(summary(all)).append('\n');
+        out.append("Current-version statistics only (including incomplete/empty starts in denominator)\n")
+            .append("Retained starts: ").append(count).append("\nFirst frame: ").append(summary(first))
+            .append("\nAll frames: ").append(summary(all))
+            .append("\nFirst under 1 s: ").append(firstUnder).append('/').append(count)
+            .append("\nAll under 1 s: ").append(allUnder).append('/').append(count)
+            .append("\nComplete: ").append(completed).append('/').append(count).append('\n');
         return out.toString();
     }
 }

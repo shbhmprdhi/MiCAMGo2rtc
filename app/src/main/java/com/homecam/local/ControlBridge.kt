@@ -20,6 +20,7 @@ internal class ControlBridge(
     private val mediaTicket: String,
     private val diagnostics: () -> Unit,
     private val updates: () -> Unit,
+    private val notifications: () -> Unit,
     private val onboarding: (JSONObject) -> JSONObject,
     private val fullscreen: (Boolean) -> Unit,
     private val verbose: (Boolean) -> Unit,
@@ -36,6 +37,9 @@ internal class ControlBridge(
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
     private val main = Handler(Looper.getMainLooper())
     private val localWorker = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8))
+    // Optional observation cannot consume the operational queue (including
+    // bootstrap, camera controls, session retry and handoff idle admission).
+    private val telemetryWorker = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8))
     private val cloudWorker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(1))
     @Volatile private var closed = false
     private var benchmarkArmed = false
@@ -136,7 +140,12 @@ internal class ControlBridge(
                         return@addWebMessageListener
                     }
                     try {
-                        localWorker.execute {
+                        telemetryWorker.execute {
+                            if (closed) return@execute
+                            if (!foreground()) {
+                                main.post { if (!closed) send(reply, id, EngineControl.Reply(409,"Not in foreground",null)) }
+                                return@execute
+                            }
                             val result = try {
                                 val response = control.request("GET","api/homecam/benchmark-memory",timeout=1_800)
                                 val engine = if(response.status==200) JSONObject(response.body) else JSONObject()
@@ -234,6 +243,11 @@ internal class ControlBridge(
                     updates()
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
+                "engine-notifications" -> {
+                    val allowed = foreground() && view.isShown && view.hasWindowFocus()
+                    if (allowed) notifications()
+                    send(reply, id, EngineControl.Reply(if (allowed) 200 else 409, "", null))
+                }
                 "fullscreen" -> {
                     fullscreen(obj.optBoolean("enabled"))
                     send(reply, id, EngineControl.Reply(200, "", null))
@@ -277,7 +291,11 @@ internal class ControlBridge(
                         if (method == "GET" && target == "api/homecam/cameras") android.util.Log.i("HomeCam", "Web control handshake received")
                         val cloud = (target.substringBefore('?') == "api/xiaomi" && (method == "POST" || target.contains("?"))) ||
                             (target.substringBefore('?') == "api/homecam/prepare" && method == "POST")
-                        val executor = if (cloud) cloudWorker else localWorker
+                        val executor = when {
+                            cloud -> cloudWorker
+                            OptionalTelemetry.matches(method, target) -> telemetryWorker
+                            else -> localWorker
+                        }
                         executor.execute {
                             if (closed) return@execute
                             val result = try {
@@ -348,6 +366,7 @@ internal class ControlBridge(
         disarmBenchmark()
         releaseCompletionTone()
         localWorker.shutdownNow()
+        telemetryWorker.shutdownNow()
         cloudWorker.shutdownNow()
         main.removeCallbacksAndMessages(null)
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {

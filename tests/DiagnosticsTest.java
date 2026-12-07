@@ -173,6 +173,11 @@ public class DiagnosticsTest {
             row.firstMs=200+i;row.allMs=300+i;row.status="complete";starts.accept(row.encode());
         }
         if(starts.snapshot().size()!=10||!starts.report("0.2.0-alpha51").contains("First frame: n=10 median 206.5 ms max 211 ms"))throw new AssertionError("Startup cohort history");
+        if(!starts.report("0.2.0-alpha51").contains("First under 1 s: 10/10")||
+            !starts.report("0.2.0-alpha51").contains("All under 1 s: 10/10")||
+            !starts.report("0.2.0-alpha51").contains("dashboard 100 ms")||
+            !starts.report("0.2.0-alpha52").contains("Retained starts: 0")||
+            !starts.report("0.2.0-alpha52").contains("[0.2.0-alpha51] complete"))throw new AssertionError("Startup phases and version separation");
         StartupHistory.Sample attached=new StartupHistory.Sample("0.2.0-alpha51","2027-01-16T00:00:00Z","existing-engine");
         attached.dashboardMs=90;attached.expected=2;attached.firstMs=130;attached.status="incomplete";starts.accept(attached.encode());
         starts.accept("secret http://127.0.0.1/privateToken");

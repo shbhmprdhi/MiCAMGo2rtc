@@ -16,7 +16,7 @@ diff --git a/internal/api/api.go b/internal/api/api.go
 +			return
 +		}
 +	} else {
-+		handler = homecamMediaOnly(Handler, basePath)
++		handler = homecamMediaOnly(Handler, basePath, ln.Addr().String())
 +	}
 +
 +	log.Info().Msg("[api] listen")

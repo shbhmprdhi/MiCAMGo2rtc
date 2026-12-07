@@ -1253,6 +1253,7 @@ $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempt
 $('diagnostics').onclick=async()=>{await publishCameraOrder(true);nativeCall('diagnostics').catch(()=>{});};
 $('benchmark').onclick=runBenchmark;$('benchmarkStop').onclick=()=>cancelBenchmark('user');
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
+$('engineNotifications').onclick=()=>nativeCall('engine-notifications').catch(()=>{});
 $('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});getProtocolDebug(verbosePlayback);};
 $('region').onchange=()=>getPrefs(true).catch(()=>{});
 $('auto').onchange=()=>getPrefs(true).then(()=>automaticRenewal()).catch(()=>{});

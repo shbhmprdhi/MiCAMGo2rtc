@@ -1,2 +1,2 @@
-• Preserve startup phase timings and the last ten fresh-engine Activity starts in the local performance report.
-• Record first and all initial camera frames separately, with median/max and no camera identities. Playback, security and signed updates unchanged.
+• Harden local media Host and Origin checks; isolate optional diagnostic requests from camera controls.
+• Add optional engine notification permission in Settings, recency-based playback hints and detailed retained startup phases. Preserve live playback, credential protection and signed updates.
