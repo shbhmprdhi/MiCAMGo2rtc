@@ -70,6 +70,11 @@ public class DiagnosticsTest {
         Diagnostics.clearSessions();
         Diagnostics.frontend("Benchmark begin");
         Diagnostics.frontend("Benchmark C1 idle memory hostPssKiB 1234 goHeapKiB -1");
+        Diagnostics.frontend("Benchmark C1 sd memory hostPssKiB 1234 goHeapKiB 567 enginePssKiB -1 engineRssKiB 2048");
+        Diagnostics.frontend("Benchmark C1 sd memory hostPssKiB 1234 goHeapKiB 567 enginePssKiB -1 engineRssKiB 2048 privateToken");
+        if(!Diagnostics.sessionSnapshot().contains("enginePssKiB -1 engineRssKiB 2048")||Diagnostics.sessionSnapshot().contains("privateToken"))throw new AssertionError("Memory allowlist");
+        if(!Diagnostics.webViewError("Uncaught (in promise) AbortError: privateToken","video-rtc.js",77).equals("aborted @ video-rtc.js:77"))throw new AssertionError("Browser classification");
+        if(!Diagnostics.webViewError("Uncaught TypeError: privateToken","http://127.0.0.1/privateToken",-1).equals("type error @ unknown:0"))throw new AssertionError("Browser secret exclusion");
         Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 sampleMs 4000 frames 60 fps 15 dropped 0");
         Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 sampleMs 4000 frames 60 fps 15 dropped 0 privateToken");
         Diagnostics.frontend("Benchmark complete");

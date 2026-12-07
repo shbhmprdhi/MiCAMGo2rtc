@@ -293,9 +293,16 @@ class MainActivity : ComponentActivity() {
         }
         player.webChromeClient = object : WebChromeClient() {
             override fun onConsoleMessage(message: ConsoleMessage): Boolean {
-                if (!allowed(Uri.parse(message.sourceId() ?: ""))) return true
+                if (web !== player || !allowed(Uri.parse(message.sourceId() ?: ""))) return true
                 if (message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
-                    val reason = Diagnostics.classify(message.message())
+                    val asset = when (message.sourceId()) {
+                        pageRoot + "homecam.html" -> "homecam.html"
+                        pageRoot + "homecam.js" -> "homecam.js"
+                        pageRoot + "video-rtc.js" -> "video-rtc.js"
+                        pageRoot + "session-policy.js" -> "session-policy.js"
+                        else -> "unknown"
+                    }
+                    val reason = Diagnostics.webViewError(message.message(),asset,message.lineNumber())
                     Diagnostics.add("WebView error: " + reason)
                     Log.w("HomeCam", "WebView script error: " + reason)
                 }
@@ -429,7 +436,7 @@ class MainActivity : ComponentActivity() {
         val heading = getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME + " | go2rtc " + BuildConfig.GO2RTC_VERSION
         val warning = if (Diagnostics.storageFailed()) "\nWarning: local history storage reported an error." else ""
         val snapshot = heading + "\nAndroid API " + Build.VERSION.SDK_INT + " | " + networkType() +
-            "\nHost PSS excludes WebView renderer/engine; Go heap is allocated objects, not RSS." +
+            "\nHost PSS and engine PSS/RSS are separate process snapshots; WebView renderer memory unavailable. Go heap is allocated objects, not RSS. -1 = unavailable." +
             warning + "\n\n" + Diagnostics.report()
         val scroll = ScrollView(this)
         scroll.addView(TextView(this).apply {

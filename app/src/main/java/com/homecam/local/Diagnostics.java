@@ -147,6 +147,26 @@ final class Diagnostics {
         if (s.contains("tutk")) return "TUTK transport error";
         return "unclassified (details withheld)";
     }
+    // Browser exception names and a fixed bundled asset/line only. Never retain
+    // the original message, arbitrary source URL, stack, or connection details.
+    static String webViewError(String message,String asset,int line) {
+        String m=message==null?"":message.toLowerCase(Locale.ROOT);
+        String kind;
+        if(m.contains("play() request was interrupted")||m.contains("play() was interrupted"))kind="play interrupted";
+        else if(m.contains("aborterror")||m.contains("err_aborted"))kind="aborted";
+        else if(m.contains("invalidstateerror")||m.contains("invalid state"))kind="invalid state";
+        else if(m.contains("quotaexceedederror"))kind="quota exceeded";
+        else if(m.contains("notallowederror"))kind="not allowed";
+        else if(m.contains("notsupportederror"))kind="not supported";
+        else if(m.contains("typeerror"))kind="type error";
+        else if(m.contains("referenceerror"))kind="reference error";
+        else if(m.contains("syntaxerror"))kind="syntax error";
+        else if(m.contains("rangeerror"))kind="range error";
+        else if(m.contains("uncaught (in promise)"))kind="promise rejection";
+        else kind=classify(message);
+        String file=asset!=null&&asset.matches("homecam\\.(html|js)|video-rtc\\.js|session-policy\\.js")?asset:"unknown";
+        return kind+" @ "+file+":"+(line>=1&&line<=999999?line:0);
+    }
     static void engine(String line) {
         if (line.startsWith("homecam_session_detail ")) {
             if (line.matches("homecam_session_detail C(?:0|[1-9][0-9]{0,3}) A[0-9]{1,10} age [0-9]{1,5} min (attempt|accepted|rejected|unreachable|failed) (none|key-material|transport|auth-write|auth-read|auth-unknown|auth-rejected|media-start|media-probe|other) (none|timeout|eof|network|other) [0-9]{1,8} ms"))
@@ -198,7 +218,7 @@ final class Diagnostics {
         }
         if(event.startsWith("Benchmark ")) {
             if(event.matches("Benchmark (begin|complete|cancelled|unavailable)") ||
-                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})( enginePssKiB (-1|[0-9]{1,8}) engineRssKiB (-1|[0-9]{1,8}))?") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap) skipped") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap) (sd|high) "+PROFILE+" "+MODE+" (pass|failed|resolution) "+DIM+" firstMs (-1|[0-9]{1,8}) sampleMs "+NUMBER+" frames "+NUMBER+" fps "+NUMBER+" dropped (-1|[0-9]{1,8})")) session(event,false);
             return;

@@ -5,6 +5,10 @@ import (
     "net/url"
     "sync"
     "runtime/metrics"
+    "io"
+    "os"
+    "strconv"
+    "strings"
     "github.com/AlexxIT/go2rtc/internal/api"
     "time"
     "github.com/AlexxIT/go2rtc/internal/app"
@@ -81,11 +85,37 @@ func apiHomeCamNative(w http.ResponseWriter,r *http.Request){
     _,_=cons.WriteTo(flushWriter{w})
 }
 
- // Private, read-only runtime counter; no stream or camera interaction.
+// Read only the engine process itself. No PID discovery, other-process access,
+// raw proc data or new camera interaction. Missing/unsupported metrics stay -1.
+func procMemoryField(data,key string) int64 {
+    for _,line:=range strings.Split(data,"\n") {
+        fields:=strings.Fields(line)
+        if len(fields)!=3||fields[0]!=key+":"||fields[2]!="kB"{continue}
+        value,err:=strconv.ParseInt(fields[1],10,64)
+        if err!=nil||value<=0||value>99999999{return -1}
+        return value
+    }
+    return -1
+}
+func readOwnMemory(path string) string {
+    const limit=64*1024
+    f,err:=os.Open(path);if err!=nil{return ""};defer f.Close()
+    b,err:=io.ReadAll(io.LimitReader(f,limit+1));if err!=nil||len(b)>limit{return ""}
+    return string(b)
+}
+func engineProcessMemory() (int64,int64) {
+    rollup:=readOwnMemory("/proc/self/smaps_rollup")
+    pss,rss:=procMemoryField(rollup,"Pss"),procMemoryField(rollup,"Rss")
+    if rss<0{rss=procMemoryField(readOwnMemory("/proc/self/status"),"VmRSS")}
+    return pss,rss
+}
+
+// Private, read-only runtime counter; no stream or camera interaction.
 func apiHomeCamBenchmarkMemory(w http.ResponseWriter,r *http.Request){
     if r.Method!=http.MethodGet||r.URL.RawQuery!=""||r.URL.RawPath!=""||r.ContentLength!=0{http.Error(w,"invalid metrics request",400);return}
     samples:=[]metrics.Sample{{Name:"/memory/classes/heap/objects:bytes"}}
     metrics.Read(samples)
     if samples[0].Value.Kind()!=metrics.KindUint64{http.Error(w,"metrics unavailable",503);return}
-    api.ResponseJSON(w,map[string]uint64{"goHeapKiB":samples[0].Value.Uint64()/1024})
+    pss,rss:=engineProcessMemory()
+    api.ResponseJSON(w,map[string]any{"goHeapKiB":samples[0].Value.Uint64()/1024,"enginePssKiB":pss,"engineRssKiB":rss})
 }

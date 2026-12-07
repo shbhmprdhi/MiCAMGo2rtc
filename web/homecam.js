@@ -707,9 +707,10 @@ async function benchFirst(run,item){
 }
 async function benchMemory(run,camera,phase){
     if(!benchActive(run))return;
-    let host=-1,heap=-1;
-    try{const r=await nativeCall('benchmark-memory',{},2500);if(r.status===200){const m=JSON.parse(r.body);if(Number.isFinite(m.hostPssKiB)&&m.hostPssKiB>=0)host=metric(m.hostPssKiB);if(Number.isFinite(m.goHeapKiB)&&m.goHeapKiB>=0)heap=metric(m.goHeapKiB);}}catch{}
-    if(benchActive(run))await benchmarkLog('C'+camera+' '+phase+' memory hostPssKiB '+host+' goHeapKiB '+heap);
+    let host=-1,heap=-1,pss=-1,rss=-1;
+    const memory=v=>Number.isFinite(v)&&v>0&&v<=99999999?metric(v):-1;
+    try{const r=await nativeCall('benchmark-memory',{},2500);if(r.status===200){const m=JSON.parse(r.body);host=memory(m.hostPssKiB);heap=memory(m.goHeapKiB);pss=memory(m.enginePssKiB);rss=memory(m.engineRssKiB);}}catch{}
+    if(benchActive(run))await benchmarkLog('C'+camera+' '+phase+' memory hostPssKiB '+host+' goHeapKiB '+heap+' enginePssKiB '+pss+' engineRssKiB '+rss);
 }
 async function benchmarkPhase(run,session,phase,sources,mode){
     const camera=session.number,items=[];

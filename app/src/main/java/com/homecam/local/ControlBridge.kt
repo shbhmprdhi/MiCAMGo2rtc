@@ -94,9 +94,12 @@ internal class ControlBridge(
                         localWorker.execute {
                             val result = try {
                                 val response = control.request("GET","api/homecam/benchmark-memory",timeout=1_800)
-                                val heap = if(response.status==200) JSONObject(response.body).optLong("goHeapKiB",-1L) else -1L
+                                val engine = if(response.status==200) JSONObject(response.body) else JSONObject()
                                 val host = android.os.Debug.getPss()
-                                EngineControl.Reply(200,JSONObject().put("hostPssKiB",host).put("goHeapKiB",heap).toString(),null)
+                                EngineControl.Reply(200,JSONObject().put("hostPssKiB",host)
+                                    .put("goHeapKiB",engine.optLong("goHeapKiB",-1L))
+                                    .put("enginePssKiB",engine.optLong("enginePssKiB",-1L))
+                                    .put("engineRssKiB",engine.optLong("engineRssKiB",-1L)).toString(),null)
                             } catch (_: Exception) { EngineControl.Reply(503,"Metrics unavailable",null) }
                             main.post { if(!closed) send(reply,id,result) }
                         }
