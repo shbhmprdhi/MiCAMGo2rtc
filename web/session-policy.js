@@ -215,3 +215,10 @@ export function energyDelta(before,after){
     const cpu=Number.isSafeInteger(a)&&Number.isSafeInteger(b)&&a>=0&&b>=a&&b-a<=99999999?b-a:-1;
     return {cpu,before:thermal(before?.thermal),after:thermal(after?.thermal)};
 }
+
+// Require actual frame callbacks and fresh expected dimensions for a handoff.
+export function handoffFrameReady(profile,width,height,age,failed,frameCallbacks){
+    if(failed||frameCallbacks!==true||!Number.isFinite(age)||age<0||age>1000)return false;
+    return profile==='sd'?width===640&&height===360:profile==='high'&&width===2304&&height===1296;
+}
+export function benchmarkCancelReason(reason){return ['user','navigation','hidden','background','native','deadline'].includes(reason)?reason:'unknown';}

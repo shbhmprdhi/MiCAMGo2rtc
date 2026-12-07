@@ -115,7 +115,7 @@ final class Diagnostics {
             if(e.equals(ENGINE_RUN)){latest.clear();cameraOrder="unknown";generationStart=line.substring(0,line.indexOf(prefix)).trim();continue;}
             if(e.startsWith("Camera order")){cameraOrder=e.substring("Camera order".length()).trim();continue;}
             if (e.equals("Benchmark begin")) { bench.clear(); bench.add("Started UTC: "+line.substring(0,line.indexOf(prefix)).trim()); }
-            if (e.startsWith("Benchmark ")) { if (bench.size()<48) bench.add(e.substring(10)); continue; }
+            if (e.startsWith("Benchmark ")) { if (bench.size()<64) bench.add(e.substring(10)); continue; }
             if (e.startsWith("Native sample ")) {
                 if(nativeSamples.size()>=4)nativeSamples.remove(0);
                 nativeSamples.add(line);continue;
@@ -257,7 +257,9 @@ final class Diagnostics {
         if(event.matches("Native cold handoff (unavailable|idle "+NUMBER+" ms)")){add(event);return;}
         if(event.startsWith("Benchmark ")) {
             if(event.matches("Benchmark (begin|complete|cancelled|unavailable)") ||
-                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (preflight|sd|high|overlap|native) cleanup "+PROFILE+" (idle|busy|retained|unknown) "+NUMBER+" ms") ||
+                event.matches("Benchmark cancel reason (user|navigation|hidden|background|native|deadline|unknown)") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) handoff (sd-to-3|3-to-sd) ((pass|failed) firstMs (-1|[0-9]{1,8})|skipped)") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (preflight|sd|high|overlap|native|handoff) cleanup "+PROFILE+" (idle|busy|retained|unknown) "+NUMBER+" ms") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})( enginePssKiB (-1|[0-9]{1,8}) engineRssKiB (-1|[0-9]{1,8}))?") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap|native) skipped") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) native result (pass|failed|resolution|error|timeout|unavailable)") ||

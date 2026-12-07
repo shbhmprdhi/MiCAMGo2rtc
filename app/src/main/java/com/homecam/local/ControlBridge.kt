@@ -39,6 +39,36 @@ internal class ControlBridge(
     @Volatile private var closed = false
     private var benchmarkArmed = false
     private var benchmarkNativeStarts = 0
+    private var priorKeepScreenOn: Boolean? = null
+    private val benchmarkDeadline = Runnable {
+        if(benchmarkArmed){
+            disarmBenchmark()
+            view.evaluateJavascript("window.homecamCancelBenchmark?.('deadline')",null)
+            stopNativeBenchmark()
+        }
+    }
+    private fun armBenchmark(){
+        if(benchmarkArmed)return
+        if(!foreground()||!view.isShown)return
+        benchmarkArmed=true
+        benchmarkNativeStarts=0
+        priorKeepScreenOn=view.keepScreenOn
+        view.keepScreenOn=true
+        main.postDelayed(benchmarkDeadline,240000L)
+    }
+    private fun disarmBenchmark(){
+        benchmarkArmed=false
+        main.removeCallbacks(benchmarkDeadline)
+        priorKeepScreenOn?.let{view.keepScreenOn=it}
+        priorKeepScreenOn=null
+    }
+    fun paused(){
+        if(benchmarkArmed){
+            disarmBenchmark()
+            view.evaluateJavascript("window.homecamCancelBenchmark?.('background')",null)
+            stopNativeBenchmark()
+        }
+    }
     private var completionTone: android.media.ToneGenerator? = null
     private var lastChimeAt = -2_000L
 
@@ -170,13 +200,13 @@ internal class ControlBridge(
                     val event = obj.optString("event").take(200)
                     Diagnostics.frontendForRun(diagnosticGeneration,event)
                     when (event) {
-                        "Benchmark begin" -> { benchmarkArmed = foreground() && view.isShown; benchmarkNativeStarts=0 }
+                        "Benchmark begin" -> armBenchmark()
                         "Benchmark complete" -> {
                             val armed = benchmarkArmed
-                            benchmarkArmed = false
+                            disarmBenchmark()
                             if (armed && foreground() && view.isShown && view.hasWindowFocus()) playBenchmarkChime()
                         }
-                        "Benchmark cancelled", "Benchmark unavailable" -> { benchmarkArmed = false; stopNativeBenchmark() }
+                        "Benchmark cancelled", "Benchmark unavailable" -> { disarmBenchmark(); stopNativeBenchmark() }
                     }
                     if (event.matches(Regex("Camera first frame [0-9]{1,8} ms"))) firstFrame()
                     send(reply, id, EngineControl.Reply(200, "", null))
@@ -304,7 +334,7 @@ internal class ControlBridge(
 
     fun close() {
         closed = true
-        benchmarkArmed = false
+        disarmBenchmark()
         releaseCompletionTone()
         localWorker.shutdownNow()
         cloudWorker.shutdownNow()

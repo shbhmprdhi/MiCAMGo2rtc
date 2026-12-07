@@ -131,6 +131,10 @@ public class DiagnosticsTest {
         Diagnostics.nativeEnergy(second,1,300,0,7);
         Diagnostics.frontend("Benchmark C1 high energy hostCpuMs 250 thermal 0 to 1");
         Diagnostics.frontend("Benchmark C1 high energy hostCpuMs 250 thermal 0 to 9");
+        Diagnostics.frontend("Benchmark C1 handoff sd-to-3 pass firstMs 500");
+        Diagnostics.frontend("Benchmark C1 handoff 3-to-sd failed firstMs -1");
+        Diagnostics.frontend("Benchmark C1 handoff cleanup sd idle 12 ms");
+        Diagnostics.frontend("Benchmark C1 handoff 3-to-sd pass firstMs privateToken");
         Diagnostics.frontend("Benchmark C1 native cleanup 3 idle 12 ms");
         Diagnostics.frontend("Benchmark C1 native result pass");
         Diagnostics.frontend("Benchmark C2 native skipped");
@@ -139,7 +143,8 @@ public class DiagnosticsTest {
         String combined=Diagnostics.report();
         if(!combined.contains("C1 native 3 pass hardware true")||!combined.contains("sampleMs 4000")||
             !combined.contains("C1 native cleanup 3 idle 12 ms")||!combined.contains("C1 native result pass")||
-            !combined.contains("C2 native skipped")||!combined.contains("native energy hostCpuMs 300 thermal 0 to 1")||
+            !combined.contains("C2 native skipped")||!combined.contains("handoff sd-to-3 pass firstMs 500")||
+            !combined.contains("handoff 3-to-sd failed firstMs -1")||!combined.contains("handoff cleanup sd idle 12 ms")||!combined.contains("native energy hostCpuMs 300 thermal 0 to 1")||
             !combined.contains("high energy hostCpuMs 250 thermal 0 to 1")||combined.contains("hostCpuMs 999")||
             combined.contains("thermal 0 to 7")||combined.contains("thermal 0 to 9")||combined.contains("privateToken"))throw new AssertionError("Combined benchmark report");
         Diagnostics.clearSessions();

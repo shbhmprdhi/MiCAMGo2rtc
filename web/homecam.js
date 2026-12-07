@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -686,11 +686,13 @@ function closeBenchPlayer(item){
     if(item.callback&&p.video.cancelVideoFrameCallback)p.video.cancelVideoFrameCallback(item.callback);
     clearTimeout(p.reconnectTID);clearTimeout(p.disconnectTID);p.ondisconnect();item.node.remove();
 }
-function cancelBenchmark(){
-    const run=benchmarkRun;if(!run)return;run.cancelled=true;
+function cancelBenchmark(reason='unknown'){
+    const run=benchmarkRun;if(!run||run.cancelled)return;
+    run.cancelReason=benchmarkCancelReason(reason);run.cancelled=true;
     for(const item of run.players)closeBenchPlayer(item);
     if(run.nativePending)nativeCall('native-benchmark-stop').catch(()=>{});
 }
+window.homecamCancelBenchmark=reason=>cancelBenchmark(reason);
 function startBenchPlayer(run,source,mode,profile){
     const node=el('div','view'),p=document.createElement('homecam-video');
     const item={node,player:p,source,mode,profile,started:performance.now(),first:null,last:null,frames:0,failed:false,closed:false,callback:0};
@@ -714,10 +716,10 @@ function benchCounter(item){
     const total=q?.totalVideoFrames,dropped=q?.droppedVideoFrames;
     return {frames:item.frames,total:Number.isFinite(total)?total:null,dropped:Number.isFinite(dropped)?dropped:null,time:v.currentTime};
 }
-async function benchFirst(run,item){
-    const deadline=item.started+6000;
+async function benchFirst(run,item,budget=6000){
+    const deadline=item.started+budget;
     while(benchActive(run)&&!item.failed&&item.first===null&&performance.now()<deadline)await sleep(100);
-    return item.first!==null&&!item.failed;
+    return item.first!==null&&item.first<=deadline&&!item.failed&&benchActive(run);
 }
 async function benchMemory(run,camera,phase){
     if(!benchActive(run))return;
@@ -762,6 +764,34 @@ async function benchEnergy(run){
     try{const r=await nativeCall('benchmark-energy',{},1000);if(r.status===200)return JSON.parse(r.body);}catch{}
     return null;
 }
+// Benchmark-only transition: the candidate must already have a recent
+// decoded frame at the exact requested profile before the old consumer
+// closes. Verify that the survivor advances after local release.
+function benchHandoffReady(item){
+    const v=item.player.video;
+    return handoffFrameReady(item.profile,v.videoWidth,v.videoHeight,item.first===null?-1:performance.now()-item.last,
+        item.failed||item.closed,!!v.requestVideoFrameCallback);
+}
+async function verifyBenchHandoff(run,camera,old,next,direction){
+    if(!benchActive(run))return false;
+    const elapsed=next.first===null?-1:metric(next.first-next.started);
+    if(elapsed<0||elapsed>3000||!benchHandoffReady(old)||!benchHandoffReady(next)){
+        await benchmarkLog('C'+camera+' handoff '+direction+' failed firstMs '+elapsed);
+        return false;
+    }
+    closeBenchPlayer(old);
+    const frames=next.frames;
+    if(!await benchReleased(run,camera,'handoff',[[old.source,old.profile]])){
+        if(benchActive(run))run.cleanupFailed=true;
+        return false;
+    }
+    const deadline=performance.now()+500;
+    while(benchActive(run)&&!next.failed&&next.frames<=frames&&performance.now()<deadline)await sleep(50);
+    if(!benchActive(run))return false;
+    const pass=next.frames>frames&&benchHandoffReady(next);
+    await benchmarkLog('C'+camera+' handoff '+direction+' '+(pass?'pass':'failed')+' firstMs '+elapsed);
+    return pass;
+}
 async function benchmarkPhase(run,session,phase,sources,mode){
     const camera=session.number,items=[];
     let passed=true;
@@ -797,11 +827,21 @@ async function benchmarkPhase(run,session,phase,sources,mode){
             if(benchActive(run))await benchmarkLog('C'+camera+' high energy hostCpuMs '+energy.cpu+' thermal '+energy.before+' to '+energy.after);
         }
         if(items.length<sources.length){await benchmarkLog('C'+camera+' '+phase+' skipped');passed=false;}
+        if(phase==='overlap'&&mode==='mse'&&passed&&items.length===2&&benchActive(run)){
+            const [sd,high]=items;
+            $('benchmarkStatus').textContent='Camera '+camera+' · SD ↔ 2K handoff verification';
+            const up=await verifyBenchHandoff(run,camera,sd,high,'sd-to-3');
+            if(up&&benchActive(run)&&!run.cleanupFailed){
+                const candidate=startBenchPlayer(run,sd.source,mode,'sd');items.push(candidate);
+                if(await benchFirst(run,candidate,3000))await verifyBenchHandoff(run,camera,high,candidate,'3-to-sd');
+                else if(benchActive(run))await benchmarkLog('C'+camera+' handoff 3-to-sd failed firstMs '+(candidate.first===null?-1:metric(candidate.first-candidate.started)));
+            }else if(benchActive(run))await benchmarkLog('C'+camera+' handoff 3-to-sd skipped');
+        }
         return passed;
     }finally{
         for(const item of items)closeBenchPlayer(item);
         run.players=run.players.filter(i=>!i.closed);
-        if(benchActive(run)&&items.length&&!await benchReleased(run,camera,phase,items.map(i=>[i.source,i.profile])))run.cleanupFailed=true;
+        if(benchActive(run)&&items.length&&!await benchReleased(run,camera,phase,[...new Map(items.map(i=>[i.source,[i.source,i.profile]])).values()]))run.cleanupFailed=true;
     }
 }
 async function benchmarkNative(run,session,source){
@@ -813,7 +853,7 @@ async function benchmarkNative(run,session,source){
         const sampleMs=benchmarkSampleMs(run.sustained,'native');
         const reply=await nativeCall('native-benchmark',{source,camera,sampleMs},sampleMs+18000);
         const result=nativeBenchmarkResult(reply.status,reply.body);
-        if(result==='cancelled'){run.cancelled=true;return;}
+        if(result==='cancelled'){cancelBenchmark('native');return;}
         if(!benchActive(run))return;
         await benchmarkLog('C'+camera+' native result '+result);
     }catch{
@@ -871,7 +911,10 @@ async function runBenchmark(){
     finally{
         for(const item of run.players)closeBenchPlayer(item);
         if(run.nativePending)await nativeCall('native-benchmark-stop',{},2000).catch(()=>{});
-        if(run.cancelled||!benchActive(run))outcome='cancelled';
+        if(run.cancelled||!benchActive(run)){
+            outcome='cancelled';
+            await benchmarkLog('cancel reason '+benchmarkCancelReason(run.cancelReason));
+        }
         await benchmarkLog(outcome);
         benchmarkRun=null;cloudBusy=false;$('benchmark').disabled=false;$('benchmarkStop').hidden=true;
         $('benchmarkStatus').textContent=outcome==='complete'?'Benchmark finished. Open the performance report to copy the measured results.':outcome==='cancelled'?'Benchmark stopped. Partial results are in the report.':run.cleanupFailed?'Benchmark stopped: local producer cleanup not confirmed. Partial results are in the report.':'No prepared camera or local benchmark unavailable. Try normal viewing first.';
@@ -880,7 +923,7 @@ async function runBenchmark(){
 function releaseWarm(){return controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>null);}
 function showPage(next){
     if(next!=='home'&&next!=='settings')return;
-    if(next!=='settings')cancelBenchmark();
+    if(next!=='settings')cancelBenchmark('navigation');
     // Change eligibility before exiting fullscreen so hidden feeds never restart.
     page=next;
     if(focused&&next!=='home')exitFullscreen();
@@ -923,7 +966,7 @@ $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};
 $('diagnostics').onclick=async()=>{await publishCameraOrder(true);nativeCall('diagnostics').catch(()=>{});};
-$('benchmark').onclick=runBenchmark;$('benchmarkStop').onclick=cancelBenchmark;
+$('benchmark').onclick=runBenchmark;$('benchmarkStop').onclick=()=>cancelBenchmark('user');
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
 $('verbose').onchange=()=>{verbosePlayback=$('verbose').checked;nativeCall('verbose',{enabled:verbosePlayback}).catch(()=>{});getProtocolDebug(verbosePlayback);};
 $('region').onchange=()=>getPrefs(true).catch(()=>{});
@@ -1049,7 +1092,7 @@ $('login').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams(new Fo
 $('challenge').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams([[challengeType,$('code').value]]);$('code').value='';auth(data);};
 function setActive(value){
     const next=!!value&&!document.hidden;
-    if(active===next)return;active=next;if(!active)cancelBenchmark();syncPlaybackTicker();
+    if(active===next)return;active=next;if(!active)cancelBenchmark(document.hidden?'hidden':'background');syncPlaybackTicker();
     for(const session of sessions.values()){
         session.mute();session.stop('pause');session.policy.reset();
         if(active)session.start();else session.setStatus('Paused');
@@ -1060,7 +1103,7 @@ function setActive(value){
 let hostActive=true;
 window.homecamSetActive=value=>{hostActive=!!value;setActive(hostActive);};
 document.addEventListener('visibilitychange',()=>setActive(hostActive));
-window.addEventListener('pagehide',()=>{cancelBenchmark();setActive(false);for(const session of sessions.values())session.stop();});
+window.addEventListener('pagehide',()=>{cancelBenchmark('navigation');setActive(false);for(const session of sessions.values())session.stop();});
 let bootAttempts=0, bootBusy=false;
 window.homecamStart=async()=>{
     if(window.homecamReady||bootBusy||bootAttempts>=3)return;

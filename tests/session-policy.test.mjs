@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -238,4 +238,13 @@ test('CPU and thermal deltas use fixed bounded metrics',()=>{
     assert.deepEqual(energyDelta({hostCpuMs:100,thermal:1},{hostCpuMs:400,thermal:2}),{cpu:300,before:1,after:2});
     assert.deepEqual(energyDelta({hostCpuMs:400,thermal:9},{hostCpuMs:100,thermal:'1'}),{cpu:-1,before:-1,after:-1});
     assert.deepEqual(energyDelta(null,null),{cpu:-1,before:-1,after:-1});
+});
+
+test('handoff requires fresh exact decoded dimensions and actual frame callbacks',()=>{
+    assert.equal(handoffFrameReady('sd',640,360,100,false,true),true);
+    assert.equal(handoffFrameReady('high',2304,1296,1000,false,true),true);
+    for(const args of [['sd',640,360,1001,false,true],['high',640,360,100,false,true],['sd',640,360,-1,false,true],['sd',640,360,100,true,true],['sd',640,360,100,false,false]])assert.equal(handoffFrameReady(...args),false);
+});
+test('benchmark cancellation reason is bounded',()=>{
+    assert.equal(benchmarkCancelReason('deadline'),'deadline');assert.equal(benchmarkCancelReason('background'),'background');assert.equal(benchmarkCancelReason('privateToken'),'unknown');
 });

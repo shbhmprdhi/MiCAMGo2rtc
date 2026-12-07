@@ -1,3 +1,3 @@
-• Trial cold manual Native switching after bounded local producer idle verification instead of retaining a warm producer. Normal WebView remains default; no extra overlap or cloud action.
-• Experimental native audio on the same private media consumer: supported AAC/Opus/G.711 mux path, starts muted, explicit Unmute/Mute; no second camera connection or talkback. Video-only benchmarks unchanged.
-• Full benchmark adds host process CPU time and device thermal status for standalone WebView/native 2K, with optional 20-second matched samples (normal 4s; overlap remains 4s). These are partial metrics, not battery power, renderer CPU or total memory. CI and physical validation pending.
+• Keep the screen awake only during an explicit foreground benchmark, with a four-minute safety deadline, release on completion/cancellation/pause or bridge closure, and fixed cancellation reasons in the report.
+• Extend successful MSE overlap tests with bounded SD→2K and 2K→SD transition evidence: verify fresh expected decoded frames, close the old consumer, confirm local idle and check surviving frame progress. One extra SD admission per successful camera, no retries or normal-playback overlap activation.
+• Preserve native audio experiment, cold switch, existing credential/security policy and normal player. Physical screen-awake and handoff verification pending.

@@ -106,6 +106,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         updater.paused()
+        bridge?.paused()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
         nativeBenchmark?.close()
         super.onPause()
