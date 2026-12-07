@@ -217,6 +217,11 @@ final class Diagnostics {
     private static final String AUDIO = "(aac|flac|opus|pcma|pcmu|none|unknown)";
     static boolean isVerbose() { return verbose; }
     static void frontend(String event) {
+        if(event.startsWith("Media element error")) {
+            if(event.matches("Media element error (active|disposed) (aborted|network|decode|unsupported|unknown)") &&
+                (verbose || event.startsWith("Media element error active "))) add(event);
+            return;
+        }
         if(event.startsWith("Camera order")) {
             if(event.matches("Camera order(?: C(?:0|[1-9][0-9]{0,3})){0,16}")) session(event,false);
             return;

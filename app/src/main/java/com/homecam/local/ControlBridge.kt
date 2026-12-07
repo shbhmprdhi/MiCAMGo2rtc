@@ -36,6 +36,9 @@ internal class ControlBridge(
     private val localWorker = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8))
     private val cloudWorker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(1))
     @Volatile private var closed = false
+    private var benchmarkArmed = false
+    private var completionTone: android.media.ToneGenerator? = null
+    private var lastChimeAt = -2_000L
 
     fun install(): Boolean {
         if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return false
@@ -135,6 +138,15 @@ internal class ControlBridge(
                 "event" -> {
                     val event = obj.optString("event").take(200)
                     Diagnostics.frontendForRun(diagnosticGeneration,event)
+                    when (event) {
+                        "Benchmark begin" -> benchmarkArmed = foreground() && view.isShown
+                        "Benchmark complete" -> {
+                            val armed = benchmarkArmed
+                            benchmarkArmed = false
+                            if (armed && foreground() && view.isShown && view.hasWindowFocus()) playBenchmarkChime()
+                        }
+                        "Benchmark cancelled", "Benchmark unavailable" -> benchmarkArmed = false
+                    }
                     if (event.matches(Regex("Camera first frame [0-9]{1,8} ms"))) firstFrame()
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
@@ -233,8 +245,36 @@ internal class ControlBridge(
         } catch (_: IllegalStateException) { /* Document was replaced. */ }
     }
 
+    // One short, best-effort notification-stream tone, only for a completed
+    // foreground benchmark. Honor silent/vibrate and zero notification volume.
+    private fun playBenchmarkChime() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (closed || completionTone != null || now - lastChimeAt < 2_000L) return
+        try {
+            val audio = view.context.getSystemService(android.media.AudioManager::class.java) ?: return
+            if (audio.ringerMode != android.media.AudioManager.RINGER_MODE_NORMAL ||
+                audio.getStreamVolume(android.media.AudioManager.STREAM_NOTIFICATION) == 0) return
+            val tone = android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 65)
+            completionTone = tone
+            lastChimeAt = now
+            if (!tone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 220)) {
+                releaseCompletionTone()
+                return
+            }
+            main.postDelayed({ if (completionTone === tone) releaseCompletionTone() }, 400L)
+        } catch (_: RuntimeException) { releaseCompletionTone() }
+    }
+
+    private fun releaseCompletionTone() {
+        val tone = completionTone
+        completionTone = null
+        try { tone?.release() } catch (_: RuntimeException) { /* Optional notification. */ }
+    }
+
     fun close() {
         closed = true
+        benchmarkArmed = false
+        releaseCompletionTone()
         localWorker.shutdownNow()
         cloudWorker.shutdownNow()
         main.removeCallbacksAndMessages(null)

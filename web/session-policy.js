@@ -186,3 +186,8 @@ export function diagnosticSlot(card){
     const n=card?.diagnosticSlot;
     return Number.isInteger(n)&&n>=1&&n<=9999?n:0;
 }
+
+// Only standard numeric MediaError codes; no browser message or URL escapes.
+export function mediaErrorCategory(code){
+    switch(code){case 1:return 'aborted';case 2:return 'network';case 3:return 'decode';case 4:return 'unsupported';default:return 'unknown';}
+}

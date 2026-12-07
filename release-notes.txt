@@ -1,4 +1,4 @@
-• Measure own embedded-engine PSS/RSS alongside existing host PSS and allocated Go heap; renderer memory remains unavailable.
-• Report sanitized WebView error category, bundled asset and line number; discard obsolete WebView callbacks.
-• Explicit benchmark checks registered aliases before tests and after consumer shutdown, stopping further benchmark dials on busy/retained/unknown cleanup. Local idle is not proof of remote camera closure.
-• Preserve normal streaming, credentials, signing and Alpha34 security dependencies. Seamless switching remains inactive; physical validation pending.
+• Play one brief completion chime after a finished foreground benchmark; honor silent/vibrate and notification volume, no chime on cancellation or unavailable cleanup.
+• Record fixed browser MediaError categories and whether the player was active or disposed; avoid raw VideoRTC error objects without changing reconnect behavior.
+• Record anonymous MISS media-stop write and local connection-close outcomes/timing plus media-reader exit. No new camera commands or shutdown changes; remote camera release is not proven.
+• Preserve Alpha35 memory/cleanup diagnostics, Alpha34 security fixes, credential policy and signing. Physical validation pending; seamless switching remains inactive.

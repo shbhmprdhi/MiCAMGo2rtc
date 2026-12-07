@@ -18,6 +18,10 @@ public class DiagnosticsTest {
         Diagnostics.frontend("Upstream cs2+tcp private bytes 1234");
         Diagnostics.frontend("Upstream cs2+tcp 192.168.1.4 bytes 1234");
         if(!Diagnostics.snapshot().contains("session credential request started") || !Diagnostics.snapshot().contains("private bytes 1234") || Diagnostics.snapshot().contains("192.168.1.4")) throw new AssertionError("Verbose allowlist");
+        Diagnostics.frontend("Media element error disposed aborted");
+        Diagnostics.frontend("Media element error active decode");
+        Diagnostics.frontend("Media element error active network privateToken");
+        if(!Diagnostics.snapshot().contains("Media element error disposed aborted")||!Diagnostics.snapshot().contains("Media element error active decode")||Diagnostics.snapshot().contains("privateToken"))throw new AssertionError("Media element allowlist");
         Diagnostics.frontend("Playback C1 home start sd mse");
         Diagnostics.frontend("Playback C2 full first 3 mse 2304x1296 3617 ms");
         Diagnostics.frontend("Playback C1 home sample sd mse 640x360 video h265 audio none fps 15 frames 150 dropped 0 buffered 300 ms");

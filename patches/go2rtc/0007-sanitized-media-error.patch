@@ -1,0 +1,31 @@
+diff --git a/www/video-rtc.js b/www/video-rtc.js
+--- a/www/video-rtc.js
++++ b/www/video-rtc.js
+@@ -251,20 +251,12 @@
+         this.video.addEventListener('error', ev => {
+             const err = this.video.error;
+-            // https://developer.mozilla.org/en-US/docs/Web/API/MediaError/code
+-            const MEDIA_ERRORS = {
+-                1: 'MEDIA_ERR_ABORTED',
+-                2: 'MEDIA_ERR_NETWORK',
+-                3: 'MEDIA_ERR_DECODE',
+-                4: 'MEDIA_ERR_SRC_NOT_SUPPORTED'
+-            };
+-            console.error('[VideoRTC] Video error:', {
+-                error: err ? MEDIA_ERRORS[err.code] : 'unknown',
+-                message: err ? err.message : 'unknown',
+-                codecs: this.mseCodecs || 'not set',
+-                readyState: this.video.readyState,
+-                networkState: this.video.networkState,
+-                currentTime: this.video.currentTime
+-            });
++            // HomeCam consumes a fixed numeric code; never log the browser's
++            // raw MediaError.message, codec object, URL or connection details.
++            if (typeof this.homecamMediaError === 'function') {
++                this.homecamMediaError(err?.code);
++            } else {
++                console.error('[VideoRTC] Video error');
++            }
+             if (this.ws) this.ws.close(); // run reconnect for broken MSE stream
+         });
+ 
