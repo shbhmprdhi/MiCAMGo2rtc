@@ -179,7 +179,12 @@ final class Diagnostics {
             return;
         }
         if (line.startsWith("homecam_miss_")) {
-            if (verbose && (line.matches("homecam_miss_timing [0-9]{1,10} connect [0-9]{1,8} media [0-9]{1,8} probe [0-9]{1,8} ms") ||
+            if (line.matches("homecam_miss_stop [0-9]{1,10} media (ok|error) [0-9]{1,8} close (ok|error) [0-9]{1,8} ms")) {
+                if (verbose || line.contains(" error ")) add("Engine " + line.substring("homecam_miss_".length()));
+                return;
+            }
+            if (verbose && (line.matches("homecam_miss_exit [0-9]{1,10} [0-9]{1,12} ms") ||
+                line.matches("homecam_miss_timing [0-9]{1,10} connect [0-9]{1,8} media [0-9]{1,8} probe [0-9]{1,8} ms") ||
                 line.matches("homecam_miss_first [0-9]{1,10} (packet|video|keyframe) [0-9]{1,8} ms") ||
                 line.matches("homecam_miss_replay [0-9]{1,10} (hit|miss) [0-9]{1,3} packets")))
                 add("Engine " + line.substring("homecam_miss_".length()));

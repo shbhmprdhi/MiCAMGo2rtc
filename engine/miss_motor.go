@@ -6,6 +6,7 @@ import (
     "fmt"
     "net"
     "regexp"
+    "time"
 )
 
 // Experimental standard MISS single-step motor control. Reuse the existing
@@ -45,4 +46,22 @@ func homeCamProtocolFields(protocol,remote,model string)(string,string,string){
 func(p *Producer) HomeCamProtocolInfo()(string,string,string){
     if p.client==nil{return "other","unknown","unknown"}
     return homeCamProtocolFields(p.Protocol,p.RemoteAddr,p.client.model)
+}
+
+// Preserve upstream shutdown order and return value. StopMedia's write result
+// is not a remote acknowledgement. Connection.Stop's result is local only.
+func homeCamStopOutcome(err error) string {
+    if err!=nil{return "error"}
+    return "ok"
+}
+func homeCamObservedStop(id uint32, stopMedia, stopConnection func()error) error {
+    began:=time.Now()
+    mediaErr:=stopMedia()
+    mediaElapsed:=time.Since(began).Milliseconds()
+    closeErr:=stopConnection()
+    fmt.Printf("homecam_miss_stop %d media %s %d close %s %d ms\n",id,homeCamStopOutcome(mediaErr),mediaElapsed,homeCamStopOutcome(closeErr),time.Since(began).Milliseconds())
+    return closeErr
+}
+func(p *Producer) homeCamReaderExited(began time.Time){
+    fmt.Printf("homecam_miss_exit %d %d ms\n",p.homecamID,time.Since(began).Milliseconds())
 }

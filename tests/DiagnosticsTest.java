@@ -37,6 +37,10 @@ public class DiagnosticsTest {
         Diagnostics.engine("homecam_miss_timing 15 connect 300 media 20 probe 800 ms");
         Diagnostics.engine("homecam_miss_first 15 keyframe 1200 ms");
         Diagnostics.engine("homecam_miss_first 15 packet 100 ms secret");
+        Diagnostics.engine("homecam_miss_stop 15 media ok 4 close error 8 ms");
+        Diagnostics.engine("homecam_miss_exit 15 1234 ms");
+        Diagnostics.engine("homecam_miss_stop 15 media ok 4 close error 8 ms privateToken");
+        if(!Diagnostics.snapshot().contains("Engine stop 15 media ok 4 close error 8 ms")||!Diagnostics.snapshot().contains("Engine exit 15 1234 ms")||Diagnostics.snapshot().contains("privateToken"))throw new AssertionError("Producer stop allowlist");
         if(!Diagnostics.snapshot().contains("Engine first 15 keyframe 1200 ms")||Diagnostics.snapshot().contains("ms secret"))throw new AssertionError("Engine timing allowlist");
         Diagnostics.engine("homecam_session 1-2d accepted");
         Diagnostics.engine("homecam_session 1-2d accepted privateToken");

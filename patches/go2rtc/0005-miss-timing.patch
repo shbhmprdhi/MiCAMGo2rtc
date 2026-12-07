@@ -353,6 +353,7 @@ diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 +const timestamp40ms = 48000 * 0.040
 +
 +func (p *Producer) Start() error {
++	defer p.homeCamReaderExited(time.Now())
 +	var audioTS uint32
 +	var firstPacket, firstVideo, firstKey bool
 +	var replay []*Packet
@@ -436,8 +437,7 @@ diff --git a/pkg/xiaomi/miss/producer.go b/pkg/xiaomi/miss/producer.go
 +}
 +
 +func (p *Producer) Stop() error {
-+	_ = p.client.StopMedia()
-+	return p.Connection.Stop()
++	return homeCamObservedStop(p.homecamID, p.client.StopMedia, p.Connection.Stop)
 +}
 +
 +// TimeToRTP convert time in milliseconds to RTP time
