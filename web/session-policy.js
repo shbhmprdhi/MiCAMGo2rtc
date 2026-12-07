@@ -297,3 +297,24 @@ export function bufferedAheadMs(ranges,time){
     try{for(let i=0;i<ranges.length;i++)if(time>=ranges.start(i)&&time<=ranges.end(i))return Math.min(99999999,Math.max(0,Math.round((ranges.end(i)-time)*1000)));}catch{}
     return -1;
 }
+
+
+// Observe only the initial dashboard cohort, at most two diagnostic messages.
+export class StartupFrames {
+    constructor(){this.pending=new Set();this.total=0;this.ready=0;this.active=false;this.begun=false;}
+    begin(sessions){
+        if(this.begun)return;
+        this.begun=true;
+        this.pending=new Set(sessions);
+        this.total=this.pending.size;
+        this.active=this.total>0&&this.total<=16;
+        if(!this.active)this.pending.clear();
+    }
+    observe(session){
+        if(!this.active||!this.pending.delete(session))return null;
+        this.ready++;
+        if(this.ready===this.total)this.active=false;
+        return this.ready===1||this.ready===this.total?{ready:this.ready,total:this.total}:null;
+    }
+    cancel(){this.active=false;this.pending.clear();this.begun=true;}
+}

@@ -15,7 +15,8 @@ final class Diagnostics {
     static void setVerbose(boolean enabled) { verbose=enabled; add(enabled ? "Verbose diagnostics enabled" : "Verbose diagnostics disabled"); }
     private static final int SESSION_LIMIT = 1000;
     private static final ArrayDeque<String> lines = new ArrayDeque<>(), history = new ArrayDeque<>();
-    private static File recentFile, historyFile;
+    private static File recentFile, historyFile, startupFile;
+    private static final StartupHistory startupHistory = new StartupHistory();
     private static String version = "unknown";
     private static long engineGeneration;
     private static final String ENGINE_RUN = "Engine diagnostic generation started";
@@ -29,7 +30,7 @@ final class Diagnostics {
     static synchronized long currentEngineGeneration(){return engineGeneration;}
     static synchronized void frontendForRun(long generation,String event){if(generation==engineGeneration)frontend(event);}
     static synchronized void addForRun(long generation,String event){if(generation==engineGeneration)add(event);}
-    private static boolean scheduled, dirtyRecent, dirtyHistory, storageError;
+    private static boolean scheduled, dirtyRecent, dirtyHistory, dirtyStartup, storageError;
     private static final ScheduledExecutorService writer = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "diagnostic-store"); t.setDaemon(true); return t;
     });
@@ -38,10 +39,18 @@ final class Diagnostics {
         version = appVersion.matches("[0-9A-Za-z.-]{1,48}") ? appVersion : "unknown";
         recentFile = new File(directory, "diagnostics-recent.v1");
         historyFile = new File(directory, "diagnostics-sessions.v1");
+        startupFile = new File(directory, "diagnostics-startup.v1");
+        try { for (String row : DiagnosticStore.read(startupFile, 11)) startupHistory.accept(row); }
+        catch (Exception e) { storageError = true; }
         try { lines.addAll(DiagnosticStore.read(recentFile, LIMIT)); } catch (Exception e) { storageError = true; }
         try { history.addAll(DiagnosticStore.read(historyFile, SESSION_LIMIT)); } catch (Exception e) { storageError = true; }
         while (lines.size() > LIMIT) lines.removeFirst();
         while (history.size() > SESSION_LIMIT) history.removeFirst();
+    }
+    static synchronized void startup(StartupHistory.Sample sample) {
+        startupHistory.accept(sample.encode());
+        dirtyStartup = true;
+        schedule();
     }
     static synchronized void add(String event) {
         DiagnosticStore.append(lines, Instant.now() + " [" + version + "] " + event, LIMIT);
@@ -60,21 +69,23 @@ final class Diagnostics {
         writer.schedule(Diagnostics::save, 250, TimeUnit.MILLISECONDS);
     }
     private static void save() {
-        ArrayList<String> recent, sessions;
-        File rf, hf;
+        ArrayList<String> recent, sessions, starts;
+        File rf, hf, sf;
         synchronized (Diagnostics.class) {
-            rf = recentFile; hf = historyFile;
+            rf = recentFile; hf = historyFile; sf = startupFile;
             recent = dirtyRecent ? new ArrayList<>(lines) : null;
             sessions = dirtyHistory ? new ArrayList<>(history) : null;
-            dirtyRecent = dirtyHistory = false;
+            starts = dirtyStartup ? startupHistory.snapshot() : null;
+            dirtyRecent = dirtyHistory = dirtyStartup = false;
         }
         boolean failed = false;
         try { if (recent != null) DiagnosticStore.write(rf, recent); } catch (Exception e) { failed = true; }
         try { if (sessions != null) DiagnosticStore.write(hf, sessions); } catch (Exception e) { failed = true; }
+        try { if (starts != null) DiagnosticStore.write(sf, starts); } catch (Exception e) { failed = true; }
         synchronized (Diagnostics.class) {
             if (failed) storageError = true;
             scheduled = false;
-            if (dirtyRecent || dirtyHistory) schedule();
+            if (dirtyRecent || dirtyHistory || dirtyStartup) schedule();
         }
     }
     static synchronized void nativeSample(long generation,int camera,String profile,String reason,String hardware,int width,int height,long elapsed,long first,int rendered,int dropped) {
@@ -103,7 +114,8 @@ final class Diagnostics {
     static synchronized String sessionSnapshot() { return String.join("\n", history); }
     // One compact report; preserve the bounded historical stores, but never dump them.
     static synchronized String report() {
-        StringBuilder out = new StringBuilder("Latest benchmark (may predate current engine run; local only; -1 = unavailable)\n");
+        StringBuilder out = new StringBuilder(startupHistory.report(version));
+        out.append("\nLatest benchmark (may predate current engine run; local only; -1 = unavailable)\n");
         ArrayList<String> bench = new ArrayList<>(), nativeSamples = new ArrayList<>();
         java.util.LinkedHashMap<String,Integer> sessionCounts = new java.util.LinkedHashMap<>();
         java.util.LinkedHashMap<String,String> latest = new java.util.LinkedHashMap<>();
@@ -168,7 +180,9 @@ final class Diagnostics {
     }
     static synchronized boolean storageFailed() { return storageError; }
     static synchronized void clear() { lines.clear(); dirtyRecent = true; schedule(); }
-    static synchronized void clearSessions() { history.clear(); dirtyHistory = true; schedule(); }
+    static synchronized void clearSessions() {
+        history.clear(); startupHistory.clear(); dirtyHistory = dirtyStartup = true; schedule();
+    }
     static String classify(String text) {
         String s = text == null ? "" : text.toLowerCase(Locale.ROOT);
         if (s.contains("no such host") || s.contains("name resolution") || s.contains("err_name_not_resolved") || s.contains("dns lookup")) return "DNS resolution failure";

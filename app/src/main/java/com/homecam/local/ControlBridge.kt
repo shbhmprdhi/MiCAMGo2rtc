@@ -26,8 +26,9 @@ internal class ControlBridge(
     private val hints: (JSONObject) -> JSONObject,
     private val hintSnapshot: () -> JSONObject,
     private val foreground: () -> Boolean,
-    private val dashboardReady: () -> Unit,
+    private val dashboardReady: (Int) -> Unit,
     private val firstFrame: () -> Unit,
+    private val startupFrames: (Int, Int) -> Unit,
     private val stopNativeBenchmark: () -> Unit,
     private val nativeVideo: (String, Int, Boolean, Long, (String) -> Unit) -> Boolean
 ) {
@@ -152,8 +153,18 @@ internal class ControlBridge(
                     }
                 }
                 "dashboard-ready" -> {
-                    dashboardReady()
+                    val count = (obj.opt("cameraCount") as? Int)?.takeIf { it in 0..16 } ?: -1
+                    dashboardReady(count)
                     send(reply, id, EngineControl.Reply(200, "", null))
+                }
+                "startup-frames" -> {
+                    val ready = obj.opt("ready") as? Int
+                    val total = obj.opt("total") as? Int
+                    val valid = ready != null && total != null && total in 1..16 &&
+                        ready in 1..total && (ready == 1 || ready == total)
+                    if (valid && diagnosticGeneration == Diagnostics.currentEngineGeneration() && foreground())
+                        startupFrames(checkNotNull(ready), checkNotNull(total))
+                    send(reply, id, EngineControl.Reply(if (valid) 200 else 400, "", null))
                 }
                 "playback-hint" -> {
                     val result = try { EngineControl.Reply(200, hints(obj).toString(), null) } catch (_: Exception) { EngineControl.Reply(400, "Invalid hint", null) }

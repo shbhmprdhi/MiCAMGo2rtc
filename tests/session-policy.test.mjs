@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate,selectedRetentionMs,peerRetentionMs,retentionAllowed,retentionRemaining,MsePendingQueue,mseTrimPoint,stableLiveRate,bufferedAheadMs}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate,selectedRetentionMs,peerRetentionMs,retentionAllowed,retentionRemaining,MsePendingQueue,mseTrimPoint,stableLiveRate,bufferedAheadMs,StartupFrames}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -302,4 +302,21 @@ test('MSE history removal batches half-second increments; rate smoothing preserv
     const ranges={length:2,start:i=>[0,5][i],end:i=>[2,7][i]};
     assert.equal(bufferedAheadMs(ranges,6.5),500);assert.equal(bufferedAheadMs(ranges,3),-1);
     assert.equal(bufferedAheadMs(null,1),-1);
+});
+
+
+test('startup cohort counts unique initial camera objects only, at most first and all',()=>{
+  const a={},b={},c={},d={},p=new StartupFrames();p.begin([a,b,c]);
+  assert.equal(p.observe(d),null);
+  assert.deepEqual(p.observe(a),{ready:1,total:3});
+  assert.equal(p.observe(a),null);assert.equal(p.observe(b),null);
+  assert.deepEqual(p.observe(c),{ready:3,total:3});
+  assert.equal(p.observe(c),null);p.begin([d]);assert.equal(p.observe(d),null);
+});
+test('startup cohort cancellation and single/empty registry are bounded',()=>{
+  const a={},b={},p=new StartupFrames();p.begin([a,b]);p.cancel();
+  assert.equal(p.observe(a),null);p.begin([a]);assert.equal(p.observe(a),null);
+  const one=new StartupFrames();one.begin([a]);assert.deepEqual(one.observe(a),{ready:1,total:1});
+  const empty=new StartupFrames();empty.begin([]);assert.equal(empty.observe(a),null);
+  const cancelled=new StartupFrames();cancelled.cancel();cancelled.begin([a]);assert.equal(cancelled.observe(a),null);
 });

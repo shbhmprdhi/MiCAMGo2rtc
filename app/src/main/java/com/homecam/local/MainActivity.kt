@@ -36,6 +36,7 @@ class MainActivity : ComponentActivity() {
                 if (root != state.root || web == null) {
                     releaseWeb()
                     root = state.root
+                    beginStartup(state.timing)
                     showWeb(EngineControl(state.socket, state.base), state.mediaTicket, state.socket, state.base)
                 }
             }
@@ -63,7 +64,14 @@ class MainActivity : ComponentActivity() {
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
     private var closed = false
     private val activityStart = SystemClock.elapsedRealtime()
+    private val activityUtc = java.time.Instant.now().toString()
     private var firstDrawLogged = false
+    private var firstDrawMs = -1L
+    private var webInitStart = -1L
+    private var webInitEnd = -1L
+    private var startupAllowed = true
+    private var startupSample: StartupHistory.Sample? = null
+    private var startupEngine: EngineService.StartupTiming? = null
     private lateinit var updater: AppUpdater
     private var updateCheckScheduled = false
     private var dashboardView: WebView? = null
@@ -118,6 +126,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         resumed = false
+        finishStartup()
         updater.paused()
         bridge?.paused()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
@@ -181,6 +190,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releaseWeb() {
+        if (web != null) finishStartup()
         nativeBenchmark?.close()
         setPlaybackFullscreen(false)
         bridge?.close()
@@ -250,7 +260,8 @@ class MainActivity : ComponentActivity() {
                 override fun onDraw() {
                     if (!firstDrawLogged) {
                         firstDrawLogged = true
-                        Log.i("HomeCam", "Native shell first draw " + (SystemClock.elapsedRealtime() - activityStart) + " ms")
+                        firstDrawMs = SystemClock.elapsedRealtime() - activityStart
+                        Log.i("HomeCam", "Native shell first draw " + firstDrawMs + " ms")
                     }
                     layout.post {
                             if (layout.viewTreeObserver.isAlive) layout.viewTreeObserver.removeOnDrawListener(this)
@@ -268,6 +279,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun newWebView(): WebView {
+        val began = SystemClock.elapsedRealtime()
         WebView.setWebContentsDebuggingEnabled(false)
         val player = WebView(this)
         try {
@@ -282,6 +294,8 @@ class MainActivity : ComponentActivity() {
                 saveFormData = false
                 cacheMode = WebSettings.LOAD_NO_CACHE
             }
+            webInitStart = began
+            webInitEnd = SystemClock.elapsedRealtime()
             return player
         } catch (e: RuntimeException) {
             player.destroy()
@@ -294,14 +308,26 @@ class MainActivity : ComponentActivity() {
         val warmed = preparedWeb
         preparedWeb = null
         val player = try { warmed ?: newWebView() } catch (_: RuntimeException) {
+            finishStartup()
             loading("Update Android System WebView to use secure local control.")
             return
         }
         web = player
+        startupSample?.let { sample ->
+            sample.warmed = warmed != null
+            sample.webMs = webInitEnd - webInitStart
+            val timing = startupEngine
+            if (timing != null && sample.kind != "existing-engine") {
+                sample.overlapMs = (minOf(webInitEnd, timing.readyAt) - maxOf(webInitStart, timing.startAt)).coerceAtLeast(0L)
+            }
+            saveStartup()
+        }
         player.setBackgroundColor(getColor(R.color.app_background))
         val pageRoot = checkNotNull(root)
         val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
-            playbackHints::snapshot, { resumed }, { onDashboardReady(player) }, { onFirstCameraFrame(player) }, { nativeBenchmark?.cancelAutomated() }) { source, camera, automated, sampleMs, done ->
+            playbackHints::snapshot, { resumed }, { count -> onDashboardReady(player, count) },
+            { onFirstCameraFrame(player) }, { ready, total -> onStartupFrames(player, ready, total) },
+            { nativeBenchmark?.cancelAutomated() }) { source, camera, automated, sampleMs, done ->
             if (!resumed || web !== player || full != null || nativeBenchmark != null || !NativeVideoTest.validSource(source) ||
                 (automated && priorOrientation != null) || (!automated && priorOrientation == null)) false
             else {
@@ -406,7 +432,63 @@ class MainActivity : ComponentActivity() {
         player.loadUrl(checkNotNull(root) + "homecam.html")
     }
 
-    private fun onDashboardReady(view: WebView) {
+    private fun beginStartup(timing: EngineService.StartupTiming) {
+        if (!startupAllowed || startupSample != null) return
+        val kind = if (timing.startAt < activityStart) "existing-engine"
+            else if (timing.retry) "retry" else "fresh-engine"
+        val sample = StartupHistory.Sample(BuildConfig.VERSION_NAME, activityUtc, kind)
+        startupEngine = timing
+        if (kind != "existing-engine") {
+            sample.vaultReadMs = timing.vaultReadMs
+            sample.vaultPrepareMs = timing.vaultPrepareMs
+            sample.spawnMs = timing.spawnMs
+            sample.vaultConnectMs = timing.vaultConnectMs
+            sample.launchMs = timing.launchMs
+            sample.readinessMs = timing.readinessMs
+        }
+        startupSample = sample
+        saveStartup()
+    }
+
+    private fun saveStartup() {
+        startupSample?.let {
+            it.shellMs = firstDrawMs
+            Diagnostics.startup(it)
+        }
+    }
+
+    private fun finishStartup() {
+        startupAllowed = false
+        startupSample?.let {
+            if (it.status == "pending") {
+                it.status = "incomplete"
+                saveStartup()
+            }
+        }
+        startupSample = null
+        startupEngine = null
+    }
+
+    private fun onStartupFrames(view: WebView, ready: Int, total: Int) {
+        val sample = startupSample ?: return
+        if (closed || !resumed || view !== web || dashboardView !== view ||
+            sample.status != "pending" || total != sample.expected ||
+            total !in 1..16 || ready !in 1..total || (ready != 1 && ready != total)) return
+        val elapsed = SystemClock.elapsedRealtime() - activityStart
+        if (sample.dashboardMs < 0 || elapsed - sample.dashboardMs > 30_000L) {
+            finishStartup()
+            return
+        }
+        if (ready == 1 && sample.firstMs < 0) sample.firstMs = elapsed
+        if (ready == total) {
+            sample.allMs = elapsed
+            sample.status = "complete"
+        }
+        saveStartup()
+        if (sample.status == "complete") finishStartup()
+    }
+
+    private fun onDashboardReady(view: WebView, count: Int) {
         if (closed || view !== web || dashboardView === view || !allowed(Uri.parse(view.url ?: ""))) return
         dashboardView = view
         Diagnostics.add("Web interface ready")
@@ -414,6 +496,14 @@ class MainActivity : ComponentActivity() {
         val message = "Camera dashboard ready " + (SystemClock.elapsedRealtime() - activityStart) + " ms"
         Log.i("HomeCam", message)
         Diagnostics.add(message)
+        startupSample?.let { sample ->
+            sample.dashboardMs = SystemClock.elapsedRealtime() - activityStart
+            sample.expected = count
+            if (count == 0) sample.status = "empty"
+            saveStartup()
+            if (count == 0) finishStartup()
+            else view.postDelayed({ if (view === web) finishStartup() }, 30_000L)
+        }
         // Empty registry/offline cameras must not suppress update checks forever.
         view.postDelayed({ scheduleUpdate(view) }, 15_000)
     }
@@ -530,8 +620,8 @@ class MainActivity : ComponentActivity() {
             }
             .setNeutralButton("Clear") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Clear diagnostic history?")
-                    .setMessage("Clears saved benchmark and diagnostic events only, not camera credentials or settings.")
-                    .setPositiveButton("Clear") { _, _ -> Diagnostics.clearSessions(); Diagnostics.clear() }
+                    .setMessage("Clears saved startup, benchmark and diagnostic events only, not camera credentials or settings.")
+                    .setPositiveButton("Clear") { _, _ -> finishStartup(); Diagnostics.clearSessions(); Diagnostics.clear() }
                     .setNegativeButton("Cancel", null).show()
             }
             .setNegativeButton("Close", null).show()
@@ -550,6 +640,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         closed = true
         updater.close()
+        finishStartup()
         discardPreparedWeb()
         releaseWeb()
         if (isFinishing) stopService(android.content.Intent(this, EngineService::class.java))

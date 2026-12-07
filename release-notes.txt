@@ -1,2 +1,2 @@
-• Prepare the WebView while the camera engine starts, with faster bounded local readiness polling.
-• Preserve private control checks, live playback, diagnostics and signed in-place updates; static startup probes remain in CI debug validation.
+• Preserve startup phase timings and the last ten fresh-engine Activity starts in the local performance report.
+• Record first and all initial camera frames separately, with median/max and no camera identities. Playback, security and signed updates unchanged.

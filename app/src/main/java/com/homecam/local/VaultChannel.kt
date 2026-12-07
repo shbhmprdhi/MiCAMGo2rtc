@@ -12,8 +12,13 @@ import java.io.IOException
 internal class VaultChannel(private val vault: CredentialVault, private val legacy: File) {
     companion object { private const val MAX = 1024 * 1024 }
 
+    var initialReadMs = -1L
+        private set
+
     fun initial(): ByteArray {
+        val started = SystemClock.elapsedRealtime()
         val stored = vault.read()
+        if (stored != null) initialReadMs = SystemClock.elapsedRealtime() - started
         if (stored != null) {
             // Handles interruption between committing ciphertext and removing legacy YAML.
             removeLegacy()

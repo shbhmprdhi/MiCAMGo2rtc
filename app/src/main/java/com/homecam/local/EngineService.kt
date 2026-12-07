@@ -31,10 +31,17 @@ class EngineService : Service() {
     sealed interface State {
         data object Stopped : State
         data object Starting : State
-        class Ready(val root: String, val socket: String, val base: String, val mediaTicket: String) : State
+        class Ready(val root: String, val socket: String, val base: String, val mediaTicket: String,
+                    val timing: StartupTiming) : State
         data class Retrying(val attempt: Int) : State
         data object Failed : State
     }
+
+    // Monotonic clock only; never contains endpoint, credentials or camera identity.
+    data class StartupTiming(val startAt: Long, val readyAt: Long, val retry: Boolean,
+                             val vaultReadMs: Long, val vaultPrepareMs: Long,
+                             val spawnMs: Long, val vaultConnectMs: Long,
+                             val launchMs: Long, val readinessMs: Long)
 
     companion object {
         private const val CHANNEL = "camera_engine"
@@ -130,15 +137,19 @@ class EngineService : Service() {
             var readyAt = 0L
             try {
                 val started = SystemClock.elapsedRealtime()
-                val (child, endpoint, socket, base, mediaTicket) = launch()
+                val launch = launch()
+                val (child, endpoint, socket, base, mediaTicket) = launch
                 val launched = SystemClock.elapsedRealtime()
                 awaitReady(child, endpoint, socket, base)
-                Diagnostics.add("Engine launch " + (launched - started) + " ms; readiness " + (SystemClock.elapsedRealtime() - launched) + " ms")
+                val checked = SystemClock.elapsedRealtime()
+                Diagnostics.add("Engine launch " + (launched - started) + " ms; readiness " + (checked - launched) + " ms")
                 if (!active) break
-                readyAt = SystemClock.elapsedRealtime()
+                readyAt = checked
                 Diagnostics.add("Local API ready")
                 Log.i("HomeCam", "Engine supervisor ready")
-                emit(State.Ready(endpoint, socket, base, mediaTicket), "Local camera engine running")
+                val timing = StartupTiming(started, checked, failures > 0, launch.vaultReadMs,
+                    launch.vaultPrepareMs, launch.spawnMs, launch.vaultConnectMs, launched - started, checked - launched)
+                emit(State.Ready(endpoint, socket, base, mediaTicket, timing), "Local camera engine running")
                 // Detect child exits even when no Activity is attached.
                 while (active && !child.waitFor(1, TimeUnit.SECONDS)) { /* interruptible */ }
                 if (active) throw IOException("Engine process exited")
@@ -179,14 +190,18 @@ class EngineService : Service() {
         }
     }
 
-    private data class Launch(val child: Process, val endpoint: String, val socket: String, val base: String, val mediaTicket: String)
+    private data class Launch(val child: Process, val endpoint: String, val socket: String, val base: String,
+                              val mediaTicket: String, val vaultReadMs: Long, val vaultPrepareMs: Long,
+                              val spawnMs: Long, val vaultConnectMs: Long)
 
     private fun launch(): Launch {
         val dir = File(noBackupFilesDir, "engine")
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Private directory unavailable")
         val config = File(dir, "go2rtc.yaml")
+        val vaultStarted = SystemClock.elapsedRealtime()
         val channel = VaultChannel(CredentialVault(this), config)
         val initial = channel.initial()
+        val vaultPrepareMs = SystemClock.elapsedRealtime() - vaultStarted
         Diagnostics.add("Encrypted configuration prepared")
         val (port, rtcPort) = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { http ->
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { rtc ->
@@ -214,10 +229,12 @@ class EngineService : Service() {
         builder.environment()["HOMECAM_MEDIA_TICKET"] = mediaTicket
         builder.environment()["HOME"] = dir.absolutePath
         builder.environment()["TMPDIR"] = cacheDir.absolutePath
+        val spawnStarted = SystemClock.elapsedRealtime()
         val child = synchronized(processLock) {
             if (!active) throw InterruptedException()
             builder.start().also { process = it }
         }
+        val spawnMs = SystemClock.elapsedRealtime() - spawnStarted
         val diagnosticGeneration = Diagnostics.engineRunStarted()
         Diagnostics.add("Packaged go2rtc process started")
         Thread {
@@ -230,7 +247,9 @@ class EngineService : Service() {
                 Diagnostics.addForRun(diagnosticGeneration,"Engine output interrupted")
             }
         }.apply { isDaemon = true; start() }
+        val connectStarted = SystemClock.elapsedRealtime()
         val connection = try { channel.connect(vaultPath.absolutePath, initial) } finally { initial.fill(0) }
+        val vaultConnectMs = SystemClock.elapsedRealtime() - connectStarted
         vaultSocket = connection
         Thread {
             try { channel.serve(connection) }
@@ -240,7 +259,8 @@ class EngineService : Service() {
             }
         }.apply { isDaemon = true; start() }
         Log.i("HomeCam", "Encrypted configuration channel ready")
-        return Launch(child, endpoint, socket.absolutePath, base, mediaTicket)
+        return Launch(child, endpoint, socket.absolutePath, base, mediaTicket,
+            channel.initialReadMs, vaultPrepareMs, spawnMs, vaultConnectMs)
     }
 
     private fun awaitReady(child: Process, endpoint: String, socket: String, base: String) {

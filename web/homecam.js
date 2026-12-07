@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate,selectedRetentionMs,peerRetentionMs,retentionAllowed,retentionRemaining,stableLiveRate,bufferedAheadMs} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate,selectedRetentionMs,peerRetentionMs,retentionAllowed,retentionRemaining,stableLiveRate,bufferedAheadMs,StartupFrames} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -52,6 +52,12 @@ const sessionToast=status=>nativeCall("session-toast",{status}).catch(()=>{});
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 async function getPrefs(save=false){const r=await nativeCall("onboarding",save?{save:true,region:$('region').value,auto:$('auto').checked}:{});prefs=JSON.parse(r.body);verbosePlayback=prefs.verbose===true;$('verbose').checked=verbosePlayback||protocolDebug;return prefs;}
 const sessions=new Map();
+const startupFrames=new StartupFrames();
+function observeStartupFrame(session){
+    if(!active||document.hidden||page!=='home'||focused){startupFrames.cancel();return;}
+    const sample=startupFrames.observe(session);
+    if(sample)nativeCall('startup-frames',sample).catch(()=>{});
+}
 let startupHints={};
 let protocolDebug=false;
 async function getProtocolDebug(enabled){
@@ -497,7 +503,7 @@ class CameraSession {
     }
     frame(){
         const now=performance.now();this.lastFrame=now;
-        if(this.first===null){this.first=now;this.qualityProbeAt=now;event('Camera first frame '+Math.round(now-this.started)+' ms');const v=this.player.video;this.trace('first '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' '+metric(now-this.started)+' ms');this.setStatus('Live',true,'');if(protocolDebug)this.sampleProtocol();if(this.expanded)this.checkMotor();if(this.audioWanted)this.startAudio();
+        if(this.first===null){this.first=now;this.qualityProbeAt=now;event('Camera first frame '+Math.round(now-this.started)+' ms');observeStartupFrame(this);const v=this.player.video;this.trace('first '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' '+metric(now-this.started)+' ms');this.setStatus('Live',true,'');if(protocolDebug)this.sampleProtocol();if(this.expanded)this.checkMotor();if(this.audioWanted)this.startAudio();
             // Only a target-size frame can lock the plan on the frame callback;
             // fallback switches run in tick, avoiding reentrant player teardown.
             if(v.videoWidth*v.videoHeight>=this.plan.targetPixels)this.observeQuality();
@@ -876,6 +882,7 @@ class CameraSession {
         if(this.expanded){exitFullscreen();return;}
         if(!this.player||this.first===null)return;
         if(focused)exitFullscreen();
+        startupFrames.cancel();
         previousScroll=window.scrollY;focused=this;
         for(const other of sessions.values())if(other!==this){
             if($('runtimeHandoff').checked){if(!other.holdPeer())other.suspend();}
@@ -933,6 +940,7 @@ function renderCards(cards){
 let refreshing=false;
 async function refreshCards(){
     if(refreshing)return;refreshing=true;
+    startupFrames.cancel();
     try{renderCards(await(await api('homecam/cameras')).json());window.homecamReady=true;if(sessions.size)automaticRenewal();else if(!onboardingAttempted)resumeOnboarding();return true;}
     catch(e){$('connection').textContent='Unavailable';$('empty').hidden=false;$('emptyMessage').textContent=e.message;$('reload').hidden=false;return false;}
     finally{refreshing=false;}
@@ -1198,6 +1206,7 @@ async function runBenchmark(){
 }
 function releaseWarm(){return controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>null);}
 function showPage(next){
+    if(next!=='home')startupFrames.cancel();
     if(next!=='home'&&next!=='settings')return;
     if(next!=='settings')cancelBenchmark('navigation');
     // Change eligibility before exiting fullscreen so hidden feeds never restart.
@@ -1368,6 +1377,7 @@ $('login').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams(new Fo
 $('challenge').onsubmit=e=>{e.preventDefault();const data=new URLSearchParams([[challengeType,$('code').value]]);$('code').value='';auth(data);};
 function setActive(value){
     const next=!!value&&!document.hidden;
+    if(!next)startupFrames.cancel();
     if(active===next)return;active=next;if(!active)cancelBenchmark(document.hidden?'hidden':'background');syncPlaybackTicker();
     for(const session of sessions.values()){
         session.mute();session.stop('pause');session.policy.reset();
@@ -1394,7 +1404,10 @@ window.homecamStart=async()=>{
         protocolDebug=data.protocolDebug===true;$('verbose').checked=verbosePlayback||protocolDebug;
         hostActive=data.foreground===true;setActive(hostActive);
         renderCards(data.cards);window.homecamReady=true;
-        nativeCall('dashboard-ready').catch(()=>{});
+        const cameraCount=sessions.size;
+        if(active&&!document.hidden&&page==='home'&&cameraCount>0&&cameraCount<=16)
+            startupFrames.begin(sessions.values());
+        nativeCall('dashboard-ready',{cameraCount}).catch(()=>{});
         if(active&&!document.hidden){if(sessions.size)automaticRenewal();else if(!onboardingAttempted)resumeOnboarding();}
     }catch{
         $('connection').textContent='Unavailable';$('empty').hidden=false;
