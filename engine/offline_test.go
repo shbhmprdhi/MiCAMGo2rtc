@@ -2,6 +2,9 @@ package xiaomi
 
 import (
     "net/url"
+    "net"
+    "io"
+    "os"
     "errors"
     "github.com/AlexxIT/go2rtc/pkg/core"
     "github.com/AlexxIT/go2rtc/pkg/xiaomi/miss"
@@ -184,4 +187,41 @@ func TestHomeCamAutomaticTransportRecovery(t *testing.T){
     if retryLocalSession(u,time.Now().Add(time.Minute))!=204{t.Fatal("explicit retry disabled")}
     dialFailure(miss.ErrHomeCamAuthUnknown)
     if retryLocalSessionMode(u,time.Now().Add(time.Minute),true)!=409{t.Fatal("unknown auth admitted to automatic transport recovery")}
+}
+
+func TestHomeCamOfflineAuthIORecovery(t *testing.T){
+    offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()
+    defer func(){offlineMu.Lock();offlineCache=map[string]preparedCamera{};offlineMu.Unlock()}()
+    u,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=test.camera.one&subtype=sd")
+    v,_:=url.Parse(offlineKey(u));q:=v.Query();q.Set("vendor","cs2");v.RawQuery=q.Encode()
+    for _,age:=range []time.Duration{time.Minute,207*time.Minute}{
+        for _,validated:=range []bool{false,true}{
+            for _,stage:=range []error{miss.ErrHomeCamAuthRead,miss.ErrHomeCamAuthWrite}{
+                for _,cause:=range []error{&net.OpError{Op:"read",Net:"tcp",Err:errors.New("synthetic")},os.ErrDeadlineExceeded,io.EOF}{
+                    now:=time.Now();issued:=now.Add(-age)
+                    offlineMu.Lock();offlineCache[offlineKey(u)]=preparedCamera{source:v.String(),issued:issued,expires:issued.Add(sessionLifetime),validated:validated,lastAccepted:now};offlineMu.Unlock()
+                    raw,err:=offlineSource(u);if err!=nil{t.Fatal(err)}
+                    calls:=0
+                    persist:=func(string,any)error{t.Fatal("I/O failure rewrote credentials");return nil}
+                    dial:=func(string)(core.Producer,error){calls++;return nil,errors.Join(stage,cause)}
+                    if _,err=dialCached(u,raw,dial,persist);err==nil{t.Fatal("failure hidden")}
+                    if localSessionStatus(u,now)!="unreachable"{t.Fatal("I/O failure not locally blocked")}
+                    offlineMu.RLock();c:=offlineCache[offlineKey(u)];offlineMu.RUnlock()
+                    if c.recoverable||c.rejected||c.transportFailedAt.IsZero()||!c.issued.Equal(issued)||c.source!=v.String(){t.Fatal("I/O recovery changed credential identity or cloud eligibility")}
+                    if retryLocalSessionMode(u,c.transportFailedAt.Add(time.Second),true)!=429{t.Fatal("retry too early")}
+                    if retryLocalSessionMode(u,c.transportFailedAt.Add(6*time.Second),true)!=204{t.Fatal("bounded retry unavailable")}
+                    if _,err=dialCached(u,raw,dial,persist);err==nil||calls!=2{t.Fatal("retry failure hidden")}
+                    offlineMu.RLock();c=offlineCache[offlineKey(u)];offlineMu.RUnlock()
+                    if retryLocalSessionMode(u,c.transportFailedAt.Add(6*time.Second),true)!=429||retryLocalSessionMode(u,c.transportFailedAt.Add(16*time.Second),true)!=204{t.Fatal("second retry budget")}
+                    _,_=dialCached(u,raw,dial,persist)
+                    offlineMu.RLock();c=offlineCache[offlineKey(u)];offlineMu.RUnlock()
+                    if retryLocalSessionMode(u,c.transportFailedAt.Add(16*time.Second),true)!=429||retryLocalSessionMode(u,c.transportFailedAt.Add(31*time.Second),true)!=204{t.Fatal("third retry budget")}
+                    _,_=dialCached(u,raw,dial,persist)
+                    if retryLocalSessionMode(u,time.Now().Add(time.Minute),true)!=409{t.Fatal("retry budget exceeded")}
+                }
+            }
+        }
+    }
+    for _,stage:=range []string{"auth-unknown","auth-rejected","key-material","media-probe","media-start","other"}{if localTransportFailure(stage,"network"){t.Fatal("unsafe retry eligibility",stage)}}
+    if localTransportFailure("auth-read","other")||localTransportFailure("auth-write","other"){t.Fatal("unclassified auth I/O admitted")}
 }

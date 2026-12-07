@@ -231,9 +231,10 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
     fmt.Printf("homecam_session_detail C%d A%d age %d min attempt none none 0 ms\n",slot,attempt,age)
     started:=time.Now()
     producer,err:=dial(raw)
-    outcome:="unreachable"
-    if err==nil{outcome="accepted"}else if errors.Is(err,miss.ErrHomeCamAuthRejected){outcome="rejected"}else if !stale&&!errors.Is(err,miss.ErrHomeCamAuthUnknown)&&!errors.Is(err,miss.ErrHomeCamTransport){outcome="failed"}
     stage,kind:=sessionFailure(err)
+    localIO:=localTransportFailure(stage,kind)
+    outcome:="unreachable"
+    if err==nil{outcome="accepted"}else if errors.Is(err,miss.ErrHomeCamAuthRejected){outcome="rejected"}else if !stale&&!errors.Is(err,miss.ErrHomeCamAuthUnknown)&&!localIO{outcome="failed"}
     elapsed:=time.Since(started).Milliseconds();if elapsed>99999999{elapsed=99999999}
     fmt.Printf("homecam_session_detail C%d A%d age %d min %s %s %s %d ms\n",slot,attempt,age,outcome,stage,kind,elapsed)
     offlineMu.Lock()
@@ -255,7 +256,7 @@ func dialCached(u *url.URL,raw string,dial sessionDial,persist sessionPersist)(c
         case "unreachable":
             current.blocked=true;current.attemptedAt=now
             current.transportFailedAt=time.Time{}
-            if stage=="transport"{current.transportFailedAt=time.Now()}
+            if localIO{current.transportFailedAt=time.Now()}
             // An unknown authentication reply is not proof of rejection. Keep the key
             // encrypted, but allow one consented foreground recovery for older material.
             // Transport, decoder and fresh-key failures never authorize cloud recovery.
@@ -314,4 +315,11 @@ func sessionFailure(err error)(string,string){
     if errors.Is(err,io.EOF)||errors.Is(err,io.ErrUnexpectedEOF){return stage,"eof"}
     if errors.As(err,&ne){return stage,"network"}
     return stage,"other"
+}
+
+// Only typed transport or authentication I/O errors may use the existing
+// bounded local retry budget. Unknown/rejected auth, key material and media
+// probe failures do not acquire transport retry eligibility from this helper.
+func localTransportFailure(stage,kind string)bool{
+    return stage=="transport"||((stage=="auth-read"||stage=="auth-write")&&(kind=="network"||kind=="timeout"||kind=="eof"))
 }
