@@ -166,6 +166,31 @@ public class DiagnosticsTest {
             continuity.contains("privateToken"))throw new AssertionError("Continuity diagnostics");
         Diagnostics.clearSessions();
         if(!Diagnostics.sessionSnapshot().isEmpty())throw new AssertionError("History clear");
+        StartupHistory starts=new StartupHistory();
+        for(int i=0;i<12;i++) {
+            StartupHistory.Sample row=new StartupHistory.Sample("0.2.0-alpha51",java.time.Instant.ofEpochSecond(1800000000L+i).toString(),"fresh-engine");
+            row.dashboardMs=100;row.expected=2;starts.accept(row.encode());
+            row.firstMs=200+i;row.allMs=300+i;row.status="complete";starts.accept(row.encode());
+        }
+        if(starts.snapshot().size()!=10||!starts.report("0.2.0-alpha51").contains("First frame: n=10 median 206.5 ms max 211 ms"))throw new AssertionError("Startup cohort history");
+        StartupHistory.Sample attached=new StartupHistory.Sample("0.2.0-alpha51","2027-01-16T00:00:00Z","existing-engine");
+        attached.dashboardMs=90;attached.expected=2;attached.firstMs=130;attached.status="incomplete";starts.accept(attached.encode());
+        starts.accept("secret http://127.0.0.1/privateToken");
+        if(starts.snapshot().size()!=11||!starts.report("0.2.0-alpha51").contains("existing-engine incomplete")||starts.report("0.2.0-alpha51").contains("privateToken"))throw new AssertionError("Startup bounded schema");
+        try {
+            java.io.File dir=java.nio.file.Files.createTempDirectory("homecam-startup-test").toFile();
+            java.io.File file=new java.io.File(dir,"startup");
+            DiagnosticStore.write(file,starts.snapshot());
+            StartupHistory loaded=new StartupHistory();
+            for(String row:DiagnosticStore.read(file,11))loaded.accept(row);
+            if(!loaded.report("0.2.0-alpha51").equals(starts.report("0.2.0-alpha51")))throw new AssertionError("Startup history round trip");
+            java.nio.file.Files.delete(file.toPath());java.nio.file.Files.delete(dir.toPath());
+        } catch(java.io.IOException ex) {throw new AssertionError(ex);}
+        Diagnostics.startup(attached);
+        for(int i=0;i<300;i++)Diagnostics.add("eviction "+i);
+        if(!Diagnostics.report().contains("First initial camera frame: 130 ms"))throw new AssertionError("Startup independent of rolling log");
+        Diagnostics.clearSessions();
+        if(!Diagnostics.report().contains("Latest startup performance (Activity start; -1/unavailable = not measured)\nNot recorded."))throw new AssertionError("Startup clear");
         System.out.println("PASS: diagnostic allowlist, secret exclusion, bounded buffer and persistent history");
     }
 }

@@ -49,8 +49,12 @@ final class Diagnostics {
     }
     static synchronized void startup(StartupHistory.Sample sample) {
         startupHistory.accept(sample.encode());
-        dirtyStartup = true;
-        schedule();
+        // Keep interim measurements in RAM; defer new file writes until the
+        // cohort completes or is abandoned, avoiding startup-time disk sync.
+        if (!sample.status.equals("pending")) {
+            dirtyStartup = true;
+            schedule();
+        }
     }
     static synchronized void add(String event) {
         DiagnosticStore.append(lines, Instant.now() + " [" + version + "] " + event, LIMIT);
