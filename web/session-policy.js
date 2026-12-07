@@ -264,3 +264,36 @@ export function retentionAllowed(count,enabled,ready,source,sd,mode,width,height
 export function retentionRemaining(deadline,now){
     return Number.isFinite(deadline)&&Number.isFinite(now)?Math.max(0,Math.min(peerRetentionMs,deadline-now)):0;
 }
+
+export class MsePendingQueue {
+    constructor(){this.parts=[];this.bytes=0;this.peak=0;}
+    push(data){
+        if(!(data instanceof ArrayBuffer)||data.byteLength===0||data.byteLength>2097152-this.bytes||this.parts.length>=256)return false;
+        this.parts.push(data);this.bytes+=data.byteLength;this.peak=Math.max(this.peak,this.bytes);return true;
+    }
+    take(){
+        if(!this.parts.length)return null;
+        if(this.parts.length===1){const data=this.parts[0];this.clear();return data;}
+        const joined=new Uint8Array(this.bytes);let offset=0;
+        for(const data of this.parts){joined.set(new Uint8Array(data),offset);offset+=data.byteLength;}
+        this.clear();return joined;
+    }
+    clear(){this.parts=[];this.bytes=0;}
+}
+export function mseTrimPoint(start,end){
+    if(![start,end].every(Number.isFinite)||start<0||end<=start)return null;
+    const cut=end-5;
+    return cut-start>=0.5?cut:null;
+}
+export function stableLiveRate(gap,relaxed,current){
+    const target=relaxed?1:0.65;
+    if(Number.isFinite(gap)&&Math.abs(gap-target)<=0.08)return 1;
+    const rounded=Math.max(0.5,Math.min(2,Math.round(livePlaybackRate(gap,relaxed)*20)/20));
+    return Number.isFinite(current)&&Math.abs(current-rounded)<0.049?current:rounded;
+}
+// Buffered media ahead of the playhead, not end-to-end live latency.
+export function bufferedAheadMs(ranges,time){
+    if(!ranges||!Number.isFinite(time))return -1;
+    try{for(let i=0;i<ranges.length;i++)if(time>=ranges.start(i)&&time<=ranges.end(i))return Math.min(99999999,Math.max(0,Math.round((ranges.end(i)-time)*1000)));}catch{}
+    return -1;
+}

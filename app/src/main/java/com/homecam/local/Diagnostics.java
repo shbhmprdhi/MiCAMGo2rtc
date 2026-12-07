@@ -257,6 +257,7 @@ final class Diagnostics {
     private static final String AUDIO = "(aac|flac|opus|pcma|pcmu|none|unknown)";
     static boolean isVerbose() { return verbose; }
     static void frontend(String event) {
+        if(event.matches("MSE failure (overflow|append|buffer|init)")){add(event);return;}
         if(event.startsWith("Media element error")) {
             if(event.matches("Media element error (active|disposed) (aborted|network|decode|unsupported|unknown)") &&
                 (verbose || event.startsWith("Media element error active "))) add(event);
@@ -275,6 +276,7 @@ final class Diagnostics {
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})( enginePssKiB (-1|[0-9]{1,8}) engineRssKiB (-1|[0-9]{1,8}))?") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap|native) skipped") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) native result (pass|failed|resolution|error|timeout|unavailable)") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) high buffer samples (?:[0-9]|1[0-9]|2[0-4]) medianMs (-1|[0-9]{1,8}) maxMs (-1|[0-9]{1,8}) pendingPeakBytes (-1|[0-9]{1,8})") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) high energy hostCpuMs (-1|[0-9]{1,8}) thermal (-1|[0-6]) to (-1|[0-6])") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap) (sd|high) "+PROFILE+" "+MODE+" (pass|failed|resolution) "+DIM+" firstMs (-1|[0-9]{1,8}) sampleMs "+NUMBER+" frames "+NUMBER+" fps "+NUMBER+" dropped (-1|[0-9]{1,8})")) session(event,false);
             return;
@@ -296,7 +298,7 @@ final class Diagnostics {
                 event.matches(PLAYBACK + "local recovery (admitted|refused|unavailable)") ||
                 event.matches(PLAYBACK + "failure (socket|negotiation|media|watchdog|startup-timeout|stall-timeout|unknown) " + PROFILE + " " + MODE) ||
                 event.matches(PLAYBACK + "media (playing|waiting|stalled|resize)") ||
-                event.matches(PLAYBACK + "buffer relaxed") ||
+                event.matches(PLAYBACK + "buffer (relaxed|normal)") ||
                 event.matches(PLAYBACK + "audio (requested|muted|rtc-start|rtc-track|rtc-failed|mse-track|unavailable|embedded-rtc)") ||
                 event.matches(PLAYBACK + "motor (left|right|up|down) (requested|sent|failed)") ||
                 event.matches(PLAYBACK + "motor capability (ready|inactive|unsupported|missing|unavailable)") ||

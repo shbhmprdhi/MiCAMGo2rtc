@@ -12,6 +12,9 @@
 - 0004: adaptive live playback rate.
 - 0005: MISS startup timing and bounded probe replay.
 - 0006: typed explicit MISS authentication rejection; unknown replies remain unclassified.
+- 0007: sanitized media error codes.
+- 0008: detached MSE buffer guard.
+- 0009: bounded lazy MSE queue, amortized trimming and disposal guards (bundled session-policy module).
 
 Keep the separate engine overlays and their regression tests; these are application-specific code, not duplicate upstream copies.
 

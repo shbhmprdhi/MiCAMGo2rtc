@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate,selectedRetentionMs,peerRetentionMs,retentionAllowed,retentionRemaining} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate,selectedRetentionMs,peerRetentionMs,retentionAllowed,retentionRemaining,stableLiveRate,bufferedAheadMs} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -82,8 +82,14 @@ function audioCodec(raw){
 class HomeVideo extends VideoRTC {
     oninit(){super.oninit();this.video.muted=true;this.video.autoplay=true;this.video.controls=false;}
     homecamMediaError(code){event('Media element error '+(this.disposed?'disposed':'active')+' '+mediaErrorCategory(code));}
-    homecamLiveRate(gap){return livePlaybackRate(gap,this.relaxedBuffer===true);}
+    homecamLiveRate(gap){return stableLiveRate(gap,this.relaxedBuffer===true,this.video.playbackRate);}
     homecamMseBufferAttached(ms,sb){return mseBufferAttached(this.disposed,ms,sb);}
+    homecamMseFailure(reason){
+        if(this.disposed||this.mseFailed)return;
+        this.mseFailed=true;
+        event('MSE failure '+(['overflow','append','buffer','init'].includes(reason)?reason:'buffer'));
+        this.onFailure?.('media');
+    }
     onconnect(){return !this.disposed&&super.onconnect();}
     onopen(){
         if(this.disposed)return [];
@@ -300,12 +306,19 @@ class CameraSession {
         const opts={signal:binding.signal};
         p.onFailure=reason=>{if(this.player===p)this.fail(reason);};
         this.started=started;this.lastFrame=performance.now();this.first=null;this.lastMediaTime=-1;
-        this.currentSource=source;this.currentMode=mode;this.lastSample=performance.now();this.lastFrames=0;this.lastDropped=0;this.waitCount=0;
+        this.currentSource=source;this.currentMode=mode;this.lastSample=performance.now();
+        this.lastFrames=null;this.lastDropped=null;this.waitCount=0;this.lastWait=null;this.stableSince=null;
         this.trace("start "+profileName(source)+" "+mode);
         const video=p.video;
         video.addEventListener('error',()=>{if(this.player===p)this.fail("media");},opts);
         for(const type of ["playing","waiting","stalled","resize"]){video.addEventListener(type,()=>{if(this.player===p&&verbosePlayback)this.trace("media "+type);},opts);}
-        video.addEventListener('waiting',()=>{if(this.player===p&&this.first!==null&&++this.waitCount>=2&&!p.relaxedBuffer){p.relaxedBuffer=true;this.trace('buffer relaxed');}},opts);
+        video.addEventListener('waiting',()=>{
+            if(this.player!==p||this.first===null)return;
+            const now=performance.now();
+            this.waitCount=this.lastWait!==null&&now-this.lastWait<=10000?this.waitCount+1:1;
+            this.lastWait=now;this.stableSince=null;
+            if(this.waitCount>=2&&!p.relaxedBuffer){p.relaxedBuffer=true;this.trace('buffer relaxed');}
+        },opts);
         video.addEventListener('resize',()=>{if(this.player===p)this.applyZoom();},opts);
         this.applyZoom();
         video.addEventListener('playing',()=>{if(this.player===p&&!video.requestVideoFrameCallback)this.frame();},opts);
@@ -489,7 +502,7 @@ class CameraSession {
             // fallback switches run in tick, avoiding reentrant player teardown.
             if(v.videoWidth*v.videoHeight>=this.plan.targetPixels)this.observeQuality();
         }
-        if(now-this.first>=15000)this.policy.stable();
+        if(this.stableSince===null)this.stableSince=now;
     }
     tick(){
         const p=this.player;if(!p)return;
@@ -499,9 +512,15 @@ class CameraSession {
         }
         const v=p.video;
         if(!v.requestVideoFrameCallback&&v.currentTime!==this.lastMediaTime&&v.readyState>=2){this.lastMediaTime=v.currentTime;this.frame();}
-        const quality=v.getVideoPlaybackQuality?.();
+        const now=performance.now();
         if(this.first!==null){
-            if(verbosePlayback&&performance.now()-this.lastSample>=10000)this.sample(p,quality);
+            if(verbosePlayback&&now-this.lastSample>=10000&&!p.homecamSampling)this.sample(p,v.getVideoPlaybackQuality?.());
+            if(this.stableSince!==null&&now-this.stableSince>=15000&&now-this.lastFrame<=1000){
+                if(this.policy.failures)this.policy.stable();
+                if(p.relaxedBuffer&&this.lastWait!==null&&now-this.lastWait>=30000){
+                    p.relaxedBuffer=false;this.waitCount=0;this.trace('buffer normal');
+                }
+            }
             const stats=(v.videoWidth?(v.videoWidth>=2304&&v.videoHeight>=1296?'2K · ':v.videoWidth<=640?'SD · ':'')+v.videoWidth+'×'+v.videoHeight:'Video')+' · Local';
             if(this.stats.textContent!==stats)this.stats.textContent=stats;
             if(!this.handoff&&this.observeQuality())return;
@@ -538,15 +557,17 @@ class CameraSession {
     async sample(p,quality){
         const now=performance.now(),elapsed=now-this.lastSample;
         const frames=metric(quality?.totalVideoFrames),dropped=metric(quality?.droppedVideoFrames);
-        const interval=frameDelta(frames,dropped,this.lastFrames,this.lastDropped,elapsed);
+        const baseline=this.lastFrames!==null&&this.lastDropped!==null;
+        const interval=baseline?frameDelta(frames,dropped,this.lastFrames,this.lastDropped,elapsed):{frames:0,dropped:0,fps:0};
         const fps=quality?metric(interval.fps):0;
-        this.lastSample=now;this.lastFrames=frames;this.lastDropped=dropped;
+        this.lastSample=now;this.lastFrames=quality?frames:null;this.lastDropped=quality?dropped:null;
+        if(!baseline||!quality)return;
         const v=p.video;
-        let buffered=0;
-        try{for(let i=0;i<v.buffered.length;i++)if(v.currentTime>=v.buffered.start(i)&&v.currentTime<=v.buffered.end(i))buffered=metric((v.buffered.end(i)-v.currentTime)*1000);}catch{}
+        const buffered=Math.max(0,bufferedAheadMs(v.buffered,v.currentTime));
         let vc=videoCodec(p.mseCodecs),ac=audioCodec(p.mseCodecs);
         if(p.mode==='mse'&&ac==='unknown')ac='none';
         if(p.pc){
+            p.homecamSampling=true;
             try{
                 const reports=await p.pc.getStats();
                 for(const report of reports.values()){
@@ -556,7 +577,7 @@ class CameraSession {
                     if(mime.startsWith('audio/'))ac=audioCodec(mime);
                 }
                 if(!v.srcObject?.getAudioTracks?.().length)ac='none';
-            }catch{}
+            }catch{}finally{p.homecamSampling=false;}
         }
         if(this.player!==p||!verbosePlayback)return;
         this.trace('sample '+profileName(this.currentSource)+' '+this.currentMode+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' video '+vc+' audio '+ac+' fps '+fps+' frames '+interval.frames+' dropped '+interval.dropped+' buffered '+buffered+' ms');
@@ -1052,7 +1073,17 @@ async function benchmarkPhase(run,session,phase,sources,mode){
         const sampleMs=benchmarkSampleMs(run.sustained,phase);
         const before=items.map(benchCounter),started=performance.now();
         await benchMemory(run,camera,phase);
-        while(passed&&benchActive(run)&&performance.now()-started<sampleMs&&!items.some(i=>i.failed))await sleep(100);
+        const bufferSamples=[];
+        let nextBuffer=0;
+        while(passed&&benchActive(run)&&performance.now()-started<sampleMs&&!items.some(i=>i.failed)){
+            const now=performance.now();
+            if(phase==='high'&&now>=nextBuffer&&items[0]){
+                const v=items[0].player.video,b=bufferedAheadMs(v.buffered,v.currentTime);
+                if(b>=0&&bufferSamples.length<24)bufferSamples.push(b);
+                nextBuffer=now+1000;
+            }
+            await sleep(100);
+        }
         if(!benchActive(run))return;
         const elapsed=Math.max(1,performance.now()-started);
         for(let i=0;i<items.length;i++){
@@ -1066,6 +1097,8 @@ async function benchmarkPhase(run,session,phase,sources,mode){
             await benchmarkLog('C'+camera+' '+phase+' '+item.profile+' '+profileName(item.source)+' '+mode+' '+outcome+' '+metric(v.videoWidth)+'x'+metric(v.videoHeight)+' firstMs '+(item.first===null?-1:metric(item.first-item.started))+' sampleMs '+metric(elapsed)+' frames '+metric(frames)+' fps '+metric(frames*1000/elapsed)+' dropped '+(delta?metric(delta.dropped):-1));
         }
         if(phase==='high'&&benchActive(run)){
+            const b=bufferSamples.slice().sort((a,c)=>a-c),peak=items[0]?.player.homecamMsePeak;
+            await benchmarkLog('C'+camera+' high buffer samples '+b.length+' medianMs '+(b.length?metric((b[Math.floor((b.length-1)/2)]+b[Math.floor(b.length/2)])/2):-1)+' maxMs '+(b.length?b[b.length-1]:-1)+' pendingPeakBytes '+(Number.isFinite(peak)?metric(peak):-1));
             const energy=energyDelta(energyBefore,await benchEnergy(run));
             if(benchActive(run))await benchmarkLog('C'+camera+' high energy hostCpuMs '+energy.cpu+' thermal '+energy.before+' to '+energy.after);
         }

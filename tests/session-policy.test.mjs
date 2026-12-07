@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate,selectedRetentionMs,peerRetentionMs,retentionAllowed,retentionRemaining}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,benchmarkSampleMs,energyDelta,handoffFrameReady,benchmarkCancelReason,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot,runtimeHandoffPair,RuntimeHandoffGate,selectedRetentionMs,peerRetentionMs,retentionAllowed,retentionRemaining,MsePendingQueue,mseTrimPoint,stableLiveRate,bufferedAheadMs}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -282,4 +282,24 @@ test('SD retention bounded to exact fresh MSE frames, at most two cameras and ab
     }
     assert.equal(retentionRemaining(5000,2000),3000);assert.equal(retentionRemaining(5000,5001),0);
     assert.equal(retentionRemaining(100000,0),10000);assert.equal(retentionRemaining(NaN,0),0);
+});
+
+test('MSE pending queue is lazy, bounded, ordered and uses a single pending message directly',()=>{
+    const q=new MsePendingQueue(),a=Uint8Array.of(1,2).buffer,b=Uint8Array.of(3,4).buffer;
+    assert.equal(q.bytes,0);assert.equal(q.take(),null);assert.equal(q.push(a),true);assert.equal(q.take(),a);
+    assert.equal(q.push(a),true);assert.equal(q.push(b),true);assert.deepEqual([...q.take()],[1,2,3,4]);
+    assert.equal(q.peak,4);assert.equal(q.bytes,0);
+    const cap=new ArrayBuffer(2097152);assert.equal(q.push(cap),true);assert.equal(q.push(a),false);assert.equal(q.take(),cap);
+    for(let i=0;i<256;i++)assert.equal(q.push(a),true);
+    assert.equal(q.push(b),false);q.clear();assert.equal(q.take(),null);
+    assert.equal(q.push(new ArrayBuffer(0)),false);assert.equal(q.push('privateToken'),false);
+});
+test('MSE history removal batches half-second increments; rate smoothing preserves target',()=>{
+    assert.equal(mseTrimPoint(0,5.1),null);assert.equal(mseTrimPoint(0,5.5),0.5);
+    assert.equal(mseTrimPoint(2,7.4),null);assert.equal(mseTrimPoint(2,8),3);
+    assert.equal(stableLiveRate(.65,false,1),1);assert.equal(stableLiveRate(.70,false,1.05),1);
+    assert.equal(stableLiveRate(1,true,1),1);assert.equal(stableLiveRate(20,false,1),2);
+    const ranges={length:2,start:i=>[0,5][i],end:i=>[2,7][i]};
+    assert.equal(bufferedAheadMs(ranges,6.5),500);assert.equal(bufferedAheadMs(ranges,3),-1);
+    assert.equal(bufferedAheadMs(null,1),-1);
 });
