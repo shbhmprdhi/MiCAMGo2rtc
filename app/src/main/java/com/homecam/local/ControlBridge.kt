@@ -28,7 +28,7 @@ internal class ControlBridge(
     private val foreground: () -> Boolean,
     private val dashboardReady: () -> Unit,
     private val firstFrame: () -> Unit,
-    private val nativeVideo: (String) -> Boolean
+    private val nativeVideo: (String, Int) -> Boolean
 ) {
     private val diagnosticGeneration = Diagnostics.currentEngineGeneration()
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
@@ -119,7 +119,8 @@ internal class ControlBridge(
                     send(reply,id,result)
                 }
                 "native-video" -> {
-                    val ok = nativeVideo(obj.optString("source"))
+                    val camera = obj.optInt("camera",0).takeIf { it in 0..9999 } ?: 0
+                    val ok = nativeVideo(obj.optString("source"),camera)
                     send(reply,id,EngineControl.Reply(if(ok) 200 else 400,"",null))
                 }
                 "session-toast" -> {

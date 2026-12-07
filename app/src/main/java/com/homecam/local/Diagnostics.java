@@ -77,16 +77,20 @@ final class Diagnostics {
             if (dirtyRecent || dirtyHistory) schedule();
         }
     }
-    static synchronized void nativeSample(long generation,long elapsed,long playing,int rendered,int dropped) {
-        if(generation!=engineGeneration||elapsed<0||elapsed>999999||playing< -1||playing>elapsed||rendered< -1||dropped< -1)return;
-        add("Native sample elapsed "+elapsed+" ms sinceFirst "+playing+" ms rendered "+rendered+" dropped "+dropped);
+    static synchronized void nativeSample(long generation,int camera,String profile,String reason,String hardware,int width,int height,long elapsed,long first,int rendered,int dropped) {
+        if(generation!=engineGeneration||camera<0||camera>9999||profile==null||!profile.matches("sd|hd|3|auto|unknown")||
+            reason==null||!reason.matches("closed|error|timeout|limit")||hardware==null||!hardware.matches("true|false|unknown")||
+            width<0||width>99999||height<0||height>99999||elapsed<0||elapsed>999999||first< -1||first>elapsed||
+            rendered< -1||dropped< -1)return;
+        session("Native sample C"+camera+" "+profile+" "+reason+" hardware "+hardware+" "+width+"x"+height+
+            " elapsed "+elapsed+" ms firstMs "+first+" rendered "+rendered+" dropped "+dropped,true);
     }
     static synchronized String snapshot() { return String.join("\n", lines); }
     static synchronized String sessionSnapshot() { return String.join("\n", history); }
     // One compact report; preserve the bounded historical stores, but never dump them.
     static synchronized String report() {
         StringBuilder out = new StringBuilder("Latest benchmark (may predate current engine run; local only; -1 = unavailable)\n");
-        ArrayList<String> bench = new ArrayList<>();
+        ArrayList<String> bench = new ArrayList<>(), nativeSamples = new ArrayList<>();
         java.util.LinkedHashMap<String,Integer> sessionCounts = new java.util.LinkedHashMap<>();
         java.util.LinkedHashMap<String,String> latest = new java.util.LinkedHashMap<>();
         String prefix = "[" + version + "] ";
@@ -98,6 +102,10 @@ final class Diagnostics {
             if(e.startsWith("Camera order")){cameraOrder=e.substring("Camera order".length()).trim();continue;}
             if (e.equals("Benchmark begin")) { bench.clear(); bench.add("Started UTC: "+line.substring(0,line.indexOf(prefix)).trim()); }
             if (e.startsWith("Benchmark ")) { if (bench.size()<32) bench.add(e.substring(10)); continue; }
+            if (e.startsWith("Native sample ")) {
+                if(nativeSamples.size()>=4)nativeSamples.remove(0);
+                nativeSamples.add(line);continue;
+            }
             if (e.startsWith("Session C")) {
                 String[] parts=e.split(" ");
                 if(parts.length==11 && !parts[6].equals("attempt")) {
@@ -108,6 +116,8 @@ final class Diagnostics {
             } else if(e.startsWith("Xiaomi cloud:")||e.startsWith("Account protection:")) sessionCounts.merge(e,1,Integer::sum);
         }
         if(bench.isEmpty())out.append("Not run on this version.\n");else for(String e:bench)out.append(e).append('\n');
+        out.append("\nLatest native video tests (current version; may predate current engine run; C0 = unknown)\n");
+        if(nativeSamples.isEmpty())out.append("Not recorded on this version.\n");else for(String e:nativeSamples)out.append(e).append('\n');
         out.append("\nCamera labels (latest engine run only; C0 = unknown)\nEngine start UTC: ").append(generationStart).append("\nDashboard order, top to bottom: ").append(cameraOrder.isEmpty()?"none":cameraOrder).append("\n");
         out.append("\nSession outcomes (retained events, current version; recent attempts from latest engine run)\n");
         for(var item:sessionCounts.entrySet())out.append(item.getKey()).append(": ").append(item.getValue()).append('\n');
@@ -120,7 +130,7 @@ final class Diagnostics {
             if(!line.contains(prefix))continue;
             String e=line.substring(line.indexOf(prefix)+prefix.length());
             if(e.equals(ENGINE_RUN)){counts.clear();timestamps.clear();continue;}
-            if(e.startsWith("Benchmark ")||e.startsWith("Session ")||e.startsWith("Camera order")||e.startsWith("API GET ")||e.startsWith("Playback ")&&e.contains(" media "))continue;
+            if(e.startsWith("Benchmark ")||e.startsWith("Native sample ")||e.startsWith("Session ")||e.startsWith("Camera order")||e.startsWith("API GET ")||e.startsWith("Playback ")&&e.contains(" media "))continue;
             timestamps.put(e,line.substring(0,line.indexOf(prefix)).trim());
             int count=counts.getOrDefault(e,0);counts.remove(e);counts.put(e,count+1);
         }

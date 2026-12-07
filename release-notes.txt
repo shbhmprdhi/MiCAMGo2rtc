@@ -1,3 +1,3 @@
-• Treat typed authentication read/write network, timeout and EOF failures as local connectivity failures rather than ordinary playback failures; preserve keys and use the existing finite foreground retry schedule.
-• Do not allow cloud renewal for these I/O failures, loosen explicit authentication rejection handling, or retry the benchmark automatically.
-• Add regression coverage for fresh/older and validated/unvalidated credentials, all three retry delays and budget exhaustion. Keep normal transport selection and signing unchanged.
+• Add aspect-correct fit/fill and explicit one-step PTZ controls to the opt-in native video test, reusing the existing registered private motor route and cooldown; no new camera command, retry or connection.
+• Preserve the latest four sanitized native test summaries per app version in the existing bounded history, including anonymous camera label, profile, first-frame time, resolution, hardware status and decoder counters.
+• Keep native muted/video-only, normal MSE/WebRTC unchanged, and all Alpha38 credential recovery and security safeguards. Native controls and physical parity remain experimental; seamless switching not enabled.

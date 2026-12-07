@@ -604,7 +604,7 @@ class CameraSession {
         try{await Promise.race([warm,new Promise(resolve=>{timer=setTimeout(resolve,warmHandoffBudgetMs);})]);}finally{clearTimeout(timer);}
         if(!valid()){releaseWarm();window.homecamNativeClosed();return;}
         for(const s of sessions.values())s.suspend();
-        try{const r=await nativeCall('native-video',{source});if(r.status!==200)throw Error('Native test unavailable');}
+        try{const r=await nativeCall('native-video',{source,camera:this.number});if(r.status!==200)throw Error('Native test unavailable');}
         catch{releaseWarm();window.homecamNativeClosed();}
     }
     fullscreen(){

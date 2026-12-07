@@ -109,11 +109,18 @@ public class DiagnosticsTest {
         Diagnostics.engineForRun(first,"homecam_session_detail C2 A9 age 21 min unreachable transport timeout 50 ms");
         Diagnostics.engineForRun(second,"homecam_session_detail C1 A1 age 22 min accepted none none 100 ms");
         Diagnostics.engineForRun(second,"homecam_session_detail C1 A2 age 22 min accepted none none 101 ms");
-        Diagnostics.nativeSample(first,1000,900,20,1);
-        Diagnostics.nativeSample(second,1000,900,20,1);
-        Diagnostics.nativeSample(second,1000,2000,20,1);
+        Diagnostics.nativeSample(first,1,"3","closed","true",2304,1296,1000,100,20,1);
+        Diagnostics.nativeSample(second,2,"3","closed","true",2304,1296,1000,100,20,1);
+        Diagnostics.nativeSample(second,2,"3","error","unknown",0,0,1000,2000,-1,-1);
+        Diagnostics.nativeSample(second,2,"privateToken","closed","true",2304,1296,1000,100,20,1);
         String correlated=Diagnostics.report();
-        if(!correlated.contains("Native sample elapsed 1000 ms sinceFirst 900 ms rendered 20 dropped 1")||correlated.contains("sinceFirst 2000"))throw new AssertionError("Native sample generation/bounds");
+        if(!correlated.contains("Native sample C2 3 closed hardware true 2304x1296 elapsed 1000 ms firstMs 100 rendered 20 dropped 1")||
+            correlated.contains("Native sample C1")||correlated.contains("firstMs 2000"))throw new AssertionError("Native sample generation/bounds");
+        for(int i=0;i<6;i++)Diagnostics.nativeSample(second,2,"sd","closed","true",640,360,2000+i,200,30,0);
+        for(int i=0;i<300;i++)Diagnostics.add("native summary eviction test");
+        String preserved=Diagnostics.report();
+        if(preserved.contains("elapsed 2000 ms")||preserved.contains("elapsed 2001 ms")||!preserved.contains("elapsed 2005 ms")||
+            !preserved.contains("Latest native video tests"))throw new AssertionError("Native summary report bound/persistence");
         if(!correlated.contains("Dashboard order, top to bottom: C1 C2")||!correlated.contains("failed media-probe eof: 1")||!correlated.contains("accepted none none: 2")||!correlated.contains("C1 A1 age 22")||!correlated.contains("C1 A2 age 22")||correlated.contains("C2 A1 age 20")||correlated.contains("C2 A9")||correlated.contains("Old generation event")||correlated.contains("Late old generation event")||correlated.contains("privateToken"))throw new AssertionError(correlated);
         Diagnostics.clearSessions();
         if(!Diagnostics.sessionSnapshot().isEmpty())throw new AssertionError("History clear");
