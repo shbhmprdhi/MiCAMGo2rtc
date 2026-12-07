@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -221,4 +221,10 @@ test('MSE late buffer callbacks ignore disposed, closed and removed buffers',()=
     assert.equal(mseBufferAttached(false,{...ms,readyState:'closed'},sb),false);
     assert.equal(mseBufferAttached(false,{...ms,sourceBuffers:[]},sb),false);
     assert.equal(mseBufferAttached(false,null,sb),false);
+});
+
+test('native benchmark accepts only fixed results from a successful local reply',()=>{
+    for(const value of ['pass','failed','resolution','error','timeout','cancelled'])assert.equal(nativeBenchmarkResult(200,value),value);
+    for(const value of ['sampled','closed','privateToken',null,{},'pass\nsecret'])assert.equal(nativeBenchmarkResult(200,value),'unavailable');
+    assert.equal(nativeBenchmarkResult(409,'pass'),'unavailable');
 });

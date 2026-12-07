@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,nativeBenchmarkResult,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -129,7 +129,7 @@ class CameraSession {
         this.full=el('button','expand-control','Fullscreen');this.full.onclick=()=>this.fullscreen();
         this.fitButton=el('button',null,'Fill');this.fitButton.hidden=true;this.fitButton.onclick=()=>{this.fill=!this.fill;this.fitButton.textContent=this.fill?'Fit':'Fill';this.resetZoom();this.showControls();};
         this.resetButton=el('button',null,'Reset zoom');this.resetButton.hidden=true;this.resetButton.onclick=()=>{this.resetZoom();this.showControls();};
-        this.nativeButton=el('button',null,'Native test');this.nativeButton.hidden=true;this.nativeButton.onclick=()=>this.nativeTest();
+        this.nativeButton=el('button',null,'Native');this.nativeButton.hidden=true;this.nativeButton.onclick=()=>this.nativeTest();
         actions.append(this.retry,this.audio,this.fitButton,this.resetButton,this.nativeButton,this.full);const bottom=el('div','row between');bottom.append(this.stats,actions);meta.append(row,bottom);this.node.append(this.view,meta);
         this.view.setAttribute('role','button');this.view.setAttribute('tabindex','0');this.view.setAttribute('aria-label','Open '+card.name+' fullscreen');
         this.view.onclick=()=>{if(!this.expanded)this.fullscreen();};
@@ -683,6 +683,7 @@ function closeBenchPlayer(item){
 function cancelBenchmark(){
     const run=benchmarkRun;if(!run)return;run.cancelled=true;
     for(const item of run.players)closeBenchPlayer(item);
+    if(run.nativePending)nativeCall('native-benchmark-stop').catch(()=>{});
 }
 function startBenchPlayer(run,source,mode,profile){
     const node=el('div','view'),p=document.createElement('homecam-video');
@@ -780,10 +781,32 @@ async function benchmarkPhase(run,session,phase,sources,mode){
         if(benchActive(run)&&items.length&&!await benchReleased(run,camera,phase,items.map(i=>[i.source,i.profile])))run.cleanupFailed=true;
     }
 }
+async function benchmarkNative(run,session,source){
+    if(!benchActive(run))return;
+    const camera=session.number;
+    $('benchmarkStatus').textContent='Camera '+camera+' · native 2K';
+    run.nativePending=true;
+    try{
+        const reply=await nativeCall('native-benchmark',{source,camera},22000);
+        const result=nativeBenchmarkResult(reply.status,reply.body);
+        if(result==='cancelled'){run.cancelled=true;return;}
+        if(!benchActive(run))return;
+        await benchmarkLog('C'+camera+' native result '+result);
+    }catch{
+        // Unknown request outcome: cancel and stop the entire run rather than
+        // admitting another decoder while the native consumer might exist.
+        run.cleanupFailed=true;
+        await nativeCall('native-benchmark-stop',{},2000).catch(()=>{});
+        if(benchActive(run))await benchmarkLog('C'+camera+' native result unavailable');
+    }finally{
+        run.nativePending=false;
+        if(benchActive(run)&&!await benchReleased(run,camera,'native',[[source,'high']]))run.cleanupFailed=true;
+    }
+}
 async function runBenchmark(){
     if(benchmarkRun)return;
     if(cloudBusy||nativeTesting||!active||document.hidden||page!=='settings'){$('benchmarkStatus').textContent='Another operation is active; start the benchmark when it finishes.';return;}
-    const run={players:[],cancelled:false,cleanupFailed:false};benchmarkRun=run;cloudBusy=true;
+    const run={players:[],cancelled:false,cleanupFailed:false,nativePending:false};benchmarkRun=run;cloudBusy=true;
     $('benchmark').disabled=true;$('benchmarkStop').hidden=false;
     let outcome='complete';
     try{
@@ -802,21 +825,28 @@ async function runBenchmark(){
             await benchMemory(run,session.number,'idle');
             const sdOK=await benchmarkPhase(run,session,'sd',[[sd,'sd']],mode);
             if(!benchActive(run)||run.cleanupFailed)break;
-            if(!sdOK){await benchmarkLog('C'+session.number+' high skipped');await benchmarkLog('C'+session.number+' overlap skipped');continue;}
+            if(!sdOK){await benchmarkLog('C'+session.number+' high skipped');await benchmarkLog('C'+session.number+' overlap skipped');await benchmarkLog('C'+session.number+' native skipped');continue;}
             await sleep(200);
             if(!benchActive(run))break;
             const highOK=await benchmarkPhase(run,session,'high',[[high,'high']],mode);
             if(!benchActive(run)||run.cleanupFailed)break;
-            if(!highOK){await benchmarkLog('C'+session.number+' overlap skipped');continue;}
+            if(!highOK){await benchmarkLog('C'+session.number+' overlap skipped');await benchmarkLog('C'+session.number+' native skipped');continue;}
             await sleep(200);
             if(!benchActive(run))break;
             await benchmarkPhase(run,session,'overlap',[[sd,'sd'],[high,'high']],mode);
+            if(!benchActive(run)||run.cleanupFailed)break;
+            // Start from locally idle aliases, no retained warm producer,
+            // no manual fullscreen navigation or overlapping native decoder.
+            await sleep(200);
+            if(!benchActive(run))break;
+            await benchmarkNative(run,session,high);
             if(run.cleanupFailed)break;
         }
         if(run.cleanupFailed)outcome='unavailable';
     }catch{outcome='unavailable';}
     finally{
         for(const item of run.players)closeBenchPlayer(item);
+        if(run.nativePending)await nativeCall('native-benchmark-stop',{},2000).catch(()=>{});
         if(run.cancelled||!benchActive(run))outcome='cancelled';
         await benchmarkLog(outcome);
         benchmarkRun=null;cloudBusy=false;$('benchmark').disabled=false;$('benchmarkStop').hidden=true;

@@ -201,3 +201,8 @@ export function nativeHandoffAllowed(active,hidden,page,focused,samePlayer,reque
 export function mseBufferAttached(disposed,ms,sb){
     return !disposed&&ms?.readyState==='open'&&Array.from(ms.sourceBuffers||[]).includes(sb);
 }
+
+// Only fixed native benchmark outcomes cross the local bridge.
+export function nativeBenchmarkResult(status,body){
+    return status===200&&['pass','failed','resolution','error','timeout','cancelled'].includes(body)?body:'unavailable';
+}
