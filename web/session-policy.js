@@ -233,18 +233,34 @@ export function runtimeHandoffPair(card,from,to,fromMode,toMode,width,height,age
     if(from===high&&to===sd)return handoffFrameReady('high',width,height,age,false,callbacks);
     return false;
 }
+// One global extra player, but successful/recoverable transitions only cool
+// down their own camera and direction. Unknown cleanup disables all overlap.
 export class RuntimeHandoffGate {
-    constructor(){this.lease=null;this.disabled=false;this.nextAt=0;}
-    acquire(now){
-        if(this.disabled||this.lease||!Number.isFinite(now)||now<this.nextAt)return null;
-        return this.lease={};
+    constructor(){this.lease=null;this.disabled=false;this.nextAt=new Map();}
+    reason(now,key){
+        if(this.disabled)return 'disabled';
+        if(this.lease)return 'busy';
+        if(!Number.isFinite(now)||typeof key!=='string'||!key)return 'ineligible';
+        return now<(this.nextAt.get(key)||0)?'cooldown':null;
+    }
+    acquire(now,key){
+        if(this.reason(now,key))return null;
+        return this.lease={key};
     }
     owns(lease){return lease!==null&&this.lease===lease;}
     finish(lease,now,success,clean){
         if(!this.owns(lease))return false;
         this.lease=null;
-        if(success!==true||clean!==true||!Number.isFinite(now))this.disabled=true;
-        else this.nextAt=now+30000;
+        if(clean!==true||!Number.isFinite(now))this.disabled=true;
+        else this.nextAt.set(lease.key,now+(success===true?10000:30000));
         return true;
     }
+}
+export const selectedRetentionMs=5000,peerRetentionMs=10000;
+export function retentionAllowed(count,enabled,ready,source,sd,mode,width,height,age,callbacks){
+    return count>=1&&count<=2&&enabled===true&&ready===true&&!!sd&&source===sd&&mode==='mse'&&
+        handoffFrameReady('sd',width,height,age,false,callbacks);
+}
+export function retentionRemaining(deadline,now){
+    return Number.isFinite(deadline)&&Number.isFinite(now)?Math.max(0,Math.min(peerRetentionMs,deadline-now)):0;
 }

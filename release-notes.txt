@@ -1,2 +1,3 @@
-• Default-off experimental smooth quality switching for the current app session: exact SD/q3 MSE only, one extra decoder, bounded 3-second candidate, fresh actual frame and local idle checks, 30-second cooldown, sequential fallback and fail-closed overlap after failure/cancellation.
-• Preserve normal WebView playback, native experiments, local credentials, cloud guard and signed update identity. Physical runtime transition, cancellation and camera load validation pending.
+• Experimental smooth switching: independent camera/direction cooldowns, fixed refusal reasons, global single extra-player lease; unknown cleanup still disables overlap.
+• With the existing default-off toggle, retain exact live SD players for up to 5 seconds (selected camera) and 10 seconds (other camera), capped at two cameras and three video profiles. Reuse fresh SD without reconnect; close on lifecycle changes. Physical continuity, camera load and cancellation tests pending.
+• WebView remains default; native playback optional. Preserve local credentials, signing identity and storage separation.

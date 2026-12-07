@@ -278,6 +278,8 @@ final class Diagnostics {
                 event.matches(PLAYBACK + "switch " + PROFILE + " to " + PROFILE + " (fullscreen|home|probe|best|fallback)") ||
                 event.matches(PLAYBACK + "handoff reuse " + PROFILE + " " + MODE) ||
                 event.matches(PLAYBACK + "handoff runtime (start|pass|fallback|blocked|cancelled)") ||
+                event.matches(PLAYBACK + "handoff refused (limit|ineligible|profile|disabled|busy|cooldown|stale)") ||
+                event.matches(PLAYBACK + "retention (peer (held|expired|reuse|stale)|selected (held|expired|reuse|stale|original))") ||
                 event.matches(PLAYBACK + "warm held") ||
                 event.matches(PLAYBACK + "local recovery (admitted|refused|unavailable)") ||
                 event.matches(PLAYBACK + "failure (socket|negotiation|media|watchdog|startup-timeout|stall-timeout|unknown) " + PROFILE + " " + MODE) ||
