@@ -137,6 +137,18 @@ final class Diagnostics {
         for(var item:sessionCounts.entrySet())out.append(item.getKey()).append(": ").append(item.getValue()).append('\n');
         ArrayList<String> outcomes=new ArrayList<>(latest.values()); 
         for(int i=Math.max(0,outcomes.size()-12);i<outcomes.size();i++)out.append(outcomes.get(i)).append('\n');
+        out.append("\nRecent continuity events (latest engine run; detailed diagnostics)\n");
+        ArrayList<String> continuity=new ArrayList<>();
+        for(String line:lines){
+            if(!line.contains(prefix))continue;
+            String e=line.substring(line.indexOf(prefix)+prefix.length());
+            if(e.equals(ENGINE_RUN)){continuity.clear();continue;}
+            if(e.matches(PLAYBACK+"(handoff runtime (start|pass|fallback|blocked|cancelled)|handoff refused (limit|ineligible|profile|disabled|busy|cooldown|stale)|retention (peer (held|expired|reuse|stale)|selected (held|expired|reuse|stale|original)))")){
+                if(continuity.size()>=24)continuity.remove(0);
+                continuity.add(line.substring(0,line.indexOf(prefix)).trim()+" "+e);
+            }
+        }
+        if(continuity.isEmpty())out.append("Not recorded.\n");else for(String e:continuity)out.append(e).append('\n');
         out.append("\nRecent useful events (latest engine run; last UTC per event)\n");
         java.util.LinkedHashMap<String,Integer> counts=new java.util.LinkedHashMap<>();
         java.util.HashMap<String,String> timestamps=new java.util.HashMap<>();

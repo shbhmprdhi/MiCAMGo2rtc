@@ -237,15 +237,21 @@ class CameraSession {
         },peerRetentionMs);
         return true;
     }
-    resumePeer(){
+    async resumePeer(){
         if(this.peerTimer===null)return;
-        const v=this.player?.video,now=performance.now(),deadline=this.peerDeadline;
+        const p=this.player,v=p?.video,deadline=this.peerDeadline,token=this.lifecycle.token();
         this.clearPeerHold();
-        if(v&&retentionRemaining(deadline,now)>0&&
+        const valid=()=>this.player===p&&this.lifecycle.current(token)&&this.eligible()&&!focused;
+        const fresh=()=>v&&retentionRemaining(deadline,performance.now())>0&&
             retentionAllowed(sessions.size,true,this.card.ready,this.currentSource,this.card.sd,this.currentMode,
-                v.videoWidth,v.videoHeight,now-this.lastFrame,!!v.requestVideoFrameCallback)){
-            this.trace('retention peer reuse');this.setStatus('Live',true,'');
-        }else if(this.player){this.trace('retention peer stale');this.stop('switch');}
+                v.videoWidth,v.videoHeight,performance.now()-this.lastFrame,!!v.requestVideoFrameCallback);
+        // Hidden WebView composition can throttle frame callbacks. Give the
+        // same visible player a short chance to prove freshness, no new dial.
+        const until=Math.min(deadline,performance.now()+300);
+        while(valid()&&!fresh()&&performance.now()<until)await sleep(50);
+        if(!valid())return;
+        if(fresh()){this.trace('retention peer reuse');this.setStatus('Live',true,'');}
+        else if(this.player){this.trace('retention peer stale');this.stop('switch');this.start();}
     }
     async warmSuspend(){
         const p=this.player,source=this.currentSource,token=this.lifecycle.token();
@@ -363,7 +369,7 @@ class CameraSession {
     async releaseRuntimeRetained(job){
         if(!this.currentRuntime(job)||job.releasing)return;
         job.releasing=true;
-        if(job.retained){this.trace('retention selected expired');this.closeRetained(job);}
+        if(job.retained){if(job.retainedTimer!==null)this.trace('retention selected expired');this.closeRetained(job);}
         const states=await observeIdle(()=>this.currentRuntime(job),[[job.from,'old']]);
         if(this.currentRuntime(job))this.finishRuntime(job,true,states.every(s=>s==='idle'));
     }
@@ -374,14 +380,17 @@ class CameraSession {
             const opened=!!job.candidate;this.closeRuntimeCandidate(job);
             job.releasing=true;
             const states=opened?await observeIdle(()=>this.currentRuntime(job),[[job.to,'high']]):['idle'];
-            if(this.currentRuntime(job)){this.trace('retention selected original');this.finishRuntime(job,true,states.every(s=>s==='idle'));}
+            if(this.currentRuntime(job)){this.trace('retention selected original');this.finishRuntime(job,false,states.every(s=>s==='idle'));}
             return;
         }
-        const p=job.retained,v=p?.video,now=performance.now();
-        if(!v||retentionRemaining(job.retainUntil,now)<=0||
-            !handoffFrameReady('sd',v.videoWidth,v.videoHeight,job.retainedLast===null?-1:now-job.retainedLast,false,!!v.requestVideoFrameCallback)){
-            this.trace('retention selected stale');await this.releaseRuntimeRetained(job);return;
-        }
+        const p=job.retained,v=p?.video;
+        const fresh=()=>v&&retentionRemaining(job.retainUntil,performance.now())>0&&
+            handoffFrameReady('sd',v.videoWidth,v.videoHeight,job.retainedLast===null?-1:performance.now()-job.retainedLast,false,!!v.requestVideoFrameCallback);
+        const until=Math.min(job.retainUntil,performance.now()+300);
+        while(this.currentRuntime(job)&&!job.releasing&&job.retained===p&&!fresh()&&performance.now()<until)await sleep(50);
+        if(!this.currentRuntime(job)||job.releasing)return;
+        if(!fresh()){this.trace('retention selected stale');await this.releaseRuntimeRetained(job);return;}
+        const now=performance.now();
         // Reuse the already decoded original SD element without a new socket.
         job.releasing=true;this.closeRetained(job,false);
         const high=this.player;this.player=p;
@@ -863,7 +872,10 @@ function exitFullscreen(){
     if(!focused)return false;
     const session=focused;focused=null;document.body.classList.remove('focus-mode');
     session.setExpanded(false);
-    for(const other of sessions.values())if(other!==session&&other.eligible()){other.resumePeer();other.start();}
+    for(const other of sessions.values())if(other!==session&&other.eligible()){
+        other.resumePeer().catch(()=>{if(other.eligible()&&!focused){other.stop('switch');other.start();}});
+        other.start();
+    }
     nativeCall('fullscreen',{enabled:false}).catch(()=>{});
     window.scrollTo(0,previousScroll);
     return true;
