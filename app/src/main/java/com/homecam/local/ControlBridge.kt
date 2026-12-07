@@ -29,7 +29,7 @@ internal class ControlBridge(
     private val dashboardReady: () -> Unit,
     private val firstFrame: () -> Unit,
     private val stopNativeBenchmark: () -> Unit,
-    private val nativeVideo: (String, Int, Boolean, (String) -> Unit) -> Boolean
+    private val nativeVideo: (String, Int, Boolean, Long, (String) -> Unit) -> Boolean
 ) {
     private val diagnosticGeneration = Diagnostics.currentEngineGeneration()
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
@@ -90,6 +90,15 @@ internal class ControlBridge(
                         send(reply, id, EngineControl.Reply(503, "Local control busy", null))
                     }
                 }
+                "benchmark-energy" -> {
+                    if(!benchmarkArmed||!foreground())send(reply,id,EngineControl.Reply(409,"",null))
+                    else{
+                        val thermal=try{
+                            if(android.os.Build.VERSION.SDK_INT>=29)view.context.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus?.takeIf{it in 0..6}?:-1 else -1
+                        }catch(_:Exception){-1}
+                        send(reply,id,EngineControl.Reply(200,JSONObject().put("hostCpuMs",android.os.Process.getElapsedCpuTime()).put("thermal",thermal).toString(),null))
+                    }
+                }
                 "benchmark-memory" -> {
                     if (!foreground()) {
                         send(reply,id,EngineControl.Reply(409,"Not in foreground",null))
@@ -122,18 +131,19 @@ internal class ControlBridge(
                 }
                 "native-video" -> {
                     val camera = obj.optInt("camera",0).takeIf { it in 0..9999 } ?: 0
-                    val ok = !benchmarkArmed && nativeVideo(obj.optString("source"),camera,false,{})
+                    val ok = !benchmarkArmed && nativeVideo(obj.optString("source"),camera,false,4000L,{})
                     send(reply,id,EngineControl.Reply(if(ok) 200 else 400,"",null))
                 }
                 "native-benchmark" -> {
                     val source = obj.optString("source")
                     val camera = obj.optInt("camera",-1)
+                    val sampleMs=obj.optLong("sampleMs",4000L)
                     if(!benchmarkArmed||!foreground()||!view.isShown||benchmarkNativeStarts>=2||
-                        camera !in 1..9999||!source.matches(Regex("hc_[0-9a-f]{32}_q3"))){
+                        camera !in 1..9999||sampleMs !in listOf(4000L,20000L)||!source.matches(Regex("hc_[0-9a-f]{32}_q3"))){
                         send(reply,id,EngineControl.Reply(409,"unavailable",null))
                     }else{
                         benchmarkNativeStarts++
-                        val ok=nativeVideo(source,camera,true){result->
+                        val ok=nativeVideo(source,camera,true,sampleMs){result->
                             send(reply,id,EngineControl.Reply(200,result,null))
                         }
                         if(!ok)send(reply,id,EngineControl.Reply(409,"unavailable",null))

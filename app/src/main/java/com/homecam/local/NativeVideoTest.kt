@@ -63,7 +63,7 @@ internal class NativeStartup {
 
 /** Non-seekable fragmented MP4 over app-private Unix IPC; no TCP listener. */
 @UnstableApi
-internal class UnixVideoSource(private val path:String,private val base:String,private val source:String,private val lease:NativeSocketLease,private val startup:NativeStartup):BaseDataSource(false) {
+internal class UnixVideoSource(private val path:String,private val base:String,private val source:String,private val lease:NativeSocketLease,private val startup:NativeStartup,private val audio:Boolean):BaseDataSource(false) {
     private var socket: LocalSocket?=null
     private var input: BufferedInputStream?=null
     private var opened=false
@@ -75,7 +75,7 @@ internal class UnixVideoSource(private val path:String,private val base:String,p
             s.connect(LocalSocketAddress(path,LocalSocketAddress.Namespace.FILESYSTEM))
             if(!lease.current(s))throw IOException("Native test cancelled")
             s.soTimeout=6000
-            s.outputStream.write(("GET $base/api/homecam/native?src=$source HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
+            s.outputStream.write(("GET $base/api/homecam/native?src=$source${if(audio)"&audio=1" else ""} HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\n\r\n").toByteArray(Charsets.US_ASCII))
             val stream=BufferedInputStream(s.inputStream);input=stream
             fun line():String {
                 val b=java.io.ByteArrayOutputStream()
@@ -104,7 +104,7 @@ internal class UnixVideoSource(private val path:String,private val base:String,p
 
 /** Explicit video-only benchmark. The normal player remains the fallback. */
 @UnstableApi
-internal class NativeVideoTest(private val activity:MainActivity,private val path:String,private val base:String,private val source:String,private val camera:Int,private val control:EngineControl,private val parent:FrameLayout,private val automated:Boolean,private val finished:(String)->Unit){
+internal class NativeVideoTest(private val activity:MainActivity,private val path:String,private val base:String,private val source:String,private val camera:Int,private val control:EngineControl,private val parent:FrameLayout,private val automated:Boolean,private val sampleMs:Long,private val finished:(String)->Unit){
     companion object {
         fun validSource(s:String)=s.matches(Regex("(homecam_(hd|sd)|hc_[0-9a-f]{32}_(hd|sd|q3|qauto))"))
     }
@@ -126,6 +126,12 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
     private var endReason=if(automated)"cancelled" else "closed"
     private var renderedAtFirst=-1
     private var droppedAtFirst=-1
+    private var cpuAtFirst=-1L
+    private var thermalAtFirst=-1
+    private var audioSelected=false
+    private fun thermalStatus():Int=try{
+        if(Build.VERSION.SDK_INT>=29)activity.getSystemService(android.os.PowerManager::class.java)?.currentThermalStatus?.takeIf{it in 0..6}?:-1 else -1
+    }catch(_:Exception){-1}
     fun cancelAutomated(){if(automated)close()}
     private var motorReady=false
     private var motorBusy=false
@@ -263,8 +269,21 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
         val row=android.widget.LinearLayout(activity).apply{gravity=android.view.Gravity.END}
         val fit=Button(activity).apply{text="Fill";setOnClickListener{fill=!fill;zoom.reset();text=if(fill)"Fit" else "Fill";resizeVideo()}}
         val reset=Button(activity).apply{text="1×";contentDescription="Reset digital zoom";setOnClickListener{zoom.reset();applyZoom()}}
+        val audioButton=Button(activity).apply{
+            text="Audio unavailable";isEnabled=false
+            setOnClickListener{
+                val p=player?:return@setOnClickListener
+                if(closed||automated||!audioSelected)return@setOnClickListener
+                if(p.volume==0f){
+                    p.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,true)
+                    p.volume=1f;text="Mute"
+                }else{
+                    p.volume=0f;p.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT,false);text="Unmute"
+                }
+            }
+        }
         val close=Button(activity).apply{text=if(automated)"Stop benchmark" else "WebView";setOnClickListener{close()}}
-        if(!automated){row.addView(fit);row.addView(reset)}
+        if(!automated){row.addView(fit);row.addView(reset);row.addView(audioButton)}
         row.addView(close);controls.addView(row)
         if(automated)viewport.setOnTouchListener(null)
         frame.addView(controls,FrameLayout.LayoutParams(-2,-2,android.view.Gravity.BOTTOM or android.view.Gravity.END))
@@ -275,7 +294,7 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
         Diagnostics.addForRun(generation,"Native test started")
         try {
             val p=ExoPlayer.Builder(activity).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1000,3000,100,500).build()).build();player=p
-            p.volume=0f;p.setVideoSurfaceView(surface)
+            p.volume=0f;p.setHandleAudioBecomingNoisy(true);p.setVideoSurfaceView(surface)
             p.addAnalyticsListener(object:AnalyticsListener{
                 override fun onVideoDecoderInitialized(eventTime:AnalyticsListener.EventTime,decoderName:String,initializedTimestampMs:Long,initializationDurationMs:Long){
                     if(closed)return
@@ -299,8 +318,17 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
                         counters?.ensureUpdated()
                         renderedAtFirst=counters?.renderedOutputBufferCount?:-1
                         droppedAtFirst=counters?.droppedBufferCount?:-1
-                        main.postDelayed({if(!closed){endReason="sampled";close()}},4000)
+                        cpuAtFirst=android.os.Process.getElapsedCpuTime()
+                        thermalAtFirst=thermalStatus()
+                        main.postDelayed({if(!closed){endReason="sampled";close()}},sampleMs)
                     }else motorRequest()
+                }
+                override fun onTracksChanged(tracks:androidx.media3.common.Tracks){
+                    if(closed||automated)return
+                    audioSelected=tracks.isTypeSelected(C.TRACK_TYPE_AUDIO)
+                    audioButton.isEnabled=audioSelected
+                    audioButton.text=if(!audioSelected)"Audio unavailable" else if(p.volume==0f)"Unmute" else "Mute"
+                    Diagnostics.addForRun(generation,if(audioSelected)"Native audio selected" else "Native audio unavailable")
                 }
                 override fun onVideoSizeChanged(videoSize:VideoSize){
                     if(closed)return
@@ -320,13 +348,13 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
             })
             // Media3 must not open a second camera consumer on an automatic
             // load retry or non-seekable reopen. The owner lease is one-shot.
-            val media=ProgressiveMediaSource.Factory{UnixVideoSource(path,base,source,lease,startup)}
+            val media=ProgressiveMediaSource.Factory{UnixVideoSource(path,base,source,lease,startup,!automated)}
                 .setLoadErrorHandlingPolicy(object:androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(){
                     override fun getRetryDelayMsFor(loadErrorInfo:androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo):Long=C.TIME_UNSET
                 }).createMediaSource(MediaItem.fromUri("homecam-private://video"))
             p.setMediaSource(media);p.prepare();p.playWhenReady=true
             main.postDelayed({if(!first){endReason="timeout";Diagnostics.addForRun(generation,"Native first frame timeout");close()}},12000)
-            main.postDelayed({endReason=if(automated)"timeout" else "limit";close()},if(automated)18000L else 85000L)
+            main.postDelayed({endReason=if(automated)"timeout" else "limit";close()},if(automated)14000L+sampleMs else 85000L)
         } catch(_:Exception){endReason="error";Diagnostics.addForRun(generation,"Native test initialization failed");close()}
     }
     fun close(){
@@ -334,6 +362,8 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
         motorWorker.shutdownNow()
         // Close the private stream first so a blocked read can exit. No new
         // opens are admitted after this point, even if Media3 retries.
+        val cpuAtEnd=android.os.Process.getElapsedCpuTime()
+        val thermalAtEnd=if(automated)thermalStatus() else -1
         lease.cancel()
         val p=player;player=null
         try {
@@ -347,12 +377,15 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
             val dropped=counters?.droppedBufferCount?:-1
             val sampleRendered=if(automated)NativeBenchmarkPolicy.delta(renderedAtFirst,rendered) else rendered
             val sampleDropped=if(automated)NativeBenchmarkPolicy.delta(droppedAtFirst,dropped) else dropped
-            if(automated&&endReason=="sampled")endReason=NativeBenchmarkPolicy.result(videoWidth,videoHeight,firstMs,elapsed,sampleRendered)
+            if(automated&&endReason=="sampled")endReason=NativeBenchmarkPolicy.result(videoWidth,videoHeight,firstMs,elapsed,sampleRendered,sampleMs)
             val hostPss=try{android.os.Debug.getPss().takeIf{it in 1L..99999999L}?:-1L}catch(_:Exception){-1L}
             if(startedAt>0L)Diagnostics.nativeSample(generation,camera,profile,endReason,hardware,videoWidth,videoHeight,
                 elapsed,firstMs,sampleRendered,sampleDropped,
                 startup.offset(startup.headerAt,startedAt,elapsed),startup.offset(startup.firstReadAt,startedAt,elapsed),
                 startup.offset(startup.decoderAt,startedAt,elapsed),hostPss,automated)
+            if(automated)Diagnostics.nativeEnergy(generation,camera,
+                if(cpuAtFirst>=0&&cpuAtEnd>=cpuAtFirst)cpuAtEnd-cpuAtFirst else -1,
+                thermalAtFirst,thermalAtEnd)
         }catch(_:Exception){if(automated&&endReason=="sampled")endReason="failed"}
         try{p?.release()}catch(_:RuntimeException){Diagnostics.addForRun(generation,"Native release failed")}
         try{overlay?.let{parent.removeView(it)}}finally{

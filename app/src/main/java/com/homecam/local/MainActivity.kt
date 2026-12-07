@@ -233,11 +233,11 @@ class MainActivity : ComponentActivity() {
         }
         val pageRoot = checkNotNull(root)
         val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
-            playbackHints::snapshot, { resumed }, { onDashboardReady(player) }, { onFirstCameraFrame(player) }, { nativeBenchmark?.cancelAutomated() }) { source, camera, automated, done ->
+            playbackHints::snapshot, { resumed }, { onDashboardReady(player) }, { onFirstCameraFrame(player) }, { nativeBenchmark?.cancelAutomated() }) { source, camera, automated, sampleMs, done ->
             if (!resumed || web !== player || full != null || nativeBenchmark != null || !NativeVideoTest.validSource(source) ||
                 (automated && priorOrientation != null) || (!automated && priorOrientation == null)) false
             else {
-                nativeBenchmark = NativeVideoTest(this, socket, base, source, camera, control, frame, automated) { result ->
+                nativeBenchmark = NativeVideoTest(this, socket, base, source, camera, control, frame, automated, sampleMs) { result ->
                     nativeBenchmark = null
                     if(web===player){
                         if(resumed)player.requestFocus()
