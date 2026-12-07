@@ -77,6 +77,9 @@ public class DiagnosticsTest {
         if(!Diagnostics.webViewError("Uncaught TypeError: privateToken","http://127.0.0.1/privateToken",-1).equals("type error @ unknown:0"))throw new AssertionError("Browser secret exclusion");
         Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 sampleMs 4000 frames 60 fps 15 dropped 0");
         Diagnostics.frontend("Benchmark C1 overlap high 3 mse pass 2304x1296 firstMs 400 sampleMs 4000 frames 60 fps 15 dropped 0 privateToken");
+        Diagnostics.frontend("Benchmark C1 overlap cleanup 3 idle 200 ms");
+        Diagnostics.frontend("Benchmark C1 overlap cleanup 3 idle 200 ms privateToken");
+        if(!Diagnostics.sessionSnapshot().contains("cleanup 3 idle 200 ms")||Diagnostics.sessionSnapshot().contains("privateToken"))throw new AssertionError("Cleanup allowlist");
         Diagnostics.frontend("Benchmark complete");
         Diagnostics.engine("homecam_session_detail C2 A1 age 127 min unreachable auth-unknown other 120 ms");
         String report=Diagnostics.report();

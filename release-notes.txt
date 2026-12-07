@@ -1,4 +1,4 @@
-• Rebuild the embedded engine with exact Go 1.26.11 security-patched toolchain; disable automatic toolchain substitution.
-• Check the compiler version of both ABI binaries and of both engines actually packaged inside the APK.
-• Report-only dependency audits also run on same-repository unsigned PR builds; verify findings before release. Third-party module remediation remains separate.
-• Keep go2rtc 1.9.15 source pin, camera protocols, credentials, playback, signing and update identity unchanged. Physical validation pending.
+• Measure own embedded-engine PSS/RSS alongside existing host PSS and allocated Go heap; renderer memory remains unavailable.
+• Report sanitized WebView error category, bundled asset and line number; discard obsolete WebView callbacks.
+• Explicit benchmark checks registered aliases before tests and after consumer shutdown, stopping further benchmark dials on busy/retained/unknown cleanup. Local idle is not proof of remote camera closure.
+• Preserve normal streaming, credentials, signing and Alpha34 security dependencies. Seamless switching remains inactive; physical validation pending.

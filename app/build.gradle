@@ -32,6 +32,12 @@ android {
 }
 
 dependencies {
+    constraints {
+        implementation('com.google.guava:guava') {
+            version { strictly '33.8.0-android' }
+            because 'Security fixes CVE-2026-102554 and hash-flooding hardening in Guava 33.8.0'
+        }
+    }
     implementation libs.androidx.core
     implementation libs.androidx.activity
     implementation libs.androidx.webkit
@@ -52,5 +58,19 @@ tasks.register('writeReleaseDependencyInventory') {
         def output = rootProject.file('security-report/maven-inventory.json')
         output.parentFile.mkdirs()
         output.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(coordinates))
+    }
+}
+
+// Check the actual selected Android variant, not just a declaration or a Maven query.
+tasks.register('verifyGuavaRuntime') {
+    doLast {
+        ['debugRuntimeClasspath', 'releaseRuntimeClasspath'].each { name ->
+            def selected = configurations.getByName(name).incoming.resolutionResult.allComponents
+                .collect { it.moduleVersion }.findAll { it != null && it.group == 'com.google.guava' && it.name == 'guava' }
+            if (selected.size() != 1 || selected[0].version != '33.8.0-android') {
+                throw new GradleException('Unexpected Guava selection in ' + name + ': ' + selected)
+            }
+            println(name + ': ' + selected[0])
+        }
     }
 }

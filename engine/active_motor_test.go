@@ -53,3 +53,18 @@ func TestHomeCamMotorProtocolActive(t *testing.T){
     s.producers[0].mu.Unlock()
     if err!=ErrHomeCamMotorBusy{t.Fatal("busy producer should not wait")}
 }
+
+func TestHomeCamMotorProducerState(t *testing.T){
+    s:=NewStream("test")
+    if s.HomeCamProducerState()!="idle"{t.Fatal("new stream not idle")}
+    s.pending.Add(1);if s.HomeCamProducerState()!="busy"{t.Fatal("pending falsely idle")};s.pending.Add(-1)
+    s.mu.Lock();if s.HomeCamProducerState()!="busy"{t.Fatal("stream lock")};s.mu.Unlock()
+    p:=s.producers[0];p.mu.Lock();if s.HomeCamProducerState()!="busy"{t.Fatal("producer lock")};p.mu.Unlock()
+    p.state=stateMedias;p.conn=&testProtocol{};if s.HomeCamProducerState()!="retained"{t.Fatal("dialed producer falsely idle")}
+    p.state=stateStart;if s.HomeCamProducerState()!="retained"{t.Fatal("active producer without consumer falsely idle")}
+    p.state=stateNone;p.conn=nil;s.consumers=[]core.Consumer{nil};if s.HomeCamProducerState()!="retained"{t.Fatal("consumer retained")}
+    s.consumers=nil;p.receivers=[]*core.Receiver{nil};if s.HomeCamProducerState()!="retained"{t.Fatal("tracks retained")}
+    p.receivers=nil;if s.HomeCamProducerState()!="idle"{t.Fatal("local release not visible")}
+    p.state=stateExternal;if s.HomeCamProducerState()!="unknown"{t.Fatal("external producer")}
+    if NewStream([]string{"a","b"}).HomeCamProducerState()!="unknown"{t.Fatal("multiple producers")}
+}

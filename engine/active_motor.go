@@ -47,3 +47,19 @@ func(s *Stream) HomeCamProtocolInfo()(string,string,string,error){
     protocol,scope,model:=info.HomeCamProtocolInfo()
     return protocol,scope,model,nil
 }
+
+// Read-only, nonblocking snapshot for a registered stream. Idle means the
+// local producer object has no connection/tracks/consumers or pending AddConsumer.
+// It is NOT a camera-side acknowledgement or proof that Stop returned nil.
+func(s *Stream) HomeCamProducerState() string {
+    if s.pending.Load()!=0||!s.mu.TryLock(){return "busy"}
+    defer s.mu.Unlock()
+    if len(s.producers)!=1{return "unknown"}
+    p:=s.producers[0]
+    if !p.mu.TryLock(){return "busy"}
+    defer p.mu.Unlock()
+    if s.pending.Load()!=0{return "busy"}
+    if p.state==stateExternal||p.state==stateInternal{return "unknown"}
+    if len(s.consumers)>0||p.conn!=nil||p.state!=stateNone||len(p.receivers)>0||len(p.senders)>0{return "retained"}
+    return "idle"
+}

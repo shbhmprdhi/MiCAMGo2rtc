@@ -52,6 +52,12 @@ jobs:
           set -euo pipefail
           test "$(go env GOVERSION)" = "go${HOMECAM_GO_VERSION}"
           go version
+      - name: Apply scoped Go module security updates
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/patch-go-dependencies.sh upstream
+          git -C upstream diff -- go.mod go.sum
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
@@ -154,9 +160,11 @@ jobs:
       - name: Build APK without signing secrets
         env:
           TRUSTED_UPDATE: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+          SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
         shell: bash
         run: |
           set -euo pipefail
+          ./gradlew --no-daemon :app:verifyGuavaRuntime
           if [ "$TRUSTED_UPDATE" = true ]; then
             # Retry transient Maven/Google repository failures without bypassing lint.
             for attempt in 1 2 3 4; do
@@ -170,7 +178,12 @@ jobs:
             echo "DEBUG_APK=$PWD/app/build/outputs/apk/debug/app-debug.apk" >> "$GITHUB_ENV"
           else
             echo "::notice::PR/CI-only debug APK. Do not install it over the normal signed MiCamGo2RTC app."
-            ./gradlew --no-daemon :app:assembleDebug
+            if [ "$SAME_REPO_PR" = true ]; then
+              ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease
+              test -s app/build/outputs/apk/release/app-release-unsigned.apk
+            else
+              ./gradlew --no-daemon :app:assembleDebug
+            fi
             APK=MiCamGo2RTC-v${HOMECAM_VERSION}-debug.apk
             cp app/build/outputs/apk/debug/app-debug.apk "$APK"
           fi
@@ -182,6 +195,9 @@ jobs:
         run: |
           set +e
           mkdir -p security-report
+          cp upstream/go.mod security-report/resolved-go.mod
+          cp upstream/go.sum security-report/resolved-go.sum
+          (cd upstream && go list -m all) >security-report/go-modules.txt 2>&1
           for abi in arm64-v8a x86_64; do
             go version -m "app/src/main/jniLibs/$abi/libgo2rtc.so" >"security-report/buildinfo-$abi.txt" 2>&1
           done

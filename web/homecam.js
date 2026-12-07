@@ -712,6 +712,32 @@ async function benchMemory(run,camera,phase){
     try{const r=await nativeCall('benchmark-memory',{},2500);if(r.status===200){const m=JSON.parse(r.body);host=memory(m.hostPssKiB);heap=memory(m.goHeapKiB);pss=memory(m.enginePssKiB);rss=memory(m.engineRssKiB);}}catch{}
     if(benchActive(run))await benchmarkLog('C'+camera+' '+phase+' memory hostPssKiB '+host+' goHeapKiB '+heap+' enginePssKiB '+pss+' engineRssKiB '+rss);
 }
+// Bounded local observation only. No new producer, cloud request or retry.
+// An idle snapshot is not an acknowledgement from the physical camera.
+async function benchReleased(run,camera,phase,sources){
+    if(!benchActive(run))return false;
+    const started=performance.now(),deadline=started+1500;
+    let states=sources.map(()=> 'unknown');
+    do{
+        const remaining=deadline-performance.now();
+        if(remaining<=0||!benchActive(run))break;
+        states=await Promise.all(sources.map(async ([source])=>{
+            try{
+                const q=new URLSearchParams({src:source,view:'state'});
+                const r=await nativeCall('request',{method:'GET',target:'api/homecam/protocol?'+q,body:''},Math.max(1,Math.min(500,remaining)));
+                if(r.status===200){const state=JSON.parse(r.body).state;if(['idle','busy','retained','unknown'].includes(state))return state;}
+            }catch{}
+            return 'unknown';
+        }));
+        if(!benchActive(run))return false;
+        if(states.every(s=>s==='idle')||states.includes('unknown'))break;
+        await sleep(100);
+    }while(performance.now()<deadline);
+    if(!benchActive(run))return false;
+    const elapsed=metric(performance.now()-started);
+    for(let i=0;i<sources.length;i++)await benchmarkLog('C'+camera+' '+phase+' cleanup '+profileName(sources[i][0])+' '+states[i]+' '+elapsed+' ms');
+    return states.every(s=>s==='idle');
+}
 async function benchmarkPhase(run,session,phase,sources,mode){
     const camera=session.number,items=[];
     let passed=true;
@@ -744,12 +770,13 @@ async function benchmarkPhase(run,session,phase,sources,mode){
     }finally{
         for(const item of items)closeBenchPlayer(item);
         run.players=run.players.filter(i=>!i.closed);
+        if(benchActive(run)&&items.length&&!await benchReleased(run,camera,phase,items.map(i=>[i.source,i.profile])))run.cleanupFailed=true;
     }
 }
 async function runBenchmark(){
     if(benchmarkRun)return;
     if(cloudBusy||nativeTesting||!active||document.hidden||page!=='settings'){$('benchmarkStatus').textContent='Another operation is active; start the benchmark when it finishes.';return;}
-    const run={players:[],cancelled:false};benchmarkRun=run;cloudBusy=true;
+    const run={players:[],cancelled:false,cleanupFailed:false};benchmarkRun=run;cloudBusy=true;
     $('benchmark').disabled=true;$('benchmarkStop').hidden=false;
     let outcome='complete';
     try{
@@ -764,26 +791,29 @@ async function runBenchmark(){
         const mode=playableModes()[0];if(!mode){outcome='unavailable';return;}
         for(const {session,sources:[sd,high]} of selected){
             if(!benchActive(run))break;
+            if(!await benchReleased(run,session.number,'preflight',[[sd,'sd'],[high,'high']])){run.cleanupFailed=true;break;}
             await benchMemory(run,session.number,'idle');
             const sdOK=await benchmarkPhase(run,session,'sd',[[sd,'sd']],mode);
-            if(!benchActive(run))break;
+            if(!benchActive(run)||run.cleanupFailed)break;
             if(!sdOK){await benchmarkLog('C'+session.number+' high skipped');await benchmarkLog('C'+session.number+' overlap skipped');continue;}
             await sleep(200);
             if(!benchActive(run))break;
             const highOK=await benchmarkPhase(run,session,'high',[[high,'high']],mode);
-            if(!benchActive(run))break;
+            if(!benchActive(run)||run.cleanupFailed)break;
             if(!highOK){await benchmarkLog('C'+session.number+' overlap skipped');continue;}
             await sleep(200);
             if(!benchActive(run))break;
             await benchmarkPhase(run,session,'overlap',[[sd,'sd'],[high,'high']],mode);
+            if(run.cleanupFailed)break;
         }
+        if(run.cleanupFailed)outcome='unavailable';
     }catch{outcome='unavailable';}
     finally{
         for(const item of run.players)closeBenchPlayer(item);
         if(run.cancelled||!benchActive(run))outcome='cancelled';
         await benchmarkLog(outcome);
         benchmarkRun=null;cloudBusy=false;$('benchmark').disabled=false;$('benchmarkStop').hidden=true;
-        $('benchmarkStatus').textContent=outcome==='complete'?'Benchmark finished. Open the performance report to copy the measured results.':outcome==='cancelled'?'Benchmark stopped. Partial results are in the report.':'No prepared camera or local benchmark unavailable. Try normal viewing first.';
+        $('benchmarkStatus').textContent=outcome==='complete'?'Benchmark finished. Open the performance report to copy the measured results.':outcome==='cancelled'?'Benchmark stopped. Partial results are in the report.':run.cleanupFailed?'Benchmark stopped: local producer cleanup not confirmed. Partial results are in the report.':'No prepared camera or local benchmark unavailable. Try normal viewing first.';
     }
 }
 function releaseWarm(){return controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>null);}

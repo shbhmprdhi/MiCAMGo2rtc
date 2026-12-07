@@ -40,6 +40,11 @@ func TestHomeCamMotorProtocolRequest(t *testing.T){
         {"GET","src=homecam_hd&src=homecam_sd",400},
         {"GET","src=xiaomi%3A%2F%2Fsecret",400},
         {"GET","src=homecam_hd&extra=1",400},
+        {"GET","src=homecam_hd&view=state&view=state",400},
+        {"GET","src=homecam_hd&view=other",400},
+        {"POST","src=homecam_hd&view=state",400},
+        {"GET","src=homecam_hd&view=state&extra=1",400},
+        {"GET","src=hc_0123456789abcdef0123456789abcdef_q3&view=state",404},
         {"GET","src=hc_0123456789abcdef0123456789abcdef_q3",404},
     }{
         w:=httptest.NewRecorder()
