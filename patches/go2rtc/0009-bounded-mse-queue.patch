@@ -1,0 +1,270 @@
+diff --git a/www/video-rtc.js b/www/video-rtc.js
+--- a/www/video-rtc.js
++++ b/www/video-rtc.js
+@@ -14,7 +14,9 @@
+  * - Customized built-in elements (extends HTMLVideoElement) because Safari
+  * - Autoplay for WebRTC in Safari
+  */
+-export class VideoRTC extends HTMLElement {
++import {MsePendingQueue,mseTrimPoint} from './session-policy.js';
++
++export class VideoRTC extends HTMLElement {
+     constructor() {
+         super();
+ 
+@@ -330,27 +332,41 @@
+             this.pc = null;
+         }
+ 
+-        this.video.src = '';
+-        this.video.srcObject = null;
+-    }
+-
+-    /**
+-     * @returns {Array.<string>} of modes (mse, webrtc, etc.)
+-     */
+-    onopen() {
+-        // CONNECTING => OPEN
+-        this.wsState = WebSocket.OPEN;
+-
+-        this.ws.addEventListener('message', ev => {
+-            if (typeof ev.data === 'string') {
+-                const msg = JSON.parse(ev.data);
+-                for (const mode in this.onmessage) {
+-                    this.onmessage[mode](msg);
+-                }
+-            } else {
+-                this.ondata(ev.data);
+-            }
+-        });
++        if (this.disposed) {
++            this.homecamMseDispose?.();
++            this.ondata = null;
++            this.onmessage = {};
++            this.wsURL = '';
++            this.video.pause();
++            this.video.removeAttribute('src');
++            this.video.srcObject = null;
++            this.video.load();
++        } else {
++            this.video.src = '';
++            this.video.srcObject = null;
++        }
++    }
++
++    /**
++     * @returns {Array.<string>} of modes (mse, webrtc, etc.)
++     */
++    onopen() {
++        // CONNECTING => OPEN
++        this.wsState = WebSocket.OPEN;
++
++        const socket = this.ws;
++        socket.addEventListener('message', ev => {
++            if (this.disposed || this.ws !== socket) return;
++            if (typeof ev.data === 'string') {
++                const msg = JSON.parse(ev.data);
++                for (const mode in this.onmessage) {
++                    if (this.disposed || this.ws !== socket) break;
++                    this.onmessage[mode]?.(msg);
++                }
++            } else {
++                this.ondata?.(ev.data);
++            }
++        });
+ 
+         this.ondata = null;
+         this.onmessage = {};
+@@ -409,93 +425,105 @@
+         return true;
+     }
+ 
+-    onmse() {
+-        /** @type {MediaSource} */
+-        let ms;
+-
+-        if ('ManagedMediaSource' in window) {
+-            const MediaSource = window.ManagedMediaSource;
+-
+-            ms = new MediaSource();
+-            ms.addEventListener('sourceopen', () => {
+-                this.send({type: 'mse', value: this.codecs(MediaSource.isTypeSupported)});
+-            }, {once: true});
+-
+-            this.video.disableRemotePlayback = true;
+-            this.video.srcObject = ms;
+-        } else {
+-            ms = new MediaSource();
+-            ms.addEventListener('sourceopen', () => {
+-                URL.revokeObjectURL(this.video.src);
+-                this.send({type: 'mse', value: this.codecs(MediaSource.isTypeSupported)});
+-            }, {once: true});
+-
+-            this.video.src = URL.createObjectURL(ms);
+-            this.video.srcObject = null;
+-        }
+-
+-        this.play();
+-
+-        this.mseCodecs = '';
+-
+-        this.onmessage['mse'] = msg => {
+-            if (msg.type !== 'mse') return;
+-
+-            this.mseCodecs = msg.value;
+-
+-            const sb = ms.addSourceBuffer(msg.value);
+-            sb.mode = 'segments'; // segments or sequence
+-            sb.addEventListener('updateend', () => {
+-                // SourceBuffer events may arrive after the video is disposed
+-                // or the MediaSource detached. Do not read removed buffers.
+-                if (this.homecamMseBufferAttached && !this.homecamMseBufferAttached(ms, sb)) return;
+-
+-                if (!sb.updating && bufLen > 0) {
+-                    try {
+-                        const data = buf.slice(0, bufLen);
+-                        sb.appendBuffer(data);
+-                        bufLen = 0;
+-                    } catch (e) {
+-                        // console.debug(e);
+-                    }
+-                }
+-
+-                if (!sb.updating && sb.buffered && sb.buffered.length) {
+-                    const end = sb.buffered.end(sb.buffered.length - 1);
+-                    const start = end - 5;
+-                    const start0 = sb.buffered.start(0);
+-                    if (start > start0) {
+-                        sb.remove(start0, start);
+-                        ms.setLiveSeekableRange(start, end);
+-                    }
+-                    if (this.video.currentTime < start) {
+-                        this.video.currentTime = start;
+-                    }
+-                    const gap = end - this.video.currentTime;
+-                    this.video.playbackRate = this.homecamLiveRate ? this.homecamLiveRate(gap) : (gap > 0.1 ? gap : 0.1);
+-                    // console.debug('VideoRTC.buffered', gap, this.video.playbackRate, this.video.readyState);
+-                }
+-            });
+-
+-            const buf = new Uint8Array(2 * 1024 * 1024);
+-            let bufLen = 0;
+-
+-            this.ondata = data => {
+-                if (sb.updating || bufLen > 0) {
+-                    const b = new Uint8Array(data);
+-                    buf.set(b, bufLen);
+-                    bufLen += b.byteLength;
+-                    // console.debug('VideoRTC.buffer', b.byteLength, bufLen);
+-                } else {
+-                    try {
+-                        sb.appendBuffer(data);
+-                    } catch (e) {
+-                        // console.debug(e);
+-                    }
+-                }
+-            };
+-        };
+-    }
++    onmse() {
++        const managed = 'ManagedMediaSource' in window;
++        const Source = managed ? window.ManagedMediaSource : window.MediaSource;
++        const ms = new Source();
++        let objectURL = null;
++        const queue = new MsePendingQueue();
++        this.homecamMsePeak = 0;
++        let failed = false, sb = null;
++        const attached = () => !this.disposed && !failed && sb &&
++            (!this.homecamMseBufferAttached || this.homecamMseBufferAttached(ms, sb));
++        const revoke = () => {
++            if (objectURL !== null) { URL.revokeObjectURL(objectURL); objectURL = null; }
++        };
++        const cleanup = () => {
++            queue.clear();
++            revoke();
++            if (sb) {
++                sb.removeEventListener('updateend', update);
++                sb.removeEventListener('error', bufferError);
++            }
++            ms.removeEventListener('sourceopen', open);
++            ms.removeEventListener('sourceclose', cleanup);
++            if (this.homecamMseDispose === cleanup) this.homecamMseDispose = null;
++        };
++        const fail = reason => {
++            if (failed || this.disposed) return;
++            failed = true;
++            cleanup();
++            if (this.homecamMseFailure) this.homecamMseFailure(reason);
++            else if (this.ws) this.ws.close();
++        };
++        const bufferError = () => fail('buffer');
++        const append = data => {
++            try { sb.appendBuffer(data); }
++            catch { fail('append'); }
++        };
++        const update = () => {
++            if (!attached() || sb.updating) return;
++            if (queue.bytes > 0) {
++                try { append(queue.take()); }
++                catch { fail('append'); }
++                return;
++            }
++            try {
++                const ranges = sb.buffered;
++                if (!ranges.length) return;
++                const end = ranges.end(ranges.length - 1);
++                const start = end - 5;
++                const cut = mseTrimPoint(ranges.start(0), end);
++                if (cut !== null) {
++                    sb.remove(ranges.start(0), cut);
++                    ms.setLiveSeekableRange?.(cut, end);
++                }
++                if (this.video.currentTime < start) this.video.currentTime = start;
++                const gap = end - this.video.currentTime;
++                const rate = this.homecamLiveRate ? this.homecamLiveRate(gap) : (gap > 0.1 ? gap : 0.1);
++                if (this.video.playbackRate !== rate) this.video.playbackRate = rate;
++            } catch { fail('buffer'); }
++        };
++        const open = () => {
++            revoke();
++            if (!this.disposed && !failed && this.ws?.readyState === WebSocket.OPEN) {
++                this.send({type: 'mse', value: this.codecs(Source.isTypeSupported)});
++            }
++        };
++        this.homecamMseDispose = cleanup;
++        ms.addEventListener('sourceopen', open, {once:true});
++        ms.addEventListener('sourceclose', cleanup, {once:true});
++        if (managed) {
++            this.video.disableRemotePlayback = true;
++            this.video.srcObject = ms;
++        } else {
++            objectURL = URL.createObjectURL(ms);
++            this.video.src = objectURL;
++            this.video.srcObject = null;
++        }
++        this.play();
++        this.mseCodecs = '';
++        this.onmessage['mse'] = msg => {
++            if (msg.type !== 'mse' || failed || this.disposed || sb) return;
++            this.mseCodecs = msg.value;
++            try {
++                sb = ms.addSourceBuffer(msg.value);
++                sb.mode = 'segments';
++                sb.addEventListener('updateend', update);
++                sb.addEventListener('error', bufferError);
++            } catch { fail('init'); return; }
++            this.ondata = data => {
++                if (!attached()) return;
++                if (sb.updating || queue.bytes > 0) {
++                    if (!queue.push(data)) { fail('overflow'); return; }
++                    this.homecamMsePeak = queue.peak;
++                    if (!sb.updating) update();
++                } else {
++                    append(data);
++                }
++            };
++        };
++    }
+ 
+     onwebrtc() {
+         const pc = new RTCPeerConnection(this.pcConfig);
