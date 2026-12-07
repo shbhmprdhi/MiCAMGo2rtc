@@ -28,7 +28,8 @@ internal class ControlBridge(
     private val foreground: () -> Boolean,
     private val dashboardReady: () -> Unit,
     private val firstFrame: () -> Unit,
-    private val nativeVideo: (String, Int) -> Boolean
+    private val stopNativeBenchmark: () -> Unit,
+    private val nativeVideo: (String, Int, Boolean, (String) -> Unit) -> Boolean
 ) {
     private val diagnosticGeneration = Diagnostics.currentEngineGeneration()
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
@@ -37,6 +38,7 @@ internal class ControlBridge(
     private val cloudWorker = ThreadPoolExecutor(1, 1, 30, TimeUnit.SECONDS, ArrayBlockingQueue(1))
     @Volatile private var closed = false
     private var benchmarkArmed = false
+    private var benchmarkNativeStarts = 0
     private var completionTone: android.media.ToneGenerator? = null
     private var lastChimeAt = -2_000L
 
@@ -120,8 +122,26 @@ internal class ControlBridge(
                 }
                 "native-video" -> {
                     val camera = obj.optInt("camera",0).takeIf { it in 0..9999 } ?: 0
-                    val ok = nativeVideo(obj.optString("source"),camera)
+                    val ok = !benchmarkArmed && nativeVideo(obj.optString("source"),camera,false,{})
                     send(reply,id,EngineControl.Reply(if(ok) 200 else 400,"",null))
+                }
+                "native-benchmark" -> {
+                    val source = obj.optString("source")
+                    val camera = obj.optInt("camera",-1)
+                    if(!benchmarkArmed||!foreground()||!view.isShown||benchmarkNativeStarts>=2||
+                        camera !in 1..9999||!source.matches(Regex("hc_[0-9a-f]{32}_q3"))){
+                        send(reply,id,EngineControl.Reply(409,"unavailable",null))
+                    }else{
+                        benchmarkNativeStarts++
+                        val ok=nativeVideo(source,camera,true){result->
+                            send(reply,id,EngineControl.Reply(200,result,null))
+                        }
+                        if(!ok)send(reply,id,EngineControl.Reply(409,"unavailable",null))
+                    }
+                }
+                "native-benchmark-stop" -> {
+                    stopNativeBenchmark()
+                    send(reply,id,EngineControl.Reply(200,"",null))
                 }
                 "session-toast" -> {
                     val text = when (obj.optString("status")) {
@@ -140,13 +160,13 @@ internal class ControlBridge(
                     val event = obj.optString("event").take(200)
                     Diagnostics.frontendForRun(diagnosticGeneration,event)
                     when (event) {
-                        "Benchmark begin" -> benchmarkArmed = foreground() && view.isShown
+                        "Benchmark begin" -> { benchmarkArmed = foreground() && view.isShown; benchmarkNativeStarts=0 }
                         "Benchmark complete" -> {
                             val armed = benchmarkArmed
                             benchmarkArmed = false
                             if (armed && foreground() && view.isShown && view.hasWindowFocus()) playBenchmarkChime()
                         }
-                        "Benchmark cancelled", "Benchmark unavailable" -> benchmarkArmed = false
+                        "Benchmark cancelled", "Benchmark unavailable" -> { benchmarkArmed = false; stopNativeBenchmark() }
                     }
                     if (event.matches(Regex("Camera first frame [0-9]{1,8} ms"))) firstFrame()
                     send(reply, id, EngineControl.Reply(200, "", null))

@@ -81,14 +81,19 @@ final class Diagnostics {
         nativeSample(generation,camera,profile,reason,hardware,width,height,elapsed,first,rendered,dropped,-1,-1,-1,-1);
     }
     static synchronized void nativeSample(long generation,int camera,String profile,String reason,String hardware,int width,int height,long elapsed,long first,int rendered,int dropped,long header,long read,long decoder,long hostPss) {
+        nativeSample(generation,camera,profile,reason,hardware,width,height,elapsed,first,rendered,dropped,header,read,decoder,hostPss,false);
+    }
+    static synchronized void nativeSample(long generation,int camera,String profile,String reason,String hardware,int width,int height,long elapsed,long first,int rendered,int dropped,long header,long read,long decoder,long hostPss,boolean automated) {
         if(generation!=engineGeneration||camera<0||camera>9999||profile==null||!profile.matches("sd|hd|3|auto|unknown")||
-            reason==null||!reason.matches("closed|error|timeout|limit")||hardware==null||!hardware.matches("true|false|unknown")||
+            reason==null||!reason.matches("closed|error|timeout|limit|pass|failed|resolution|cancelled")||hardware==null||!hardware.matches("true|false|unknown")||
             width<0||width>99999||height<0||height>99999||elapsed<0||elapsed>999999||first< -1||first>elapsed||
             rendered< -1||dropped< -1||header< -1||header>elapsed||read< -1||read>elapsed||
             decoder< -1||decoder>elapsed||hostPss< -1||hostPss>99999999)return;
-        session("Native sample C"+camera+" "+profile+" "+reason+" hardware "+hardware+" "+width+"x"+height+
+        String metrics=profile+" "+reason+" hardware "+hardware+" "+width+"x"+height+
             " elapsed "+elapsed+" ms firstMs "+first+" rendered "+rendered+" dropped "+dropped+
-            " headerMs "+header+" firstReadMs "+read+" decoderMs "+decoder+" closeHostPssKiB "+hostPss,true);
+            " headerMs "+header+" firstReadMs "+read+" decoderMs "+decoder+" closeHostPssKiB "+hostPss;
+        if(automated)session("Benchmark C"+camera+" native "+metrics+" sampleMs "+(first<0?-1:elapsed-first),false);
+        else session("Native sample C"+camera+" "+metrics,true);
     }
     static synchronized String snapshot() { return String.join("\n", lines); }
     static synchronized String sessionSnapshot() { return String.join("\n", history); }
@@ -106,7 +111,7 @@ final class Diagnostics {
             if(e.equals(ENGINE_RUN)){latest.clear();cameraOrder="unknown";generationStart=line.substring(0,line.indexOf(prefix)).trim();continue;}
             if(e.startsWith("Camera order")){cameraOrder=e.substring("Camera order".length()).trim();continue;}
             if (e.equals("Benchmark begin")) { bench.clear(); bench.add("Started UTC: "+line.substring(0,line.indexOf(prefix)).trim()); }
-            if (e.startsWith("Benchmark ")) { if (bench.size()<32) bench.add(e.substring(10)); continue; }
+            if (e.startsWith("Benchmark ")) { if (bench.size()<48) bench.add(e.substring(10)); continue; }
             if (e.startsWith("Native sample ")) {
                 if(nativeSamples.size()>=4)nativeSamples.remove(0);
                 nativeSamples.add(line);continue;
@@ -247,9 +252,10 @@ final class Diagnostics {
         }
         if(event.startsWith("Benchmark ")) {
             if(event.matches("Benchmark (begin|complete|cancelled|unavailable)") ||
-                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (preflight|sd|high|overlap) cleanup "+PROFILE+" (idle|busy|retained|unknown) "+NUMBER+" ms") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (preflight|sd|high|overlap|native) cleanup "+PROFILE+" (idle|busy|retained|unknown) "+NUMBER+" ms") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (idle|sd|high|overlap) memory hostPssKiB (-1|[0-9]{1,8}) goHeapKiB (-1|[0-9]{1,8})( enginePssKiB (-1|[0-9]{1,8}) engineRssKiB (-1|[0-9]{1,8}))?") ||
-                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap) skipped") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap|native) skipped") ||
+                event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) native result (pass|failed|resolution|error|timeout|unavailable)") ||
                 event.matches("Benchmark C(?:0|[1-9][0-9]{0,3}) (sd|high|overlap) (sd|high) "+PROFILE+" "+MODE+" (pass|failed|resolution) "+DIM+" firstMs (-1|[0-9]{1,8}) sampleMs "+NUMBER+" frames "+NUMBER+" fps "+NUMBER+" dropped (-1|[0-9]{1,8})")) session(event,false);
             return;
         }

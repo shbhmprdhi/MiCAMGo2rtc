@@ -70,6 +70,7 @@ class MainActivity : ComponentActivity() {
         applySystemColors()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                nativeBenchmark?.let { it.close(); return }
                 if (full != null) { hideFull(); return }
                 val current = web
                 fun leave() {
@@ -105,8 +106,8 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         updater.paused()
-        nativeBenchmark?.close()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
+        nativeBenchmark?.close()
         super.onPause()
     }
 
@@ -232,14 +233,19 @@ class MainActivity : ComponentActivity() {
         }
         val pageRoot = checkNotNull(root)
         val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
-            playbackHints::snapshot, { resumed }, { onDashboardReady(player) }, { onFirstCameraFrame(player) }) { source, camera ->
-            if (!resumed || web !== player || priorOrientation == null || nativeBenchmark != null || !NativeVideoTest.validSource(source)) false
+            playbackHints::snapshot, { resumed }, { onDashboardReady(player) }, { onFirstCameraFrame(player) }, { nativeBenchmark?.cancelAutomated() }) { source, camera, automated, done ->
+            if (!resumed || web !== player || full != null || nativeBenchmark != null || !NativeVideoTest.validSource(source) ||
+                (automated && priorOrientation != null) || (!automated && priorOrientation == null)) false
             else {
-                nativeBenchmark = NativeVideoTest(this, socket, base, source, camera, control) {
+                nativeBenchmark = NativeVideoTest(this, socket, base, source, camera, control, frame, automated) { result ->
                     nativeBenchmark = null
-                    if(web===player)player.evaluateJavascript("window.homecamNativeClosed?.()", null)
+                    if(web===player){
+                        if(resumed)player.requestFocus()
+                        if(automated)done(result)
+                        else player.evaluateJavascript("window.homecamNativeClosed?.()", null)
+                    }
                 }
-                nativeBenchmark?.show()
+                try{nativeBenchmark?.show()}catch(_:RuntimeException){nativeBenchmark?.close()}
                 true
             }
         }
