@@ -2,6 +2,7 @@ package com.homecam.local
 
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
+import android.os.SystemClock
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -34,14 +35,17 @@ internal class VaultChannel(private val vault: CredentialVault, private val lega
     }
 
     fun connect(path: String, initial: ByteArray): LocalSocket {
-        repeat(100) {
+        val began = SystemClock.elapsedRealtime()
+        while (true) {
             val socket = LocalSocket()
             try {
                 socket.connect(LocalSocketAddress(path, LocalSocketAddress.Namespace.FILESYSTEM))
             } catch (_: IOException) {
                 socket.close()
-                Thread.sleep(100)
-                return@repeat
+                val delay = StartupPolicy.pauseMs(SystemClock.elapsedRealtime() - began, StartupPolicy.VAULT_TIMEOUT_MS)
+                if (delay == 0L) break
+                Thread.sleep(delay)
+                continue
             }
             try {
                 socket.soTimeout = 15_000

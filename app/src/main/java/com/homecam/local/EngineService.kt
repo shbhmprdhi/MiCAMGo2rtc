@@ -245,36 +245,22 @@ class EngineService : Service() {
 
     private fun awaitReady(child: Process, endpoint: String, socket: String, base: String) {
         val control = EngineControl(socket, base)
-        repeat(100) {
+        val began = SystemClock.elapsedRealtime()
+        while (true) {
             if (!active) throw InterruptedException()
             if (!child.isAlive) throw IOException("Engine process exited")
             try {
-                if (control.request("GET", "api", timeout = 300).status == 200 &&
-                    tcpStatus(endpoint + "homecam.html") == 200 &&
-                    tcpStatus(endpoint + "homecam.js") == 200 &&
-                    tcpStatus(endpoint + "video-rtc.js") == 200 &&
-                    tcpStatus(endpoint + "session-policy.js") == 200 &&
-                    control.request("GET", "api/homecam/cameras", timeout = 300).status == 200 &&
-                    // A deliberately invalid read-only request verifies actual
-                    // Unix route registration/allowlist, without moving a camera.
-                    control.request("GET", "api/homecam/motor", timeout = 300).status == 400 &&
-                    control.request("GET", "api/homecam/protocol", timeout = 300).status == 400 &&
-                    tcpStatus(endpoint + "api/homecam/protocol") == 404 &&
-                    control.request("GET", "api/homecam/native", timeout = 300).status == 400 &&
-                    tcpStatus(endpoint + "api/homecam/native") == 404 &&
-                    tcpStatus(endpoint + "api/homecam/benchmark-memory") == 404 &&
-                    control.request("POST", "api/homecam/session-retry", timeout = 300).status == 400 &&
-                    tcpStatus(endpoint + "api/homecam/session-retry") == 404 &&
-                    tcpStatus(endpoint + "api/homecam/warm") == 404 &&
-                    tcpStatus(endpoint + "api/homecam/motor") == 404 &&
-                    tcpStatus(endpoint + "api/homecam/cameras") == 404 &&
-                    tcpStatus(endpoint + "api/xiaomi") == 404 &&
-                    tcpStatus(endpoint + "api/streams") == 404) {
+                if (StartupPolicy.ready(BuildConfig.DEBUG,
+                        { method, path -> control.request(method, path, timeout = 300).status },
+                        { path -> tcpStatus(endpoint + path) })) {
                     Log.i("HomeCam", "Private control ready; TCP control blocked")
+                    if (BuildConfig.DEBUG) Log.i("HomeCam", "Extended startup route checks passed")
                     return
                 }
             } catch (_: IOException) { /* Listeners not ready yet. */ }
-            Thread.sleep(100)
+            val delay = StartupPolicy.pauseMs(SystemClock.elapsedRealtime() - began, StartupPolicy.READINESS_TIMEOUT_MS)
+            if (delay == 0L) break
+            Thread.sleep(delay)
         }
         throw IOException("Engine readiness timeout")
     }

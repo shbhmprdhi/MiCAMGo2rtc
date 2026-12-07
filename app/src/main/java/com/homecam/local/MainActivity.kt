@@ -32,20 +32,32 @@ class MainActivity : ComponentActivity() {
     private val engineObserver: (EngineService.State) -> Unit = { state ->
         when (state) {
             is EngineService.State.Ready -> {
+                warmEligible = false
                 if (root != state.root || web == null) {
                     releaseWeb()
                     root = state.root
                     showWeb(EngineControl(state.socket, state.base), state.mediaTicket, state.socket, state.base)
                 }
             }
-            EngineService.State.Starting -> showEngineMessage("Starting MiCamGo2RTC…")
-            is EngineService.State.Retrying -> showEngineMessage("Restarting camera engine…")
-            EngineService.State.Failed -> showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
-            EngineService.State.Stopped -> showEngineMessage("Camera engine stopped. Tap Retry to start.")
+            EngineService.State.Starting -> showStarting("Starting MiCamGo2RTC…")
+            is EngineService.State.Retrying -> showStarting("Restarting camera engine…")
+            EngineService.State.Failed -> {
+                discardPreparedWeb()
+                showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
+            }
+            EngineService.State.Stopped -> {
+                discardPreparedWeb()
+                showEngineMessage("Camera engine stopped. Tap Retry to start.")
+            }
         }
     }
 
     private var web: WebView? = null
+    // Detached and blank until the exact engine generation is ready.
+    private var preparedWeb: WebView? = null
+    private var started = false
+    private var warmEligible = false
+    private var warmPosted = false
     private lateinit var frame: FrameLayout
     private var full: View? = null
     private var fullCallback: WebChromeClient.CustomViewCallback? = null
@@ -91,6 +103,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        started = true
         EngineService.observe(engineObserver)
         startEngineService()
     }
@@ -113,7 +126,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        started = false
         EngineService.removeObserver(engineObserver)
+        discardPreparedWeb()
         super.onStop()
     }
 
@@ -122,8 +137,41 @@ class MainActivity : ComponentActivity() {
             startForegroundService(android.content.Intent(this, EngineService::class.java))
         } catch (e: Exception) {
             Diagnostics.add("Engine service start failed: " + Diagnostics.classify(e.message))
+            discardPreparedWeb()
             showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
         }
+    }
+
+    private fun showStarting(message: String) {
+        showEngineMessage(message)
+        warmEligible = true
+        scheduleWebWarmup()
+    }
+
+    // WebView stays on the UI thread. Post after the service starts its worker
+    // and the native loading shell has drawn once.
+    private fun scheduleWebWarmup() {
+        if (!started || closed || isFinishing || !firstDrawLogged || !warmEligible ||
+            root != null || web != null || preparedWeb != null || warmPosted) return
+        warmPosted = true
+        window.decorView.post {
+            warmPosted = false
+            if (!started || closed || isFinishing || !warmEligible ||
+                root != null || web != null || preparedWeb != null) return@post
+            try {
+                preparedWeb = newWebView()
+                Diagnostics.add("WebView prepared while engine starting")
+                Log.i("HomeCam", "WebView prepared while engine starting")
+            } catch (_: RuntimeException) {
+                Log.w("HomeCam", "WebView warmup unavailable")
+            }
+        }
+    }
+
+    private fun discardPreparedWeb() {
+        warmEligible = false
+        preparedWeb?.destroy()
+        preparedWeb = null
     }
 
     private fun showEngineMessage(message: String) {
@@ -204,7 +252,10 @@ class MainActivity : ComponentActivity() {
                         firstDrawLogged = true
                         Log.i("HomeCam", "Native shell first draw " + (SystemClock.elapsedRealtime() - activityStart) + " ms")
                     }
-                    layout.post { if (layout.viewTreeObserver.isAlive) layout.viewTreeObserver.removeOnDrawListener(this) }
+                    layout.post {
+                            if (layout.viewTreeObserver.isAlive) layout.viewTreeObserver.removeOnDrawListener(this)
+                            scheduleWebWarmup()
+                        }
                 }
             })
         }
@@ -216,22 +267,38 @@ class MainActivity : ComponentActivity() {
         return uri?.toString()?.startsWith(endpoint) == true
     }
 
-    private fun showWeb(control: EngineControl, mediaTicket: String, socket: String, base: String) {
-        frame = FrameLayout(this)
+    private fun newWebView(): WebView {
         WebView.setWebContentsDebuggingEnabled(false)
         val player = WebView(this)
+        try {
+            player.setBackgroundColor(getColor(R.color.app_background))
+            player.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = false
+                mediaPlaybackRequiresUserGesture = false
+                allowFileAccess = false
+                allowContentAccess = false
+                mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                saveFormData = false
+                cacheMode = WebSettings.LOAD_NO_CACHE
+            }
+            return player
+        } catch (e: RuntimeException) {
+            player.destroy()
+            throw e
+        }
+    }
+
+    private fun showWeb(control: EngineControl, mediaTicket: String, socket: String, base: String) {
+        frame = FrameLayout(this)
+        val warmed = preparedWeb
+        preparedWeb = null
+        val player = try { warmed ?: newWebView() } catch (_: RuntimeException) {
+            loading("Update Android System WebView to use secure local control.")
+            return
+        }
         web = player
         player.setBackgroundColor(getColor(R.color.app_background))
-        player.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = false
-            mediaPlaybackRequiresUserGesture = false
-            allowFileAccess = false
-            allowContentAccess = false
-            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            saveFormData = false
-            cacheMode = WebSettings.LOAD_NO_CACHE
-        }
         val pageRoot = checkNotNull(root)
         val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
             playbackHints::snapshot, { resumed }, { onDashboardReady(player) }, { onFirstCameraFrame(player) }, { nativeBenchmark?.cancelAutomated() }) { source, camera, automated, sampleMs, done ->
@@ -483,6 +550,7 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         closed = true
         updater.close()
+        discardPreparedWeb()
         releaseWeb()
         if (isFinishing) stopService(android.content.Intent(this, EngineService::class.java))
         super.onDestroy()

@@ -1,2 +1,2 @@
-• Stable live-viewing baseline with SD Home previews, maximum-quality fullscreen, audio, PTZ and zoom.
-• Retains bounded MSE buffering, optional smooth quality switching, local session reuse and signed in-place updates.
+• Prepare the WebView while the camera engine starts, with faster bounded local readiness polling.
+• Preserve private control checks, live playback, diagnostics and signed in-place updates; static startup probes remain in CI debug validation.
