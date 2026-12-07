@@ -78,12 +78,17 @@ final class Diagnostics {
         }
     }
     static synchronized void nativeSample(long generation,int camera,String profile,String reason,String hardware,int width,int height,long elapsed,long first,int rendered,int dropped) {
+        nativeSample(generation,camera,profile,reason,hardware,width,height,elapsed,first,rendered,dropped,-1,-1,-1,-1);
+    }
+    static synchronized void nativeSample(long generation,int camera,String profile,String reason,String hardware,int width,int height,long elapsed,long first,int rendered,int dropped,long header,long read,long decoder,long hostPss) {
         if(generation!=engineGeneration||camera<0||camera>9999||profile==null||!profile.matches("sd|hd|3|auto|unknown")||
             reason==null||!reason.matches("closed|error|timeout|limit")||hardware==null||!hardware.matches("true|false|unknown")||
             width<0||width>99999||height<0||height>99999||elapsed<0||elapsed>999999||first< -1||first>elapsed||
-            rendered< -1||dropped< -1)return;
+            rendered< -1||dropped< -1||header< -1||header>elapsed||read< -1||read>elapsed||
+            decoder< -1||decoder>elapsed||hostPss< -1||hostPss>99999999)return;
         session("Native sample C"+camera+" "+profile+" "+reason+" hardware "+hardware+" "+width+"x"+height+
-            " elapsed "+elapsed+" ms firstMs "+first+" rendered "+rendered+" dropped "+dropped,true);
+            " elapsed "+elapsed+" ms firstMs "+first+" rendered "+rendered+" dropped "+dropped+
+            " headerMs "+header+" firstReadMs "+read+" decoderMs "+decoder+" closeHostPssKiB "+hostPss,true);
     }
     static synchronized String snapshot() { return String.join("\n", lines); }
     static synchronized String sessionSnapshot() { return String.join("\n", history); }

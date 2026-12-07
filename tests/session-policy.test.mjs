@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 const code=readFileSync(new URL('../web/session-policy.js',import.meta.url),'utf8');
-const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
+const {PlaybackPolicy,playableModes,isCard,cameraCandidates,ResolutionPlan,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,watchdogFailure,startupWatchdogMs,stallWatchdogMs,settleBudgetMs,LocalRecovery,diagnosticSlot}=await import('data:text/javascript;base64,'+Buffer.from(code).toString('base64'));
 test('transport fallback and retry budget are camera-local',()=>{
   const a=new PlaybackPolicy(['mse','webrtc']), b=new PlaybackPolicy(['mse','webrtc']);
   assert.equal(a.mode,'mse');assert.equal(a.fail(0),1000);assert.equal(a.mode,'webrtc');
@@ -212,4 +212,13 @@ test('media errors are mapped only from standard numeric codes',()=>{
 test('native handoff refuses stale, hidden and cancelled requests',()=>{
   const valid=[true,false,'home',true,true,true];assert.equal(nativeHandoffAllowed(...valid),true);
   for(let i=0;i<valid.length;i++){const a=valid.slice();a[i]=i===2?'settings':!a[i];assert.equal(nativeHandoffAllowed(...a),false);}
+});
+
+test('MSE late buffer callbacks ignore disposed, closed and removed buffers',()=>{
+    const sb={},ms={readyState:'open',sourceBuffers:[sb]};
+    assert.equal(mseBufferAttached(false,ms,sb),true);
+    assert.equal(mseBufferAttached(true,ms,sb),false);
+    assert.equal(mseBufferAttached(false,{...ms,readyState:'closed'},sb),false);
+    assert.equal(mseBufferAttached(false,{...ms,sourceBuffers:[]},sb),false);
+    assert.equal(mseBufferAttached(false,null,sb),false);
 });

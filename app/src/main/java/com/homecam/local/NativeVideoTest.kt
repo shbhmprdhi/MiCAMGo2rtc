@@ -53,9 +53,18 @@ internal class NativeSocketLease {
     }
 }
 
+/** Monotonic native startup milestones; one loader writes, UI reads. */
+internal class NativeStartup {
+    @Volatile var headerAt=0L
+    @Volatile var firstReadAt=0L
+    var decoderAt=0L
+    fun offset(at:Long,started:Long,elapsed:Long):Long =
+        if(at>=started&&started>0L&&at-started<=elapsed)at-started else -1L
+}
+
 /** Non-seekable fragmented MP4 over app-private Unix IPC; no TCP listener. */
 @UnstableApi
-internal class UnixVideoSource(private val path:String,private val base:String,private val source:String,private val lease:NativeSocketLease):BaseDataSource(false) {
+internal class UnixVideoSource(private val path:String,private val base:String,private val source:String,private val lease:NativeSocketLease,private val startup:NativeStartup):BaseDataSource(false) {
     private var socket: LocalSocket?=null
     private var input: BufferedInputStream?=null
     private var opened=false
@@ -79,6 +88,7 @@ internal class UnixVideoSource(private val path:String,private val base:String,p
             repeat(64){if(!ended){val h=line();if(h.isEmpty())ended=true else if(h.startsWith("Transfer-Encoding:",true))throw IOException("Unexpected transfer encoding")}}
             if(!ended)throw IOException("Invalid native headers")
             if(!lease.current(s))throw IOException("Native test cancelled")
+            startup.headerAt=SystemClock.elapsedRealtime()
             opened=true;transferStarted(spec);return C.LENGTH_UNSET.toLong()
         }catch(e:Exception){close();throw IOException("Private native stream failed",e)}
     }
@@ -86,6 +96,7 @@ internal class UnixVideoSource(private val path:String,private val base:String,p
         if(length==0)return 0
         val n=input?.read(buffer,offset,length)?:throw IOException("Native stream closed")
         if(n<0)return C.RESULT_END_OF_INPUT
+        if(n>0&&startup.firstReadAt==0L)startup.firstReadAt=SystemClock.elapsedRealtime()
         bytesTransferred(n);return n
     }
     override fun getUri():Uri=Uri.parse("homecam-private://video")
@@ -104,6 +115,7 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
     @Volatile private var closed=false
     private var first=false
     private val lease=NativeSocketLease()
+    private val startup=NativeStartup()
     private val generation=Diagnostics.currentEngineGeneration()
     private var firstAt=0L
     private var startedAt=0L
@@ -256,10 +268,12 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
         startedAt=began
         Diagnostics.addForRun(generation,"Native test started")
         try {
-            val p=ExoPlayer.Builder(activity).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1000,3000,250,500).build()).build();player=p
+            val p=ExoPlayer.Builder(activity).setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMs(1000,3000,100,500).build()).build();player=p
             p.volume=0f;p.setVideoSurfaceView(surface)
             p.addAnalyticsListener(object:AnalyticsListener{
                 override fun onVideoDecoderInitialized(eventTime:AnalyticsListener.EventTime,decoderName:String,initializedTimestampMs:Long,initializationDurationMs:Long){
+                    if(closed)return
+                    if(startup.decoderAt==0L)startup.decoderAt=SystemClock.elapsedRealtime()
                     hardware=if(Build.VERSION.SDK_INT>=29) try{MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.firstOrNull{it.name==decoderName}?.isHardwareAccelerated?.toString()?:"unknown"}catch(_:Exception){"unknown"}else "unknown"
                     Diagnostics.addForRun(generation,"Native decoder hardware "+hardware+" init "+initializationDurationMs.coerceIn(0,999999)+" ms")
                 }
@@ -294,7 +308,7 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
             })
             // Media3 must not open a second camera consumer on an automatic
             // load retry or non-seekable reopen. The owner lease is one-shot.
-            val media=ProgressiveMediaSource.Factory{UnixVideoSource(path,base,source,lease)}
+            val media=ProgressiveMediaSource.Factory{UnixVideoSource(path,base,source,lease,startup)}
                 .setLoadErrorHandlingPolicy(object:androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(){
                     override fun getRetryDelayMsFor(loadErrorInfo:androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo):Long=C.TIME_UNSET
                 }).createMediaSource(MediaItem.fromUri("homecam-private://video"))
@@ -315,10 +329,13 @@ internal class NativeVideoTest(private val activity:MainActivity,private val pat
             val counters=p?.videoDecoderCounters
             counters?.ensureUpdated()
             val profile=when(source.substringAfterLast('_')){"q3"->"3";"qauto"->"auto";"sd"->"sd";"hd"->"hd";else->"unknown"}
+            val elapsed=(now-startedAt).coerceIn(0L,999999L)
+            val hostPss=try{android.os.Debug.getPss().takeIf{it in 1L..99999999L}?:-1L}catch(_:Exception){-1L}
             if(startedAt>0L)Diagnostics.nativeSample(generation,camera,profile,endReason,hardware,videoWidth,videoHeight,
-                (now-startedAt).coerceIn(0L,999999L),
-                if(firstAt>0L)(firstAt-startedAt).coerceIn(0L,999999L) else -1L,
-                counters?.renderedOutputBufferCount?:-1,counters?.droppedBufferCount?:-1)
+                elapsed,startup.offset(firstAt,startedAt,elapsed),
+                counters?.renderedOutputBufferCount?:-1,counters?.droppedBufferCount?:-1,
+                startup.offset(startup.headerAt,startedAt,elapsed),startup.offset(startup.firstReadAt,startedAt,elapsed),
+                startup.offset(startup.decoderAt,startedAt,elapsed),hostPss)
         }catch(_:Exception){/* Optional measurement must not interrupt shutdown. */}
         try{p?.release()}catch(_:RuntimeException){Diagnostics.addForRun(generation,"Native release failed")}
         try{dialog?.dismiss()}finally{

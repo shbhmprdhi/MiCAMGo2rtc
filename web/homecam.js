@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,mseBufferAttached,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -82,6 +82,7 @@ class HomeVideo extends VideoRTC {
     oninit(){super.oninit();this.video.muted=true;this.video.autoplay=true;this.video.controls=false;}
     homecamMediaError(code){event('Media element error '+(this.disposed?'disposed':'active')+' '+mediaErrorCategory(code));}
     homecamLiveRate(gap){return livePlaybackRate(gap,this.relaxedBuffer===true);}
+    homecamMseBufferAttached(ms,sb){return mseBufferAttached(this.disposed,ms,sb);}
     onconnect(){return !this.disposed&&super.onconnect();}
     onopen(){
         if(this.disposed)return [];

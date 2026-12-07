@@ -196,3 +196,8 @@ export function mediaErrorCategory(code){
 export function nativeHandoffAllowed(active,hidden,page,focused,samePlayer,requested){
     return active===true&&hidden===false&&page==='home'&&focused===true&&samePlayer===true&&requested===true;
 }
+
+// Late updateend after MediaSource detachment must not touch a removed SourceBuffer.
+export function mseBufferAttached(disposed,ms,sb){
+    return !disposed&&ms?.readyState==='open'&&Array.from(ms.sourceBuffers||[]).includes(sb);
+}

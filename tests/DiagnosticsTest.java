@@ -110,12 +110,14 @@ public class DiagnosticsTest {
         Diagnostics.engineForRun(second,"homecam_session_detail C1 A1 age 22 min accepted none none 100 ms");
         Diagnostics.engineForRun(second,"homecam_session_detail C1 A2 age 22 min accepted none none 101 ms");
         Diagnostics.nativeSample(first,1,"3","closed","true",2304,1296,1000,100,20,1);
-        Diagnostics.nativeSample(second,2,"3","closed","true",2304,1296,1000,100,20,1);
+        Diagnostics.nativeSample(second,2,"3","closed","true",2304,1296,1000,100,20,1,10,12,80,12345);
+        Diagnostics.nativeSample(second,2,"3","closed","true",2304,1296,1000,100,20,1,1001,12,80,12345);
         Diagnostics.nativeSample(second,2,"3","error","unknown",0,0,1000,2000,-1,-1);
         Diagnostics.nativeSample(second,2,"privateToken","closed","true",2304,1296,1000,100,20,1);
         String correlated=Diagnostics.report();
         if(!correlated.contains("Native sample C2 3 closed hardware true 2304x1296 elapsed 1000 ms firstMs 100 rendered 20 dropped 1")||
-            correlated.contains("Native sample C1")||correlated.contains("firstMs 2000"))throw new AssertionError("Native sample generation/bounds");
+            !correlated.contains("headerMs 10 firstReadMs 12 decoderMs 80 closeHostPssKiB 12345")||
+            correlated.contains("headerMs 1001")||correlated.contains("Native sample C1")||correlated.contains("firstMs 2000"))throw new AssertionError("Native sample generation/bounds");
         for(int i=0;i<6;i++)Diagnostics.nativeSample(second,2,"sd","closed","true",640,360,2000+i,200,30,0);
         for(int i=0;i<300;i++)Diagnostics.add("native summary eviction test");
         String preserved=Diagnostics.report();

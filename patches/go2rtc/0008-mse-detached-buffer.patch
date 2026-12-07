@@ -1,0 +1,14 @@
+diff --git a/www/video-rtc.js b/www/video-rtc.js
+--- a/www/video-rtc.js
++++ b/www/video-rtc.js
+@@ -446,6 +446,10 @@
+             const sb = ms.addSourceBuffer(msg.value);
+             sb.mode = 'segments'; // segments or sequence
+             sb.addEventListener('updateend', () => {
++                // SourceBuffer events may arrive after the video is disposed
++                // or the MediaSource detached. Do not read removed buffers.
++                if (this.homecamMseBufferAttached && !this.homecamMseBufferAttached(ms, sb)) return;
++
+                 if (!sb.updating && bufLen > 0) {
+                     try {
+                         const data = buf.slice(0, bufLen);
