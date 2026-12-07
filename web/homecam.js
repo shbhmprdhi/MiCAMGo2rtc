@@ -195,7 +195,13 @@ class CameraSession {
             this.observeQuality();
         }else if(lease){
             this.setStatus('Switching quality…',true,'');this.applyZoom();
-            this.runRuntimeHandoff(this.handoff).catch(()=>{if(this.handoff){this.cancelRuntimeHandoff();this.stop('switch');this.start();}});
+            const job=this.handoff;
+            this.runRuntimeHandoff(job).catch(()=>{
+                if(this.handoff!==job)return;
+                // Unexpected exceptions may leave cleanup unconfirmed. Cancel
+                // both consumers and require explicit Retry, never blind redial.
+                this.stop('switch');this.setStatus('Connection unavailable',false,'Try again');this.retry.hidden=false;
+            });
         }else this.start();
     }
     update(card){
