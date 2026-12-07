@@ -1,5 +1,5 @@
 import {VideoRTC} from './video-rtc.js';
-import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
+import {PlaybackPolicy,playableModes,isCard,cameraCandidates,viewingPlan,zoomBounds,clampZoom,clampPan,livePlaybackRate,shouldPlay,frameDelta,needsRenewal,nextRenewal,canRestoreConnection,renewalPass,PlaybackEpoch,bootstrapHints,reusablePlayback,shouldObserveQuality,warmHandoffBudgetMs,benchmarkProfiles,benchmarkOutcome,mediaErrorCategory,nativeHandoffAllowed,watchdogFailure,settleBudgetMs,LocalRecovery,diagnosticSlot} from './session-policy.js';
 const $=id=>document.getElementById(id);
 const el=(tag,cls,text)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node;};
 let sequence=0;
@@ -594,13 +594,18 @@ class CameraSession {
         this.tapTimer=setTimeout(()=>{this.lastTap=0;if(!this.expanded)return;if(this.node.classList.contains('controls-hidden'))this.showControls();else if(this.first!==null){clearTimeout(this.controlTimer);this.node.classList.add('controls-hidden');}},310);
     }
     async nativeTest(){
-        if(!this.expanded||!this.player||this.first===null||nativeTesting)return;
-        const source=this.currentSource;nativeTesting=true;syncPlaybackTicker();
-        // Retain the active 2K connection briefly across the explicit native handoff.
-        try{await api('homecam/warm',{src:source},{method:'POST'});}catch{}
+        if(!this.expanded||!this.player||this.first===null||nativeTesting||cloudBusy||!this.eligible())return;
+        const source=this.currentSource,p=this.player,token=this.lifecycle.token();nativeTesting=true;syncPlaybackTicker();
+        // Retain only the existing source, with a bounded UI wait and stale
+        // callback guard. An acknowledgement after cancellation releases holds.
+        const valid=()=>nativeHandoffAllowed(active,document.hidden,page,focused===this,this.player===p&&this.lifecycle.current(token),nativeTesting);
+        let timer;
+        const warm=controlFetch('homecam/warm',{src:source},{method:'POST'}).then(r=>{if(!nativeTesting||!active||document.hidden||page!=='home'||focused!==this)releaseWarm();return r;}).catch(()=>null);
+        try{await Promise.race([warm,new Promise(resolve=>{timer=setTimeout(resolve,warmHandoffBudgetMs);})]);}finally{clearTimeout(timer);}
+        if(!valid()){releaseWarm();window.homecamNativeClosed();return;}
         for(const s of sessions.values())s.suspend();
         try{const r=await nativeCall('native-video',{source});if(r.status!==200)throw Error('Native test unavailable');}
-        catch{window.homecamNativeClosed();}
+        catch{releaseWarm();window.homecamNativeClosed();}
     }
     fullscreen(){
         if(this.expanded){exitFullscreen();return;}
@@ -626,7 +631,7 @@ function exitFullscreen(){
     return true;
 }
 window.homecamBack=()=>{if(exitFullscreen())return true;if(page==='settings'){showPage('home');return true;}return false;};
-window.homecamNativeClosed=()=>{nativeTesting=false;syncPlaybackTicker();for(const s of sessions.values())if(s.eligible())s.start();};
+window.homecamNativeClosed=()=>{nativeTesting=false;releaseWarm();syncPlaybackTicker();for(const s of sessions.values())if(s.eligible())s.start();};
 window.addEventListener('resize',()=>{if(focused)focused.applyZoom();});
 function publishCameraOrder(force=false){
     const order='Camera order'+[...sessions.values()].slice(0,16).map(s=>' C'+s.number).join('');

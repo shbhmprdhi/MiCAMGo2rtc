@@ -1,4 +1,3 @@
-• Play one brief completion chime after a finished foreground benchmark; honor silent/vibrate and notification volume, no chime on cancellation or unavailable cleanup.
-• Record fixed browser MediaError categories and whether the player was active or disposed; avoid raw VideoRTC error objects without changing reconnect behavior.
-• Record anonymous MISS media-stop write and local connection-close outcomes/timing plus media-reader exit. No new camera commands or shutdown changes; remote camera release is not proven.
-• Preserve Alpha35 memory/cleanup diagnostics, Alpha34 security fixes, credential policy and signing. Physical validation pending; seamless switching remains inactive.
+• Harden opt-in native video tests: one private media open per explicit request, no automatic Media3 load retry, close socket before releasing player, reject stale or nonforeground handoffs.
+• Add native rendered/dropped decoder counter summary with elapsed and time since first frame, generation-safe diagnostics.
+• Keep native video muted and opt-in, one engine slot and existing duration limits, normal MSE/WebRTC, credentials, security and signing unchanged. Physical native test pending; seamless switching remains inactive.

@@ -109,7 +109,11 @@ public class DiagnosticsTest {
         Diagnostics.engineForRun(first,"homecam_session_detail C2 A9 age 21 min unreachable transport timeout 50 ms");
         Diagnostics.engineForRun(second,"homecam_session_detail C1 A1 age 22 min accepted none none 100 ms");
         Diagnostics.engineForRun(second,"homecam_session_detail C1 A2 age 22 min accepted none none 101 ms");
+        Diagnostics.nativeSample(first,1000,900,20,1);
+        Diagnostics.nativeSample(second,1000,900,20,1);
+        Diagnostics.nativeSample(second,1000,2000,20,1);
         String correlated=Diagnostics.report();
+        if(!correlated.contains("Native sample elapsed 1000 ms sinceFirst 900 ms rendered 20 dropped 1")||correlated.contains("sinceFirst 2000"))throw new AssertionError("Native sample generation/bounds");
         if(!correlated.contains("Dashboard order, top to bottom: C1 C2")||!correlated.contains("failed media-probe eof: 1")||!correlated.contains("accepted none none: 2")||!correlated.contains("C1 A1 age 22")||!correlated.contains("C1 A2 age 22")||correlated.contains("C2 A1 age 20")||correlated.contains("C2 A9")||correlated.contains("Old generation event")||correlated.contains("Late old generation event")||correlated.contains("privateToken"))throw new AssertionError(correlated);
         Diagnostics.clearSessions();
         if(!Diagnostics.sessionSnapshot().isEmpty())throw new AssertionError("History clear");

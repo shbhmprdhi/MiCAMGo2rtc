@@ -233,11 +233,11 @@ class MainActivity : ComponentActivity() {
         val pageRoot = checkNotNull(root)
         val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
             playbackHints::snapshot, { resumed }, { onDashboardReady(player) }, { onFirstCameraFrame(player) }) { source ->
-            if (priorOrientation == null || nativeBenchmark != null || !NativeVideoTest.validSource(source)) false
+            if (!resumed || web !== player || priorOrientation == null || nativeBenchmark != null || !NativeVideoTest.validSource(source)) false
             else {
                 nativeBenchmark = NativeVideoTest(this, socket, base, source) {
                     nativeBenchmark = null
-                    web?.evaluateJavascript("window.homecamNativeClosed?.()", null)
+                    if(web===player)player.evaluateJavascript("window.homecamNativeClosed?.()", null)
                 }
                 nativeBenchmark?.show()
                 true

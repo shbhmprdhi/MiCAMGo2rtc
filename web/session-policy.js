@@ -191,3 +191,8 @@ export function diagnosticSlot(card){
 export function mediaErrorCategory(code){
     switch(code){case 1:return 'aborted';case 2:return 'network';case 3:return 'decode';case 4:return 'unsupported';default:return 'unknown';}
 }
+
+// Admission recheck after asynchronous native handoff preparation.
+export function nativeHandoffAllowed(active,hidden,page,focused,samePlayer,requested){
+    return active===true&&hidden===false&&page==='home'&&focused===true&&samePlayer===true&&requested===true;
+}

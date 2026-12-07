@@ -77,6 +77,10 @@ final class Diagnostics {
             if (dirtyRecent || dirtyHistory) schedule();
         }
     }
+    static synchronized void nativeSample(long generation,long elapsed,long playing,int rendered,int dropped) {
+        if(generation!=engineGeneration||elapsed<0||elapsed>999999||playing< -1||playing>elapsed||rendered< -1||dropped< -1)return;
+        add("Native sample elapsed "+elapsed+" ms sinceFirst "+playing+" ms rendered "+rendered+" dropped "+dropped);
+    }
     static synchronized String snapshot() { return String.join("\n", lines); }
     static synchronized String sessionSnapshot() { return String.join("\n", history); }
     // One compact report; preserve the bounded historical stores, but never dump them.
