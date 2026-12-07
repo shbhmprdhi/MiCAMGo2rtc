@@ -30,6 +30,7 @@ internal class ControlBridge(
     private val firstFrame: () -> Unit,
     private val nativeVideo: (String) -> Boolean
 ) {
+    private val diagnosticGeneration = Diagnostics.currentEngineGeneration()
     private val origin = Uri.parse(root).let { "http://" + it.host + ":" + it.port }
     private val main = Handler(Looper.getMainLooper())
     private val localWorker = ThreadPoolExecutor(2, 2, 30, TimeUnit.SECONDS, ArrayBlockingQueue(8))
@@ -130,7 +131,7 @@ internal class ControlBridge(
                 "media-ticket" -> send(reply, id, EngineControl.Reply(200, mediaTicket, null))
                 "event" -> {
                     val event = obj.optString("event").take(200)
-                    Diagnostics.frontend(event)
+                    Diagnostics.frontendForRun(diagnosticGeneration,event)
                     if (event.matches(Regex("Camera first frame [0-9]{1,8} ms"))) firstFrame()
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
@@ -164,13 +165,13 @@ internal class ControlBridge(
                     val protocol = obj.optString("protocol")
                     val scope = obj.optString("scope")
                     val model = obj.optString("model")
-                    val valid = camera.matches(Regex("C[1-9][0-9]{0,3}")) &&
+                    val valid = camera.matches(Regex("C(?:0|[1-9][0-9]{0,3})")) &&
                         protocol in setOf("cs2+tcp", "cs2+udp", "tutk+udp", "other", "unavailable") &&
                         scope in setOf("private", "public", "loopback", "link-local", "unknown") &&
                         model.matches(Regex("unknown|(?:chuangmi|isa|xiaomi|mijia|lumi)\\.camera\\.[a-z0-9]{1,32}"))
                     val status = obj.optString("status")
                     val statusValid = status in setOf("200", "400", "404", "409", "503", "other", "local-error")
-                    if (enabled && valid && statusValid) Diagnostics.add("Camera protocol $camera $protocol $scope model $model status $status")
+                    if (enabled && valid && statusValid) Diagnostics.addForRun(diagnosticGeneration,"Camera protocol $camera $protocol $scope model $model status $status")
                     send(reply, id, EngineControl.Reply(if (valid && statusValid) 200 else 400, "", null))
                 }
                 "verbose" -> {

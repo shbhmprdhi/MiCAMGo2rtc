@@ -180,3 +180,9 @@ export class LocalRecovery {
     reset(){this.attempts=0;}
     next(){return [5000,15000,30000][this.attempts++]??null;}
 }
+
+// Same anonymous ordinal as the Go engine, never infer from dashboard order.
+export function diagnosticSlot(card){
+    const n=card?.diagnosticSlot;
+    return Number.isInteger(n)&&n>=1&&n<=9999?n:0;
+}

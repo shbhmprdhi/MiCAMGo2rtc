@@ -1,4 +1,4 @@
-• Separate slow startup (30 s budget) from established-stream stalls (12 s).
-• Allow bounded in-flight dial settlement; stop on unknown status rather than blindly reconnecting.
-• Foreground-only, engine-guarded automatic local recovery after typed transport failure: up to three retries with 5/15/30 s backoff per retained session/engine lifetime, or until explicit retry resets the budget. No new cloud recovery path.
-• Preserve independent playback, credentials, diagnostics, signer, audio/PTZ and sequential profiles; physical power-cut recovery validation pending.
+• Restore via Xiaomi action for an individual unavailable camera with a known credential-recovery state; no full camera rediscovery or forced renewal of healthy keys.
+• Explicit Sync uses an independent bounded attempt pass instead of inheriting automatic recovery attempts.
+• Existing Wi-Fi-only automatic renewal, local transport retry, cloud guard, encrypted cache, diagnostic correlation and signing identity preserved.
+• Physical mobile-data recovery and multi-hour credential validation pending; seamless switching remains inactive.
