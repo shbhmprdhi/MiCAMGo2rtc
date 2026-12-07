@@ -147,6 +147,18 @@ public class DiagnosticsTest {
             !combined.contains("handoff 3-to-sd failed firstMs -1")||!combined.contains("handoff cleanup sd idle 12 ms")||!combined.contains("native energy hostCpuMs 300 thermal 0 to 1")||
             !combined.contains("high energy hostCpuMs 250 thermal 0 to 1")||combined.contains("hostCpuMs 999")||
             combined.contains("thermal 0 to 7")||combined.contains("thermal 0 to 9")||combined.contains("privateToken"))throw new AssertionError("Combined benchmark report");
+        Diagnostics.setVerbose(true);
+        Diagnostics.frontend("Playback C1 full retention selected held");
+        Diagnostics.frontend("Playback C2 full handoff refused cooldown");
+        Diagnostics.frontend("Playback C1 home retention selected reuse");
+        Diagnostics.frontend("Playback C1 home retention selected privateToken");
+        for(int i=0;i<30;i++)Diagnostics.add("unrelated event "+i);
+        String continuity=Diagnostics.report();
+        if(!continuity.contains("Recent continuity events")||
+            !continuity.contains("Playback C1 full retention selected held")||
+            !continuity.contains("Playback C2 full handoff refused cooldown")||
+            !continuity.contains("Playback C1 home retention selected reuse")||
+            continuity.contains("privateToken"))throw new AssertionError("Continuity diagnostics");
         Diagnostics.clearSessions();
         if(!Diagnostics.sessionSnapshot().isEmpty())throw new AssertionError("History clear");
         System.out.println("PASS: diagnostic allowlist, secret exclusion, bounded buffer and persistent history");
