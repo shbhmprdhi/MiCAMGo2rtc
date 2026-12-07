@@ -780,11 +780,11 @@ async function verifyBenchHandoff(run,camera,old,next,direction){
         return false;
     }
     closeBenchPlayer(old);
-    const frames=next.frames;
     if(!await benchReleased(run,camera,'handoff',[[old.source,old.profile]])){
         if(benchActive(run))run.cleanupFailed=true;
         return false;
     }
+    const frames=next.frames;
     const deadline=performance.now()+500;
     while(benchActive(run)&&!next.failed&&next.frames<=frames&&performance.now()<deadline)await sleep(50);
     if(!benchActive(run))return false;
