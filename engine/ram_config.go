@@ -2,8 +2,41 @@ package app
 
 import (
     "errors"
+    "encoding/binary"
+    "io"
     "github.com/AlexxIT/go2rtc/pkg/yaml"
 )
+
+// ReadHomeCamBootstrap accepts only the initial private vault socket frame:
+// HCV2, 64 lowercase ASCII hex ticket bytes, uint32 big-endian size, YAML.
+// The ticket is a distinct runtime value, never part of saved configuration.
+const HomeCamMaxConfig = 1024 * 1024
+
+func ReadHomeCamBootstrap(r io.Reader) (string, []byte, error) {
+    var header [68]byte
+    defer clear(header[:])
+    if _, err := io.ReadFull(r, header[:]); err != nil {
+        return "", nil, errors.New("invalid vault bootstrap header")
+    }
+    if string(header[:4]) != "HCV2" {
+        return "", nil, errors.New("unsupported vault bootstrap version")
+    }
+    for _, b := range header[4:] {
+        if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') {
+            return "", nil, errors.New("invalid media ticket")
+        }
+    }
+    var n uint32
+    if err := binary.Read(r, binary.BigEndian, &n); err != nil || n > HomeCamMaxConfig {
+        return "", nil, errors.New("invalid vault configuration size")
+    }
+    data := make([]byte, n)
+    if _, err := io.ReadFull(r, data); err != nil {
+        clear(data)
+        return "", nil, errors.New("truncated vault configuration")
+    }
+    return string(header[4:]), data, nil
+}
 
 var homecamConfig []byte
 var homecamPersist func([]byte) error

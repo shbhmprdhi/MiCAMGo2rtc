@@ -4,6 +4,9 @@ import (
     "bytes"
     "errors"
     "testing"
+    "encoding/binary"
+    "strings"
+    "testing/iotest"
 )
 
 func TestHomeCamRAMConfig(t *testing.T) {
@@ -53,4 +56,39 @@ func TestHomeCamRAMConfigSessionPersistence(t *testing.T) {
     if !bytes.Contains(saved,[]byte("synthetic-session")){t.Fatal("session not acknowledged")}
     if err:=InitHomeCamConfig(saved,func([]byte)error{return nil});err!=nil{t.Fatal("saved session config rejected")}
     if err:=PatchConfig([]string{"homecam_sessions",id},"injected");err==nil{t.Fatal("generic write allowed")}
+}
+
+// Run under the existing TestHomeCamRAMConfig CI filter.
+func TestHomeCamRAMConfigBootstrap(t *testing.T) {
+    ticket := strings.Repeat("ab01", 16)
+    yaml := []byte("xiaomi: {}\n")
+    frame := func(magic, token string, size uint32, payload []byte) []byte {
+        var b bytes.Buffer
+        b.WriteString(magic)
+        b.WriteString(token)
+        if err := binary.Write(&b, binary.BigEndian, size); err != nil { t.Fatal(err) }
+        b.Write(payload)
+        return b.Bytes()
+    }
+    valid := frame("HCV2", ticket, uint32(len(yaml)), yaml)
+    r := bytes.NewReader(append(append([]byte(nil), valid...), 1))
+    got, data, err := ReadHomeCamBootstrap(iotest.OneByteReader(r))
+    if err != nil || got != ticket || !bytes.Equal(data, yaml) || r.Len() != 1 {
+        t.Fatal("bootstrap did not preserve frame boundaries")
+    }
+    got, data, err = ReadHomeCamBootstrap(bytes.NewReader(frame("HCV2", ticket, 0, nil)))
+    if err != nil || got != ticket || len(data) != 0 { t.Fatal("empty configuration frame rejected") }
+    bad := [][]byte{
+        nil, valid[:3], valid[:67], valid[:70], valid[:len(valid)-1],
+        frame("HCV1", ticket, uint32(len(yaml)), yaml),
+        frame("HCV2", strings.Repeat("A", 64), uint32(len(yaml)), yaml),
+        frame("HCV2", strings.Repeat("g", 64), uint32(len(yaml)), yaml),
+        frame("HCV2", ticket, HomeCamMaxConfig+1, nil),
+    }
+    for i, b := range bad {
+        got, data, err := ReadHomeCamBootstrap(bytes.NewReader(b))
+        if err == nil || got != "" || data != nil {
+            t.Fatalf("malformed bootstrap %d accepted or returned partial secrets", i)
+        }
+    }
 }

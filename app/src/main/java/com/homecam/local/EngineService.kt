@@ -226,7 +226,8 @@ class EngineService : Service() {
         builder.directory(dir)
         builder.redirectErrorStream(true)
         builder.environment()["HOMECAM_VAULT_SOCKET"] = vaultPath.absolutePath
-        builder.environment()["HOMECAM_MEDIA_TICKET"] = mediaTicket
+        // The media ticket is transferred only through the initial private vault frame.
+        builder.environment().remove("HOMECAM_MEDIA_TICKET")
         builder.environment()["HOME"] = dir.absolutePath
         builder.environment()["TMPDIR"] = cacheDir.absolutePath
         val spawnStarted = SystemClock.elapsedRealtime()
@@ -248,7 +249,7 @@ class EngineService : Service() {
             }
         }.apply { isDaemon = true; start() }
         val connectStarted = SystemClock.elapsedRealtime()
-        val connection = try { channel.connect(vaultPath.absolutePath, initial) } finally { initial.fill(0) }
+        val connection = try { channel.connect(vaultPath.absolutePath, initial, mediaTicket) } finally { initial.fill(0) }
         val vaultConnectMs = SystemClock.elapsedRealtime() - connectStarted
         vaultSocket = connection
         Thread {

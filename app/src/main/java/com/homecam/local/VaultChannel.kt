@@ -10,7 +10,7 @@ import java.io.IOException
 
 /** Only the service uses this channel; WebView never receives vault contents. */
 internal class VaultChannel(private val vault: CredentialVault, private val legacy: File) {
-    companion object { private const val MAX = 1024 * 1024 }
+    companion object { private const val MAX = VaultBootstrap.MAX_CONFIG }
 
     var initialReadMs = -1L
         private set
@@ -39,7 +39,7 @@ internal class VaultChannel(private val vault: CredentialVault, private val lega
         if (legacy.exists() && !legacy.delete()) throw IOException("Legacy config removal failed")
     }
 
-    fun connect(path: String, initial: ByteArray): LocalSocket {
+    fun connect(path: String, initial: ByteArray, mediaTicket: String): LocalSocket {
         val began = SystemClock.elapsedRealtime()
         while (true) {
             val socket = LocalSocket()
@@ -55,8 +55,7 @@ internal class VaultChannel(private val vault: CredentialVault, private val lega
             try {
                 socket.soTimeout = 15_000
                 val out = DataOutputStream(socket.outputStream)
-                out.writeInt(initial.size)
-                out.write(initial)
+                VaultBootstrap.write(out, mediaTicket, initial)
                 out.flush()
                 if (socket.inputStream.read() != 1) throw IOException("Engine rejected configuration")
                 socket.soTimeout = 0

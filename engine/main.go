@@ -15,14 +15,12 @@ import (
 var engineVersion = "dev" // Set from gradle.properties by the Android build.
 
 func main() {
-    config, err := openHomeCamConfig()
+    config, mediaTicket, err := openHomeCamConfig()
     if err != nil { os.Exit(1) }
     defer config.Close()
     app.Version = engineVersion
     app.Init()
-    api.HomeCamMediaTicket = os.Getenv("HOMECAM_MEDIA_TICKET")
-    _ = os.Unsetenv("HOMECAM_MEDIA_TICKET")
-    if len(api.HomeCamMediaTicket)!=64 {os.Exit(1)}
+    api.HomeCamMediaTicket = mediaTicket
     api.HomeCamRegisteredStream = func(name string) bool { return streams.Get(name)!=nil }
     api.Init()
     ws.Init()
