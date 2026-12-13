@@ -2,6 +2,10 @@ package xiaomi
 
 import (
     "context"
+    "encoding/binary"
+    "encoding/json"
+    "io"
+    "strconv"
     "errors"
     "crypto/sha256"
     "encoding/hex"
@@ -69,6 +73,7 @@ func InitHomeCamRegistry() {
     api.HandleFunc("api/homecam/native", apiHomeCamNative)
     api.HandleFunc("api/homecam/benchmark-memory", apiHomeCamBenchmarkMemory)
     api.HandleFunc("api/homecam/session-retry", apiHomeCamSessionRetry)
+    api.HandleFunc("api/homecam/archive-lab", apiHomeCamArchiveLab)
 }
 
 // Identity does not include the mutable LAN address or selected stream quality.
@@ -223,4 +228,56 @@ func homeCamArchiveCachedSource(id string,all map[string][]string,cache map[stri
     // Return the existing cached material, never credential parameters
     // supplied by registration or request. The archive transport is TCP only.
     return raw,nil
+}
+
+// Private native-only HTTP/1.0 frame: 4-byte big-endian JSON length,
+// bounded JSON {report, selection}, then the original candidate bytes.
+// Selection is private control data, never part of the diagnostic report.
+var archiveReplySlot=make(chan struct{},1)
+type archiveLabMetadata struct {
+    Report miss.HomeCamRDTLabReport `json:"report"`
+    Selection string `json:"selection,omitempty"`
+}
+func validArchiveHex(s string)bool{
+    if len(s)!=32{return false}
+    for _,c:=range s{if !(c>='0'&&c<='9'||c>='a'&&c<='f'){return false}}
+    return true
+}
+func archiveLabRequest(r *http.Request)(op,id,selection string,ok bool){
+    if r.Method!=http.MethodPost||r.URL.RawQuery!=""||r.URL.RawPath!=""||r.ContentLength<1||r.ContentLength>256||r.Header.Get("Content-Type")!="application/x-www-form-urlencoded"{return}
+    b,e:=io.ReadAll(io.LimitReader(r.Body,257))
+    if e!=nil||len(b)>256||int64(len(b))!=r.ContentLength{return}
+    q,e:=url.ParseQuery(string(b))
+    if e!=nil||len(q["op"])!=1||len(q["camera"])!=1{return}
+    op,id=q.Get("op"),q.Get("camera")
+    if !validArchiveHex(id){return}
+    switch op{
+    case "index":ok=len(q)==2
+    case "download":selection=q.Get("selection");ok=len(q)==3&&len(q["selection"])==1&&validArchiveHex(selection)
+    }
+    return
+}
+func apiHomeCamArchiveLab(w http.ResponseWriter,r *http.Request){
+    serveHomeCamArchiveLab(w,r,homeCamArchiveLab.Index,homeCamArchiveLab.Download)
+}
+func serveHomeCamArchiveLab(w http.ResponseWriter,r *http.Request,index func(context.Context,string)miss.HomeCamRDTLabResult,download func(context.Context,string,string)miss.HomeCamRDTLabResult){
+    op,id,selection,ok:=archiveLabRequest(r)
+    if !ok{http.Error(w,"invalid archive lab request",400);return}
+    select{case archiveReplySlot<-struct{}{}:default:http.Error(w,"archive lab busy",409);return}
+    defer func(){<-archiveReplySlot}()
+    var result miss.HomeCamRDTLabResult
+    if op=="index"{result=index(r.Context(),id)}else{result=download(r.Context(),id,selection)}
+    if r.Context().Err()!=nil{return}
+    if len(result.Body)>16<<20||len(result.Body)!=result.Report.Candidate.Bytes||len(result.Body)>0&&(op!="download"||result.Report.Outcome!="ok"){http.Error(w,"invalid archive result",500);return}
+    if result.Selection!=""&&(op!="index"||result.Report.Outcome!="ok"||!validArchiveHex(result.Selection)){http.Error(w,"invalid archive selection",500);return}
+    meta,err:=json.Marshal(archiveLabMetadata{Report:result.Report,Selection:result.Selection})
+    if err!=nil||len(meta)>32768{http.Error(w,"invalid archive report",500);return}
+    // A stalled native reader must not retain a candidate indefinitely.
+    _=http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10*time.Second))
+    w.Header().Set("Cache-Control","no-store")
+    w.Header().Set("Content-Type","application/octet-stream")
+    w.Header().Set("Content-Length",strconv.Itoa(4+len(meta)+len(result.Body)))
+    if _,err=w.Write(binary.BigEndian.AppendUint32(nil,uint32(len(meta))));err!=nil{return}
+    if _,err=w.Write(meta);err!=nil{return}
+    if len(result.Body)>0{_,_=w.Write(result.Body)}
 }

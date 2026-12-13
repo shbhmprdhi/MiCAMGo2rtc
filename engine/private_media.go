@@ -4,6 +4,7 @@ import (
     "net/http"
     "net/url"
     "sync"
+    "syscall"
     "runtime/metrics"
     "io"
     "os"
@@ -130,5 +131,8 @@ func apiHomeCamBenchmarkMemory(w http.ResponseWriter,r *http.Request){
     metrics.Read(samples)
     if samples[0].Value.Kind()!=metrics.KindUint64{http.Error(w,"metrics unavailable",503);return}
     pss,rss:=engineProcessMemory()
-    api.ResponseJSON(w,map[string]any{"goHeapKiB":samples[0].Value.Uint64()/1024,"enginePssKiB":pss,"engineRssKiB":rss})
+    cpu:=int64(-1)
+    var usage syscall.Rusage
+    if syscall.Getrusage(syscall.RUSAGE_SELF,&usage)==nil{cpu=usage.Utime.Nano()/1000000+usage.Stime.Nano()/1000000}
+    api.ResponseJSON(w,map[string]any{"goHeapKiB":samples[0].Value.Uint64()/1024,"enginePssKiB":pss,"engineRssKiB":rss,"engineCpuMs":cpu})
 }

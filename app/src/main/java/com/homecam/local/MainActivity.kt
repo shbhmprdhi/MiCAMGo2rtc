@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
             "Engine notification is optional. Enable it in Android settings to use Stop.", Toast.LENGTH_LONG).show()
     }
     private var nativeBenchmark: NativeVideoTest? = null
+    private var archiveLab: ArchiveLab? = null
     private val playbackHints by lazy { PlaybackHints(this) }
     private var priorOrientation: Int? = null
     private var priorSystemUi: Int = 0
@@ -94,6 +95,7 @@ class MainActivity : ComponentActivity() {
         applySystemColors()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                archiveLab?.let { it.close(); return }
                 nativeBenchmark?.let { it.close(); return }
                 if (full != null) { hideFull(); return }
                 val current = web
@@ -134,6 +136,7 @@ class MainActivity : ComponentActivity() {
         updater.paused()
         bridge?.paused()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
+        archiveLab?.close()
         nativeBenchmark?.close()
         super.onPause()
     }
@@ -195,6 +198,7 @@ class MainActivity : ComponentActivity() {
 
     private fun releaseWeb() {
         if (web != null) finishStartup()
+        archiveLab?.close()
         nativeBenchmark?.close()
         setPlaybackFullscreen(false)
         bridge?.close()
@@ -331,8 +335,14 @@ class MainActivity : ComponentActivity() {
         val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::manageEngineNotification, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
             playbackHints::snapshot, { resumed }, { count -> onDashboardReady(player, count) },
             { onFirstCameraFrame(player) }, { ready, total -> onStartupFrames(player, ready, total) },
-            { nativeBenchmark?.cancelAutomated() }) { source, camera, automated, sampleMs, done ->
-            if (!resumed || web !== player || full != null || nativeBenchmark != null || !NativeVideoTest.validSource(source) ||
+            { nativeBenchmark?.cancelAutomated() }, {
+                if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || priorOrientation != null) false
+                else {
+                    archiveLab = ArchiveLab(this, control) { archiveLab = null }
+                    try { archiveLab?.show(); true } catch (_: Exception) { archiveLab?.close(); false }
+                }
+            }) { source, camera, automated, sampleMs, done ->
+            if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || !NativeVideoTest.validSource(source) ||
                 (automated && priorOrientation != null) || (!automated && priorOrientation == null)) false
             else {
                 nativeBenchmark = NativeVideoTest(this, socket, base, source, camera, control, frame, automated, sampleMs) { result ->

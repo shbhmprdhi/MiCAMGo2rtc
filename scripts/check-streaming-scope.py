@@ -5,8 +5,8 @@ import os
 import json
 root = Path(__file__).resolve().parents[1]
 # The maintainer-authorized project PR may compile the exact foundation
-# overlays; all other contexts (including main and local default) retain
-# the original prohibition. This does not authorize runtime archive routes.
+# overlays and explicitly named private Lab files; all other contexts retain
+# the original prohibition until reviewed integration.
 def foundation_context(env, event):
     return (env.get("GITHUB_REPOSITORY") == "shbhmprdhi/MiCAMGo2rtc"
             and env.get("GITHUB_EVENT_NAME") == "pull_request"
@@ -25,6 +25,7 @@ foundation_files = {
     "engine/RDT-NOTICE.txt",
     "engine/rdt_probe.go", "engine/rdt_probe_test.go",
     "engine/rdt_transport.go", "engine/rdt_transport_test.go",
+    "app/src/main/java/com/homecam/local/ArchiveLab.kt",
 }
 for folder in ("engine", "app/src/main/java", "web", "tools", "tests"):
     for p in (root / folder).rglob("*"):
@@ -32,13 +33,15 @@ for folder in ("engine", "app/src/main/java", "web", "tools", "tests"):
             relative = p.relative_to(root).as_posix()
             if foundation and relative in foundation_files:
                 continue
-            assert not (p.name.lower().startswith("rdt") or "android-archive" in p.parts), str(p)
+            assert not (p.name.lower().startswith("rdt") or p.name == "ArchiveLab.kt" or "android-archive" in p.parts), str(p)
 for path in ("web/homecam.js", "web/homecam.html", "engine/camera_registry.go",
              "app/src/main/java/com/homecam/local/EngineControl.kt",
              "app/src/main/java/com/homecam/local/EngineService.kt",
              "app/src/main/java/com/homecam/local/ControlBridge.kt",
              ".github/workflows/android.yml"):
     source = (root / path).read_text().lower()
+    if not foundation:
+        assert "archive-lab" not in source and "archiveLab".lower() not in source, f"{path}: archive lab not integrated"
     for token in ("rdt-test", "rdt-export", "apihomecamrdt", "rdtprobe", "rdt_probe", "rdt_transport"):
         if foundation and path == ".github/workflows/android.yml" and token in ("rdt_probe", "rdt_transport"):
             # Permit only the two exact overlay-copy lines, not runtime routes
@@ -66,4 +69,4 @@ for path, required in {
     for token in required:
         assert token in source, f"{path}: missing {token}"
 assert (root / "app/src/main/java/com/homecam/local/DiagnosticStore.java").is_file()
-print("Streaming diagnostics retained; " + ("authorized compile-only foundation checked" if foundation else "recording/storage code excluded"))
+print("Streaming diagnostics retained; " + ("authorized project Lab checked" if foundation else "recording/storage code excluded"))

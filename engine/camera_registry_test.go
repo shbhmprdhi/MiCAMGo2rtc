@@ -3,6 +3,11 @@ package xiaomi
 import (
     "net/url"
     "testing"
+    "context"
+    "net/http/httptest"
+    "encoding/binary"
+    "encoding/json"
+    "github.com/AlexxIT/go2rtc/pkg/xiaomi/miss"
     "time"
     "strings"
 )
@@ -83,4 +88,37 @@ func TestHomeCamRegistryArchiveCachedSource(t *testing.T){
     if _,err=homeCamArchiveCachedSource(id,legacy,cache,now);err!=nil{t.Fatal("legacy registration rejected")}
     legacy["hc_"+id+"_hd"]=[]string{}
     if _,err=homeCamArchiveCachedSource(id,legacy,cache,now);err==nil{t.Fatal("invalid canonical registration fell back")}
+}
+
+func TestHomeCamRegistryArchivePrivateFrame(t *testing.T){
+    id:=strings.Repeat("a",32)
+    token:=strings.Repeat("b",32)
+    calls:=0
+    index:=func(context.Context,string)miss.HomeCamRDTLabResult{calls++;return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Outcome:"ok"},Selection:token}}
+    download:=func(context.Context,string,string)miss.HomeCamRDTLabResult{calls++;return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Outcome:"ok",Candidate:miss.HomeCamRDTCandidate{Bytes:3}},Body:[]byte{1,2,3}}}
+    for _,tc:=range []struct{method,path,body string;want int}{
+        {"GET","/archive","",400},
+        {"POST","/archive?x=1","op=index&camera="+id,400},
+        {"POST","/archive","op=index&camera="+id+"&source=private",400},
+        {"POST","/archive","op=index&camera="+id+"&camera="+id,400},
+        {"POST","/archive","op=download&camera="+id+"&selection=bad",400},
+        {"POST","/archive","op=index&camera="+id,200},
+        {"POST","/archive","op=download&camera="+id+"&selection="+token,200},
+    }{
+        r:=httptest.NewRequest(tc.method,tc.path,strings.NewReader(tc.body))
+        r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+        w:=httptest.NewRecorder()
+        serveHomeCamArchiveLab(w,r,index,download)
+        if w.Code!=tc.want{t.Fatal("archive request status",w.Code,tc.want)}
+        if w.Code==200{
+            b:=w.Body.Bytes()
+            n:=int(binary.BigEndian.Uint32(b))
+            var meta archiveLabMetadata
+            if n>len(b)-4||json.Unmarshal(b[4:4+n],&meta)!=nil{t.Fatal("invalid frame")}
+            if strings.Contains(tc.body,"download"){
+                if len(b[4+n:])!=3||meta.Selection!=""{t.Fatal("invalid candidate frame")}
+            }else if len(b[4+n:])!=0||meta.Selection!=token{t.Fatal("invalid index frame")}
+        }
+    }
+    if calls!=2{t.Fatal("invalid requests invoked runner")}
 }

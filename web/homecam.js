@@ -1250,6 +1250,7 @@ $('settings').onclick=openSetup;
 $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};
+$('archiveLab').onclick=async()=>{if(cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='settings')return;await releaseWarm();nativeCall('archive-lab').catch(()=>{});};
 $('diagnostics').onclick=async()=>{await publishCameraOrder(true);nativeCall('diagnostics').catch(()=>{});};
 $('benchmark').onclick=runBenchmark;$('benchmarkStop').onclick=()=>cancelBenchmark('user');
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});
