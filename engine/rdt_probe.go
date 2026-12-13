@@ -6,6 +6,8 @@ package miss
 import(
     "bytes"
     "context"
+    "crypto/sha256"
+    "encoding/hex"
     "encoding/binary"
     "errors"
     "net"
@@ -27,7 +29,7 @@ const rdtFileCommand uint32=1
 type HomeCamRDT struct{
     conn *cs2.HomeCamRDTConn
     key []byte
-    cancelStop func()bool
+    timing HomeCamRDTTiming
     skipped, expected, received int
     fileExpected, fileReceived int
     shape HomeCamRDTFileShape
@@ -37,8 +39,14 @@ type HomeCamRDTStats struct{
     Skipped, Expected, Received int
     FileExpected, FileReceived int
     Shape HomeCamRDTFileShape
+    Timing HomeCamRDTTiming
 }
-func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{Wire:p.conn.WireStats(),Skipped:p.skipped,Expected:p.expected,Received:p.received,FileExpected:p.fileExpected,FileReceived:p.fileReceived,Shape:p.shape}}
+func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{Wire:p.conn.WireStats(),Skipped:p.skipped,Expected:p.expected,Received:p.received,FileExpected:p.fileExpected,FileReceived:p.fileReceived,Shape:p.shape,Timing:p.timing}}
+// Monotonic elapsed milliseconds only; -1 means unobserved, not zero.
+type HomeCamRDTTiming struct{
+    HandshakeMS, AuthMS, IndexMS, IndexFirstMS, FileMS, FileFirstMS int64
+}
+
 var errRDTShortEncrypted=errors.New("rdt encrypted chunk too short")
 
 type HomeCamRDTClip struct{Start uint32; Duration uint32; RawFlags uint32}
@@ -51,18 +59,20 @@ func OpenHomeCamRDT(ctx context.Context,raw string)(*HomeCamRDT,error){
     if len(q.Get("device_public"))!=64||len(q.Get("client_private"))!=64{return nil,ErrHomeCamKeyMaterial}
     key,err:=crypto.CalcSharedKey(q.Get("device_public"),q.Get("client_private"))
     if err!=nil{return nil,ErrHomeCamKeyMaterial}
-    conn,err:=cs2.DialHomeCamRDT(u.Host)
-    if err!=nil{return nil,errors.Join(ErrHomeCamTransport,err)}
-    p:=&HomeCamRDT{conn:conn,key:key}
-    p.cancelStop=context.AfterFunc(ctx,func(){_ = conn.Close()})
+    started:=time.Now()
+    conn,err:=cs2.DialHomeCamRDT(ctx,u.Host)
+    if err!=nil{clear(key);return nil,errors.Join(ErrHomeCamTransport,err)}
+    p:=&HomeCamRDT{conn:conn,key:key,timing:HomeCamRDTTiming{HandshakeMS:time.Since(started).Milliseconds(),AuthMS:-1,IndexMS:-1,IndexFirstMS:-1,FileMS:-1,FileFirstMS:-1}}
+    authStarted:=time.Now()
     until:=time.Now().Add(5*time.Second)
     if d,ok:=ctx.Deadline();ok&&d.Before(until){until=d}
     if err=conn.SetDeadline(until);err==nil{err=login(conn,q.Get("client_public"),q.Get("sign"))}
+    if err==nil{err=ctx.Err()}
     if err!=nil{p.Close();return nil,err}
+    p.timing.AuthMS=time.Since(authStarted).Milliseconds()
     return p,nil
 }
 func(p *HomeCamRDT) Close(){
-    if p.cancelStop!=nil{p.cancelStop()}
     p.conn.Finish()
     clear(p.key)
 }
@@ -84,9 +94,17 @@ func(p *HomeCamRDT) chunk(ctx context.Context,until time.Time)([]byte,error){
 // A declared index reply must arrive in full; arbitrary unsolicited commands
 // are not considered data. No guessed timestamp or channel is sent.
 func(p *HomeCamRDT) Index(ctx context.Context)([]HomeCamRDTClip,error){
+    if err:=ctx.Err();err!=nil{return nil,err}
+    started:=time.Now()
+    p.timing.IndexFirstMS=-1
+    defer func(){p.timing.IndexMS=time.Since(started).Milliseconds()}()
     if err:=p.send(rdtIndexCommand,make([]byte,24));err!=nil{return nil,err}
-    until:=time.Now().Add(35*time.Second)
-    return p.readIndex(func()([]byte,error){return p.chunk(ctx,until)},time.Now())
+    until:=started.Add(35*time.Second)
+    return p.readIndex(func()([]byte,error){
+        b,err:=p.chunk(ctx,until)
+        if err==nil&&p.timing.IndexFirstMS<0{p.timing.IndexFirstMS=time.Since(started).Milliseconds()}
+        return b,err
+    },time.Now())
 }
 
 // The known index consists of a four-byte zero header and eight-byte records.
@@ -157,11 +175,20 @@ func HomeCamRDTCompleted(clips []HomeCamRDTClip,now time.Time)(HomeCamRDTClip,bo
 // by chunks. Alpha23 saw an exact declared length and a length plus four.
 // Preserve all bytes until a supported envelope and complete box layout agree.
 func(p *HomeCamRDT) File(ctx context.Context,clip HomeCamRDTClip)([]byte,string,error){
+    if err:=ctx.Err();err!=nil{return nil,"",err}
+    if clip.Duration==0||int64(clip.Start)<1577836800||int64(clip.Start)+int64(clip.Duration)>time.Now().Add(-5*time.Minute).Unix(){return nil,"",errors.New("rdt clip not completed")}
+    started:=time.Now()
+    p.timing.FileFirstMS=-1
+    defer func(){p.timing.FileMS=time.Since(started).Milliseconds()}()
     payload:=make([]byte,12)
     binary.LittleEndian.PutUint32(payload,clip.Start)
     if err:=p.send(rdtFileCommand,payload);err!=nil{return nil,"",err}
-    until:=time.Now().Add(45*time.Second)
-    return p.readFile(func(deadline time.Time)([]byte,error){return p.chunk(ctx,deadline)},until,ctx)
+    until:=started.Add(45*time.Second)
+    return p.readFile(func(deadline time.Time)([]byte,error){
+        b,err:=p.chunk(ctx,deadline)
+        if err==nil&&p.timing.FileFirstMS<0{p.timing.FileFirstMS=time.Since(started).Milliseconds()}
+        return b,err
+    },until,ctx)
 }
 
 func(p *HomeCamRDT) readFile(next func(time.Time)([]byte,error),until time.Time,ctx context.Context)([]byte,string,error){
@@ -407,4 +434,20 @@ func (g *HomeCamArchiveGate) BeginLive(parent context.Context) (func(), error) {
         return nil, err
     }
     return release, nil
+}
+
+// HomeCamRDTCandidate describes an original, structurally checked clip.
+// SHA256 describes these local bytes, not a source-side hash or proof of
+// playback completeness. Idle-only boundaries are deliberately ineligible.
+type HomeCamRDTCandidate struct {
+    Bytes int
+    SHA256 string
+}
+
+func HomeCamRDTStrictCandidate(body []byte,mode string)(HomeCamRDTCandidate,error){
+    if mode!="declared-length"||len(body)==0||len(body)>rdtLimit{return HomeCamRDTCandidate{},errors.New("rdt candidate boundary unverified")}
+    checked,_,err:=checkedHomeCamMP4(body,mode)
+    if err!=nil||len(checked)!=len(body){return HomeCamRDTCandidate{},errors.New("rdt candidate structure")}
+    sum:=sha256.Sum256(body)
+    return HomeCamRDTCandidate{Bytes:len(body),SHA256:hex.EncodeToString(sum[:])},nil
 }

@@ -1,5 +1,5 @@
 package miss
-import("encoding/binary";"testing";"time";"io";"context";"bytes";"os")
+import("crypto/sha256";"encoding/hex";"encoding/binary";"testing";"time";"io";"context";"bytes";"os")
 func TestHomeCamRDTIndex(t *testing.T){
     now:=time.Unix(1800000000,0)
     b:=make([]byte,4)
@@ -211,4 +211,15 @@ func TestHomeCamRDTGateParentCancellation(t *testing.T) {
     _, release, err := g.TryArchive(context.Background())
     if err != nil { t.Fatal(err) }
     release()
+}
+
+func TestHomeCamRDTStrictCandidate(t *testing.T){
+    b:=append(rdtTestBox("ftyp",[]byte("iso50000")),rdtTestBox("moov",[]byte{1})...)
+    b=append(b,rdtTestBox("mdat",[]byte{1,2,3,4})...)
+    result,err:=HomeCamRDTStrictCandidate(b,"declared-length")
+    want:=sha256.Sum256(b)
+    if err!=nil||result.Bytes!=len(b)||result.SHA256!=hex.EncodeToString(want[:]){t.Fatal("candidate checksum",err)}
+    if _,err=HomeCamRDTStrictCandidate(b,"idle-unverified");err==nil{t.Fatal("idle candidate promoted")}
+    if _,err=HomeCamRDTStrictCandidate(b[:len(b)-1],"declared-length");err==nil{t.Fatal("truncated candidate promoted")}
+    if _,err=HomeCamRDTStrictCandidate(append([]byte{0,0,0,0},b...),"declared-length");err==nil{t.Fatal("unexpected envelope in candidate")}
 }

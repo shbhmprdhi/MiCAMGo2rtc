@@ -4,6 +4,7 @@ package cs2
 // handshake and TCP framing, not the live worker. No media or arbitrary
 // command API is exposed to the app.
 import (
+    "bufio"
     "context"
     "encoding/binary"
     "errors"
@@ -20,6 +21,9 @@ type HomeCamRDTConn struct {
     writeMu sync.Mutex
     closeOnce sync.Once
     closed chan struct{}
+    workerDone chan struct{}
+    ctx context.Context
+    cancelStop func()bool
     seq [2]uint16
     pending [2][]byte
     stats HomeCamRDTWireStats
@@ -29,21 +33,86 @@ type HomeCamRDTConn struct {
 type HomeCamRDTWireStats struct{Frames, RDTFrames, RDTBytes, Messages, HeaderVariants int}
 func(c *HomeCamRDTConn) WireStats()HomeCamRDTWireStats{return c.stats}
 
-func DialHomeCamRDT(host string)(*HomeCamRDTConn,error){
+// Only the dedicated archive transport uses this context-aware handshake.
+// Keep the live upstream CS2 worker and its timing entirely unchanged.
+func DialHomeCamRDT(ctx context.Context,host string)(*HomeCamRDTConn,error){
     ip:=net.ParseIP(host)
     if ip==nil||ip.To4()==nil||!ip.IsPrivate(){return nil,errors.New("rdt local address required")}
-    raw,err:=handshake(host,"tcp")
+    tcp,err:=homeCamRDTH2TCP(ctx,&net.UDPAddr{IP:ip.To4(),Port:32108})
     if err!=nil{return nil,err}
-    tcp,ok:=raw.(*tcpConn)
-    if !ok{_ = raw.Close();return nil,errors.New("rdt TCP required")}
-    remote,ok:=tcp.RemoteAddr().(*net.TCPAddr)
-    if !ok||!remote.IP.Equal(ip){_ = tcp.Close();return nil,errors.New("rdt peer mismatch")}
-    c:=&HomeCamRDTConn{tcp:tcp,closed:make(chan struct{})}
+    c:=&HomeCamRDTConn{tcp:tcp,closed:make(chan struct{}),workerDone:make(chan struct{}),ctx:ctx}
+    c.cancelStop=context.AfterFunc(ctx,func(){_ = c.Close()})
     go c.keepalive()
+    if err:=ctx.Err();err!=nil{c.Finish();return nil,err}
     return c,nil
 }
 
+// The exact two known upstream handshake messages, same five-second UDP
+// budget and three-second TCP budget. No new command, discovery or fallback.
+// A synchronous UDP loop replaces the upstream retry timer so no sender
+// can survive cancellation. The private production caller validates the IP;
+// this helper also permits a loopback peer in synthetic tests.
+func homeCamRDTH2TCP(ctx context.Context,peer *net.UDPAddr)(*tcpConn,error){
+    if err:=ctx.Err();err!=nil{return nil,err}
+    udp,err:=net.ListenUDP("udp4",nil)
+    if err!=nil{return nil,errors.New("rdt UDP open")}
+    defer udp.Close()
+    stop:=context.AfterFunc(ctx,func(){_ = udp.Close()})
+    defer stop()
+    until:=time.Now().Add(5*time.Second)
+    if d,ok:=ctx.Deadline();ok&&d.Before(until){until=d}
+    req:=[]byte{magic,msgLanSearch,0,0}
+    res,addr,err:=homeCamRDTExchange(ctx,udp,peer,req,msgPunchPkt,until)
+    if err!=nil{return nil,err}
+    _,addr,err=homeCamRDTExchange(ctx,udp,addr,res,msgP2PRdyTCP,until)
+    if err!=nil{return nil,err}
+    _=udp.Close()
+    dialer:=net.Dialer{Timeout:3*time.Second}
+    raw,err:=dialer.DialContext(ctx,"tcp4",addr.String())
+    if err!=nil{
+        if ctx.Err()!=nil{return nil,ctx.Err()}
+        return nil,errors.New("rdt TCP open")
+    }
+    tcp,ok:=raw.(*net.TCPConn)
+    if !ok{_ = raw.Close();return nil,errors.New("rdt TCP required")}
+    remote,ok:=tcp.RemoteAddr().(*net.TCPAddr)
+    if !ok||!remote.IP.Equal(peer.IP)||ctx.Err()!=nil{
+        _=tcp.Close()
+        if ctx.Err()!=nil{return nil,ctx.Err()}
+        return nil,errors.New("rdt peer mismatch")
+    }
+    return &tcpConn{tcp,bufio.NewReader(tcp)},nil
+}
+
+func homeCamRDTExchange(ctx context.Context,udp *net.UDPConn,peer *net.UDPAddr,req []byte,expected byte,until time.Time)([]byte,*net.UDPAddr,error){
+    buf:=make([]byte,1200)
+    for{
+        if err:=ctx.Err();err!=nil{return nil,nil,err}
+        now:=time.Now()
+        if !now.Before(until){return nil,nil,context.DeadlineExceeded}
+        next:=now.Add(time.Second)
+        if until.Before(next){next=until}
+        if err:=udp.SetDeadline(next);err!=nil{return nil,nil,errors.New("rdt UDP deadline")}
+        if _,err:=udp.WriteToUDP(req,peer);err!=nil{
+            if ctx.Err()!=nil{return nil,nil,ctx.Err()}
+            return nil,nil,errors.New("rdt UDP send")
+        }
+        for{
+            n,addr,err:=udp.ReadFromUDP(buf)
+            if ctx.Err()!=nil{return nil,nil,ctx.Err()}
+            if err!=nil{
+                var ne net.Error
+                if errors.As(err,&ne)&&ne.Timeout(){break}
+                return nil,nil,errors.New("rdt UDP receive")
+            }
+            if n<16||!addr.IP.Equal(peer.IP)||buf[0]!=magic||buf[1]!=expected{continue}
+            return append([]byte(nil),buf[:n]...),addr,nil
+        }
+    }
+}
+
 func(c *HomeCamRDTConn) keepalive(){
+    defer close(c.workerDone)
     tick:=time.NewTicker(time.Second);defer tick.Stop()
     for{select{
     case <-c.closed:return
@@ -60,13 +129,15 @@ func(c *HomeCamRDTConn) write(frame []byte)error{
 }
 
 func(c *HomeCamRDTConn) Close()error{
-    c.closeOnce.Do(func(){close(c.closed);_ = c.tcp.Close()})
+    c.closeOnce.Do(func(){_ = c.tcp.Close();close(c.closed)})
     return nil
 }
 // Best-effort normal session release; cancellation still closes the socket immediately.
 func(c *HomeCamRDTConn) Finish(){
-    _=c.write([]byte{magic,msgClose,0,0})
+    if c.ctx==nil||c.ctx.Err()==nil{_=c.write([]byte{magic,msgClose,0,0})}
     _=c.Close()
+    if c.cancelStop!=nil{c.cancelStop()}
+    if c.workerDone!=nil{<-c.workerDone}
 }
 func(c *HomeCamRDTConn) Protocol()string{return "cs2+tcp"}
 func(c *HomeCamRDTConn) Version()string{return "CS2"}
