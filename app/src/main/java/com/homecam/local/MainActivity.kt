@@ -335,10 +335,10 @@ class MainActivity : ComponentActivity() {
         val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::manageEngineNotification, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
             playbackHints::snapshot, { resumed }, { count -> onDashboardReady(player, count) },
             { onFirstCameraFrame(player) }, { ready, total -> onStartupFrames(player, ready, total) },
-            { nativeBenchmark?.cancelAutomated() }, {
+            { nativeBenchmark?.cancelAutomated() }, { timelineMode ->
                 if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || priorOrientation != null) false
                 else {
-                    archiveLab = ArchiveLab(this, control) { archiveLab = null }
+                    archiveLab = ArchiveLab(this, control,timelineMode) { archiveLab = null }
                     try { archiveLab?.show(); true } catch (_: Exception) { archiveLab?.close(); false }
                 }
             }) { source, camera, automated, sampleMs, done ->
@@ -386,12 +386,13 @@ class MainActivity : ComponentActivity() {
                     pageRoot + "homecam.js" -> "homecam.js"
                     pageRoot + "video-rtc.js" -> "video-rtc.js"
                     pageRoot + "session-policy.js" -> "session-policy.js"
+                    pageRoot + "sn-pro.ttf" -> "sn-pro.ttf"
                     else -> null
                 }
                 if (name != null && request.method == "GET") {
                     return try {
-                        val mime = if (name.endsWith(".html")) "text/html" else "application/javascript"
-                        WebResourceResponse(mime, "UTF-8", 200, "OK",
+                        val mime = when { name.endsWith(".html") -> "text/html"; name.endsWith(".ttf") -> "font/ttf"; else -> "application/javascript" }
+                        WebResourceResponse(mime, if(name.endsWith(".ttf")) null else "UTF-8", 200, "OK",
                             mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"),
                             assets.open("player/" + name))
                     } catch (_: java.io.IOException) {

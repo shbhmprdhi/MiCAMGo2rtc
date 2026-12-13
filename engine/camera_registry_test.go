@@ -148,3 +148,23 @@ func TestHomeCamRegistryArchiveDisconnectedReport(t *testing.T){
         if tc.want==200&&(!strings.Contains(w.Body.String(),"cancelled")||strings.Contains(w.Body.String(),req)||strings.Contains(w.Body.String(),id)){t.Fatal("unsafe report")}
     }
 }
+
+func TestHomeCamRegistryArchiveCataloguePrivateFrame(t *testing.T){
+    id:=strings.Repeat("a",32);token:=strings.Repeat("b",32);req:=strings.Repeat("c",32)
+    index:=func(context.Context,string)miss.HomeCamRDTLabResult{t.Fatal("index");return miss.HomeCamRDTLabResult{}}
+    download:=func(context.Context,string,string)miss.HomeCamRDTLabResult{t.Fatal("download");return miss.HomeCamRDTLabResult{}}
+    catalogue:=func(context.Context,string)miss.HomeCamRDTLabResult{
+        return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Schema:1,Outcome:"ok",Operation:"catalogue"},Catalogue:[]miss.HomeCamRDTCatalogueEntry{{Start:1799999000,Duration:60,RawFlags:3,Token:token}}}
+    }
+    call:=func(body string)*httptest.ResponseRecorder{
+        r:=httptest.NewRequest("POST","/archive",strings.NewReader(body));r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+        w:=httptest.NewRecorder();serveHomeCamArchiveLab(w,r,index,download,catalogue);return w
+    }
+    w:=call("op=catalogue&camera="+id+"&request="+req)
+    if w.Code!=200{t.Fatal("catalogue status",w.Code)}
+    b:=w.Body.Bytes();n:=int(binary.BigEndian.Uint32(b));var meta archiveLabMetadata
+    if n!=len(b)-4||json.Unmarshal(b[4:],&meta)!=nil||len(meta.Catalogue)!=1||meta.Catalogue[0].Token!=token{t.Fatal("catalogue frame")}
+    w=call("op=report&request="+req)
+    if w.Code!=200||strings.Contains(w.Body.String(),token)||strings.Contains(w.Body.String(),"1799999000"){t.Fatal("catalogue leaked into report")}
+    if w=call("op=catalogue&camera="+id+"&request="+req+"&start=1799999000");w.Code!=400{t.Fatal("arbitrary timestamp accepted")}
+}

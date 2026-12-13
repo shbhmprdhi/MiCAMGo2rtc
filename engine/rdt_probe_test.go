@@ -333,3 +333,23 @@ func TestHomeCamRDTLabSourceValidation(t *testing.T){
     session,stats,stage,err:=openHomeCamRDTObserved(context.Background(),"xiaomi://account@192.168.1.2?did=1&vendor=cs2&model=chuangmi.camera.029b06")
     if session!=nil||!errors.Is(err,ErrHomeCamKeyMaterial)||stage!="validate"||stats.Timing.HandshakeMS!=-1{t.Fatal("valid identity did not reach key validation")}
 }
+
+func TestHomeCamRDTCatalogueSelection(t *testing.T){
+    l,f,resolves,now:=homeCamRDTLabFixture()
+    ctx:=context.Background()
+    f.clips=[]HomeCamRDTClip{{Start:1799999000,Duration:60,RawFlags:3},{Start:1799999100,Duration:60},{Start:1799999200,Duration:60},{Start:1799999300,Duration:60},{Start:1799999900,Duration:60}}
+    cat:=l.Catalogue(ctx,"a")
+    if cat.Report.Outcome!="ok"||len(cat.Catalogue)!=4||f.fileCalls!=0||cat.Catalogue[0].Start!=1799999300{t.Fatal("catalogue",cat.Report)}
+    raw,_:=json.Marshal(cat);if strings.Contains(string(raw),cat.Catalogue[0].Token)||strings.Contains(string(raw),"1799999300"){t.Fatal("private metadata in report")}
+    other:=l.Catalogue(ctx,"b")
+    if l.Download(ctx,"b",cat.Catalogue[0].Token).Report.Outcome!="invalid-selection"||*resolves!=2{t.Fatal("wrong camera")}
+    for i:=0;i<3;i++{if l.Download(ctx,"a",cat.Catalogue[i].Token).Report.Outcome!="ok"{t.Fatal("valid distinct clip")}}
+    if l.Download(ctx,"a",cat.Catalogue[0].Token).Report.Outcome!="invalid-selection"||l.Download(ctx,"a",cat.Catalogue[3].Token).Report.Outcome!="invalid-selection"{t.Fatal("replay or quota")}
+    if l.Download(ctx,"b",other.Catalogue[0].Token).Report.Outcome!="ok"{t.Fatal("second camera snapshot lost")}
+    cat=l.Catalogue(ctx,"a")
+    *now=now.Add(15*time.Minute)
+    if l.Download(ctx,"a",cat.Catalogue[0].Token).Report.Outcome!="invalid-selection"{t.Fatal("expiry")}
+    cat=l.Catalogue(ctx,"a")
+    l.resolve=func(context.Context,string)(string,error){return "changed-source",nil}
+    if l.Download(ctx,"a",cat.Catalogue[0].Token).Report.Outcome!="source-changed"{t.Fatal("stale source")}
+}

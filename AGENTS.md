@@ -32,7 +32,7 @@ MiCamGo2RTC is a local-first Android viewer for Xiaomi/Mi Home cameras: native K
 - Local LAN first. Never add routine cloud fallback, scheduled credential probes, public HTTP/RTSP or public STUN. Do not weaken private IPC, media ticket, exact identity checks or cloud guard.
 - No fixed success cooldown; preserve durable 12-action/10-minute budget, 15 min failure and 24 h security cooldowns unless maintainer explicitly approves a measured change. These are local safeguards, not documented Xiaomi API limits. Respect Retry-After and account consent.
 - Current session experiment is bounded; preserve original issuance age; unknown/timeout failures are not auth rejection. Read code for exact policies.
-- Keep two primary destinations (Home and Settings), with the explicit Phase 2 Lab in Settings, SD home, actual maximum 2K fullscreen, audio/PTZ/zoom/mute behavior, independent cameras and the working player until native parity is verified.
+- Keep Home, Calendar/Timeline and Me/Settings as primary destinations, with the explicit Phase 2 Lab in Settings, SD home, actual maximum 2K fullscreen, audio/PTZ/zoom/mute behavior, independent cameras and the working player until native parity is verified.
 - Do not claim CI proves camera hardware behavior, buffer duration equals live latency, or an incomplete audit is clean. No speculative protocol commands.
 - No force pushes, history rewriting, destructive cleanup, signing-key changes, unapproved dependency bulk upgrades or release asset replacement.
 

@@ -69,4 +69,7 @@ workflow = (root / ".github/workflows/android.yml").read_text()
 assert workflow.count("secrets.HOMECAM_SIGNING_KEY") == 1
 assert "needs: verify-signed" in workflow and "needs: sign" in workflow
 assert "github.ref == 'refs/heads/main'" in workflow
-print("Streaming diagnostics retained; explicit Phase 2 private Lab checked")
+assert "nativeCall('archive-timeline')" in (root / "web/homecam.js").read_text()
+assert "archive-timeline" not in generic
+assert "bundle-sn-pro.sh" in workflow
+print("Streaming diagnostics retained; bounded private Lab and manual timeline checked")

@@ -33,6 +33,23 @@ class ArchiveFrameTest {
         rejected{decode(frame(selection=token,declared=1))}
         rejected{decode(byteArrayOf(0,0,0,0,0))}
     }
+    @Test fun catalogueIsPrivateAndBounded(){
+        val token="a".repeat(32)
+        val entry=JSONObject().put("start",1799999000L).put("duration",60).put("flags",3).put("token",token)
+        fun cat(entries:org.json.JSONArray):ByteArray{
+            val report=JSONObject().put("Schema",1).put("Outcome","ok").put("Candidate",JSONObject().put("Bytes",0).put("SHA256",""))
+            val data=JSONObject().put("report",report).put("catalogue",entries).toString().toByteArray()
+            return ByteArrayOutputStream().also{stream->DataOutputStream(stream).use{it.writeInt(data.size);it.write(data)}}.toByteArray()
+        }
+        val valid=cat(org.json.JSONArray().put(entry))
+        assertEquals(1,control.decodeArchiveFrame(ByteArrayInputStream(valid),valid.size,null,AtomicBoolean(false),true).getJSONArray("catalogue").length())
+        rejected{decode(valid)}
+        val duplicate=cat(org.json.JSONArray().put(entry).put(entry))
+        rejected{control.decodeArchiveFrame(ByteArrayInputStream(duplicate),duplicate.size,null,AtomicBoolean(false),true)}
+        assertEquals(2000L to 6000L,archiveOverlap(1000,5000,2000,5000))
+        assertNull(archiveOverlap(1000,1000,2000,1000))
+        assertNull(archiveOverlap(Long.MAX_VALUE-10,20,0,2000))
+    }
     @Test fun boundedOriginalBytesAndHash(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val file=File.createTempFile("archive-test",".part",context.cacheDir)

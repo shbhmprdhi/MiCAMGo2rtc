@@ -491,6 +491,7 @@ type HomeCamRDTLab struct {
     now func()time.Time
     // Access only while holding the global archive lease.
     selection homeCamRDTLabSelection
+    catalogues map[string]homeCamRDTCatalogue
 }
 type homeCamRDTLabSession interface {
     Index(context.Context)([]HomeCamRDTClip,error)
@@ -502,6 +503,22 @@ type homeCamRDTLabSelection struct {
     camera, token string
     clip HomeCamRDTClip
     expires time.Time
+    source [32]byte
+}
+const homeCamCatalogueLimit=20000
+const homeCamCatalogueLifetime=15*time.Minute
+// Catalogue metadata and capabilities are PRIVATE, never report fields.
+type HomeCamRDTCatalogueEntry struct {
+    Start uint32 `json:"start"`
+    Duration uint32 `json:"duration"`
+    RawFlags uint32 `json:"flags"`
+    Token string `json:"token"`
+}
+type homeCamRDTCatalogue struct {
+    expires time.Time
+    source [32]byte
+    clips map[string]HomeCamRDTClip
+    remaining int
 }
 type HomeCamRDTLabReport struct {
     Schema int
@@ -518,6 +535,7 @@ type HomeCamRDTLabResult struct {
     Report HomeCamRDTLabReport
     Selection string `json:"-"`
     Body []byte `json:"-"`
+    Catalogue []HomeCamRDTCatalogueEntry `json:"-"`
 }
 func NewHomeCamRDTLab(gate *HomeCamArchiveGate,resolve func(context.Context,string)(string,error))*HomeCamRDTLab{
     return &HomeCamRDTLab{gate:gate,resolve:resolve,now:time.Now,
@@ -531,12 +549,17 @@ func NewHomeCamRDTLab(gate *HomeCamArchiveGate,resolve func(context.Context,stri
 // One explicit index only; never fetch footage. Returns an opaque one-use
 // selection for the newest completed clip, valid for five minutes.
 func(l *HomeCamRDTLab) Index(ctx context.Context,camera string)HomeCamRDTLabResult{
-    return l.run(ctx,camera,"",false)
+    return l.run(ctx,camera,"",false,false)
 }
 // One separately requested clip, same registered identity and selection.
 // The cached source is re-resolved; no catalogue refresh or arbitrary time.
 func(l *HomeCamRDTLab) Download(ctx context.Context,camera,selection string)HomeCamRDTLabResult{
-    return l.run(ctx,camera,selection,true)
+    return l.run(ctx,camera,selection,true,false)
+}
+// Explicit index-only catalogue, no media read. Snapshots are bounded,
+ // camera-bound, short-lived and allow at most three distinct attempts.
+func(l *HomeCamRDTLab) Catalogue(ctx context.Context,camera string)HomeCamRDTLabResult{
+    return l.run(ctx,camera,"",false,true)
 }
 func homeCamRDTLabOutcome(ctx context.Context,err error)string{
     if errors.Is(ctx.Err(),context.Canceled)||errors.Is(err,context.Canceled){return "cancelled"}
@@ -552,10 +575,10 @@ func homeCamRDTLabOutcome(ctx context.Context,err error)string{
     if err==nil{return "ok"}
     return "failed"
 }
-func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download bool)(out HomeCamRDTLabResult){
+func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,catalogue bool)(out HomeCamRDTLabResult){
     started:=time.Now()
     op:="index"
-    if download{op="download"}
+    if download{op="download"}else if catalogue{op="catalogue"}
     out.Report=HomeCamRDTLabReport{Schema:1,Operation:op,Stage:"admission",Outcome:"unavailable",
         TeardownMS:-1,BytesPerSecond:-1,IndexCount:-1,CompletedCount:-1,LocalTeardown:"not-started",TransferMode:"none",
         Stats:HomeCamRDTStats{Timing:unknownHomeCamRDTTiming()}}
@@ -568,6 +591,8 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download b
     if err!=nil{report.Outcome=homeCamRDTLabOutcome(limit,err);return}
     defer release()
     var proposed homeCamRDTLabSelection
+    var proposedCatalogue homeCamRDTCatalogue
+    var expectedSource [32]byte
     var session homeCamRDTLabSession
     defer func(){
         if session!=nil{
@@ -582,6 +607,7 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download b
             report.Outcome=homeCamRDTLabOutcome(ctx,ctx.Err())
             out.Body=nil
             out.Selection=""
+            out.Catalogue=nil
             report.Candidate=HomeCamRDTCandidate{}
             return
         }
@@ -590,20 +616,44 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download b
             l.selection=proposed
             out.Selection=proposed.token
         }
+        if report.Outcome=="ok"&&catalogue&&len(out.Catalogue)>0{
+            if l.catalogues==nil{l.catalogues=make(map[string]homeCamRDTCatalogue)}
+            // Keep at most two camera snapshots, removing the oldest.
+            if len(l.catalogues)>=2{
+                oldest:="";var deadline time.Time
+                for id,s:=range l.catalogues{if oldest==""||s.expires.Before(deadline){oldest=id;deadline=s.expires}}
+                delete(l.catalogues,oldest)
+            }
+            proposedCatalogue.expires=l.now().Add(homeCamCatalogueLifetime)
+            l.catalogues[camera]=proposedCatalogue
+        }
     }()
     report.Stage="selection"
     var clip HomeCamRDTClip
     if download{
         saved:=l.selection
-        if token==""||token!=saved.token||camera!=saved.camera||!l.now().Before(saved.expires){
-            report.Outcome="invalid-selection";return
+        if token!=""&&token==saved.token&&camera==saved.camera&&l.now().Before(saved.expires){
+            l.selection=homeCamRDTLabSelection{}
+            clip=saved.clip
+            expectedSource=saved.source
+        }else{
+            snapshot,exists:=l.catalogues[camera]
+            selected,found:=snapshot.clips[token]
+            if !exists||!found||snapshot.remaining<=0||!l.now().Before(snapshot.expires){
+                report.Outcome="invalid-selection";return
+            }
+            // Consume before resolve/open, including failed/cancelled attempts.
+            delete(snapshot.clips,token)
+            snapshot.remaining--
+            l.catalogues[camera]=snapshot
+            clip=selected
+            expectedSource=snapshot.source
         }
-        // Consume before resolution/open; failures never trigger retry.
-        l.selection=homeCamRDTLabSelection{}
-        clip=saved.clip
         if clip.Duration==0||int64(clip.Start)+int64(clip.Duration)>l.now().Add(-5*time.Minute).Unix(){
             report.Outcome="invalid-selection";return
         }
+    }else if catalogue{
+        delete(l.catalogues,camera)
     }else{
         l.selection=homeCamRDTLabSelection{}
     }
@@ -611,6 +661,8 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download b
     raw,err:=l.resolve(ctx,camera)
     if err!=nil||raw==""{report.Outcome="source-unavailable";return}
     if ctx.Err()!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,ctx.Err());return}
+    source:=sha256.Sum256([]byte(raw))
+    if download&&source!=expectedSource{report.Outcome="source-changed";return}
     session,report.Stats,report.Stage,err=l.open(ctx,raw)
     if err!=nil||session==nil{
         if report.Stage=="handshake"||report.Stage=="auth"{report.LocalTeardown="local-closed"}
@@ -639,11 +691,26 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download b
         for _,c:=range clips{
             if c.Duration>0&&int64(c.Start)+int64(c.Duration)<=now.Add(-5*time.Minute).Unix(){report.CompletedCount++}
         }
-        clip,ok:=HomeCamRDTCompleted(clips,now)
-        if !ok{report.Outcome="no-completed";return}
-        var entropy [16]byte
-        if _,err:=rand.Read(entropy[:]);err!=nil{report.Outcome="failed";return}
-        proposed=homeCamRDTLabSelection{camera:camera,token:hex.EncodeToString(entropy[:]),clip:clip}
+        if catalogue{
+            proposedCatalogue=homeCamRDTCatalogue{source:source,clips:make(map[string]HomeCamRDTClip),remaining:3}
+            for i:=len(clips)-1;i>=0&&len(out.Catalogue)<homeCamCatalogueLimit;i--{
+                c:=clips[i]
+                if c.Duration==0||int64(c.Start)<1577836800||int64(c.Start)+int64(c.Duration)>now.Add(-5*time.Minute).Unix(){continue}
+                if ctx.Err()!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,ctx.Err());out.Catalogue=nil;return}
+                var entropy [16]byte
+                if _,err:=rand.Read(entropy[:]);err!=nil{report.Outcome="failed";out.Catalogue=nil;return}
+                token:=hex.EncodeToString(entropy[:])
+                proposedCatalogue.clips[token]=c
+                out.Catalogue=append(out.Catalogue,HomeCamRDTCatalogueEntry{c.Start,c.Duration,c.RawFlags,token})
+            }
+            if len(out.Catalogue)==0{report.Outcome="no-completed";return}
+        }else{
+            clip,ok:=HomeCamRDTCompleted(clips,now)
+            if !ok{report.Outcome="no-completed";return}
+            var entropy [16]byte
+            if _,err:=rand.Read(entropy[:]);err!=nil{report.Outcome="failed";return}
+            proposed=homeCamRDTLabSelection{camera:camera,token:hex.EncodeToString(entropy[:]),clip:clip,source:source}
+        }
     }
     report.Stage="complete"
     report.Outcome="ok"

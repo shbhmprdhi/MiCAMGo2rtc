@@ -18,6 +18,15 @@ import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.View
 import android.widget.*
+import android.graphics.Typeface
+import android.os.Handler
+import android.os.Looper
+import android.view.TextureView
+import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -31,6 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 internal class ArchiveLab(
     private val context: MainActivity,
     private val control: EngineControl,
+    private val timelineMode: Boolean = false,
     private val finished: () -> Unit
 ) {
     private val dir = File(context.noBackupFilesDir, "archive-lab")
@@ -47,6 +57,22 @@ internal class ArchiveLab(
     private var busy = false
     private var selection: String? = null
     private var selectionCamera = ""
+    private data class Entry(val start: Long, val duration: Long, val flags: Long, val token: String, val day: String)
+    private val catalogues = linkedMapOf<String,List<Entry>>()
+    private var visibleEntries = emptyList<Entry>()
+    private lateinit var dates: Spinner
+    private lateinit var clips: Spinner
+    private lateinit var track: ArchiveTimelineStrip
+    private val dateFormat = java.text.SimpleDateFormat("EEE, dd MMM yyyy",java.util.Locale.getDefault())
+    private val timeFormat = java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault())
+    private val dateKey = java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.ROOT)
+    private val remaining = mutableMapOf<String,Int>()
+    private var sync: ArchiveLocalSync? = null
+    private lateinit var syncButton: Button
+    private var dateKeys = emptyList<String>()
+    private val localMeta = context.getSharedPreferences("archive-local-metadata",Context.MODE_PRIVATE)
+    private var operationId = ""
+    private var playbackId = ""
     private var selectedFile: File? = null
     private var playing = false
     private var playbackStart = 0L
@@ -68,25 +94,53 @@ internal class ArchiveLab(
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Archive storage unavailable")
         // Only abandoned partial candidates, never completed clips.
         if (!cameraOperation.get()) dir.listFiles()?.filter { it.isFile && it.name.matches(Regex("sample-[0-9a-f-]{36}\\.part")) }?.forEach { it.delete() }
-        val layout = LinearLayout(context).apply {
+        val font=try{Typeface.createFromAsset(context.assets,"player/sn-pro.ttf")}catch(_:Exception){Typeface.DEFAULT}
+        val ui=android.view.ContextThemeWrapper(context,android.R.style.Theme_Material)
+        val layout = LinearLayout(ui).apply {
+            setBackgroundColor(android.graphics.Color.rgb(16,25,35))
             orientation = LinearLayout.VERTICAL
             val pad = (16 * resources.displayMetrics.density).toInt()
             setPadding(pad, pad, pad, pad)
         }
-        fun label(text: String) = TextView(context).apply { this.text = text; layout.addView(this) }
-        fun button(text: String, action: () -> Unit) = Button(context).apply {
-            this.text = text; isAllCaps = false; setOnClickListener { action() }; layout.addView(this)
+        fun label(text: String) = TextView(ui).apply { this.text = text; typeface=font; layout.addView(this) }
+        fun button(text: String, action: () -> Unit) = Button(ui).apply {
+            this.text = text; typeface=font; isAllCaps = false; setOnClickListener { action() }; layout.addView(this)
         }
-        label("Read-only camera compatibility. No automatic archiving. One index, then one completed clip. Keep camera WAN disabled during physical testing.")
-        cameraPicker = Spinner(context); layout.addView(cameraPicker)
-        index = button("1 · Retrieve index") { run(false) }
-        download = button("2 · Download one completed clip") { run(true) }
+        label(if(timelineMode) "Calendar & Timeline · local time. Select a camera and refresh explicitly. Choose up to 3 distinct recordings per catalogue; no background retrieval." else "Read-only camera compatibility. No automatic archiving. One index, then one completed clip. Keep camera WAN disabled during physical testing.")
+        cameraPicker = Spinner(ui); layout.addView(cameraPicker)
+        index = button(if(timelineMode)"Refresh recording catalogue" else "1 · Retrieve index") { run(false) }
+        if(timelineMode){
+            label("Recording date")
+            dates=Spinner(ui);layout.addView(dates)
+            button("Choose date in calendar") { showCalendar() }
+            label("Timeline · choose recording")
+            track=ArchiveTimelineStrip(context){at ->
+                val i=visibleEntries.indexOfFirst{at>=it.start*1000&&at<(it.start+it.duration)*1000}
+                if(i>=0)clips.setSelection(i) else status.text="No completed recording at that time for selected camera."
+            };layout.addView(track,LinearLayout.LayoutParams(-1,(115*context.resources.displayMetrics.density).toInt()))
+            clips=Spinner(ui);layout.addView(clips)
+            dates.onItemSelectedListener=object: AdapterView.OnItemSelectedListener{
+                override fun onNothingSelected(parent:AdapterView<*>?){}
+                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){refreshClips()}
+            }
+            clips.onItemSelectedListener=object: AdapterView.OnItemSelectedListener{
+                override fun onNothingSelected(parent:AdapterView<*>?){selection=null;updateButtons()}
+                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){
+                    selection=visibleEntries.getOrNull(position)?.token
+                    selectionCamera=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
+                    track.marker=visibleEntries.getOrNull(position)?.start?.times(1000) ?: -1L;track.invalidate()
+                    updateButtons()
+                }
+            }
+        }
+        download = button(if(timelineMode)"Download selected original" else "2 · Download one completed clip") { run(true) }
         stop = button("Cancel camera operation") { cancel() }
         status = label("Loading registered cameras…")
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         label("Local original candidates (not a verified archive)")
-        files = Spinner(context); layout.addView(files)
+        files = Spinner(ui); layout.addView(files)
         play = button("Play local candidate") { startPlayback() }
+        if(timelineMode)syncButton=button("Synchronize two saved recordings") { startSync() }
         seek = button("Seek to middle") {
             if (playing && video.duration > 0) {
                 seekStart = SystemClock.elapsedRealtime()
@@ -131,7 +185,7 @@ internal class ArchiveLab(
             val f = selectedFile ?: return@button
             AlertDialog.Builder(context).setMessage("Delete this phone copy only? Nothing on the camera is changed.")
                 .setNegativeButton("Keep",null).setPositiveButton("Delete") { _,_ ->
-                    if (!busy && !closed) { stopPlayback(); if (f.delete()) refreshFiles() }
+                    if (!busy && !closed) { stopPlayback(); if (f.delete()) { localMeta.edit().remove(f.name).apply(); refreshFiles() } }
                 }.show()
         }
         button("Copy sanitized Archive Lab report") {
@@ -140,16 +194,18 @@ internal class ArchiveLab(
             Toast.makeText(context,"Archive Lab report copied",Toast.LENGTH_SHORT).show()
         }
         val scroll = ScrollView(context).apply { addView(layout) }
-        dialog = AlertDialog.Builder(context).setTitle("Archive Lab").setView(scroll)
+        dialog = AlertDialog.Builder(context,android.R.style.Theme_Material_Dialog_Alert).setTitle(if(timelineMode)"Calendar & Timeline" else "Archive Lab").setView(scroll)
             .setNegativeButton("Close") { _,_ -> close() }.create()
         dialog?.setOnDismissListener { close() }
         dialog?.show()
+        if(timelineMode)dialog?.window?.setLayout(-1,-1)
         dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         refreshFiles()
         cameraPicker.onItemSelectedListener = object: android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
                 if (cameras.getOrNull(position)?.id != selectionCamera) selection = null
+                if(timelineMode)refreshDates()
                 updateButtons()
             }
         }
@@ -169,7 +225,7 @@ internal class ArchiveLab(
             context.runOnUiThread {
                 if (!closed) {
                     cameras.addAll(result)
-                    cameraPicker.adapter = ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,cameras.map { it.name })
+                    cameraPicker.adapter = ArrayAdapter(cameraPicker.context,android.R.layout.simple_spinner_dropdown_item,cameras.map { it.name })
                     busy = false
                     status.text = if (cameras.isEmpty()) "No supported registered camera." else "Choose a camera. Retrieve index explicitly."
                     updateButtons()
@@ -178,13 +234,89 @@ internal class ArchiveLab(
         }
     }
 
+    private fun refreshDates(){
+        if(!timelineMode || !::dates.isInitialized)return
+        val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
+        val entries=catalogues[id].orEmpty()
+        val grouped=entries.groupBy{it.day}
+        dateKeys=grouped.keys.toList()
+        dates.adapter=ArrayAdapter(cameraPicker.context,android.R.layout.simple_spinner_dropdown_item,dateKeys.map{key->
+            dateFormat.format(java.util.Date(grouped.getValue(key).first().start*1000))+" · "+grouped.getValue(key).size+" clips"
+        })
+        refreshClips()
+    }
+    private fun refreshClips(){
+        if(!timelineMode || !::clips.isInitialized)return
+        val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
+        val day=dateKeys.getOrNull(dates.selectedItemPosition)
+        visibleEntries=catalogues[id].orEmpty().filter{it.day==day}
+        clips.adapter=ArrayAdapter(cameraPicker.context,android.R.layout.simple_spinner_dropdown_item,visibleEntries.map{
+            timeFormat.format(java.util.Date(it.start*1000))+" – "+timeFormat.format(java.util.Date((it.start+it.duration)*1000))+" · "+it.duration+"s"
+        })
+        selection=visibleEntries.getOrNull(clips.selectedItemPosition)?.token
+        selectionCamera=id
+        if(::track.isInitialized){
+            val zone=java.time.ZoneId.systemDefault()
+            val date=day?.let{java.time.LocalDate.parse(it)}
+            if(date!=null){
+                val start=date.atStartOfDay(zone).toInstant().toEpochMilli()
+                val end=date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+                val rows=cameras.filter{catalogues.containsKey(it.id)}.map{c->
+                    ArchiveTimelineRow("Cam "+(cameras.indexOf(c)+1),c.id==id,catalogues[c.id].orEmpty().filter{it.start*1000<end&&(it.start+it.duration)*1000>start}.map{it.start*1000 to (it.start+it.duration)*1000})
+                }
+                track.update(start,end,rows,visibleEntries.getOrNull(clips.selectedItemPosition)?.start?.times(1000) ?: -1L)
+            }else track.update(0,0,emptyList(),-1)
+        }
+        updateButtons()
+    }
+    private fun showCalendar(){
+        if(busy||playing||dateKeys.isEmpty())return
+        val date=java.time.LocalDate.parse(dateKeys.getOrNull(dates.selectedItemPosition) ?: dateKeys.first())
+        val picker=android.app.DatePickerDialog(context,{_,y,m,d ->
+            val key=java.time.LocalDate.of(y,m+1,d).toString()
+            val i=dateKeys.indexOf(key)
+            if(i>=0)dates.setSelection(i) else status.text="No completed catalogue recording on this date."
+        },date.year,date.monthValue-1,date.dayOfMonth)
+        val zone=java.time.ZoneId.systemDefault()
+        picker.datePicker.minDate=java.time.LocalDate.parse(dateKeys.minOrNull()!!).atStartOfDay(zone).toInstant().toEpochMilli()
+        picker.datePicker.maxDate=java.time.LocalDate.parse(dateKeys.maxOrNull()!!).atStartOfDay(zone).toInstant().toEpochMilli()
+        picker.show()
+    }
+    private fun metadata(file:File):JSONObject=try{JSONObject(localMeta.getString(file.name,"{}") ?: "{}")}catch(_:Exception){JSONObject()}
+    private fun syncSource(file:File):ArchiveSyncSource?{
+        val m=metadata(file)
+        val id=m.optString("camera")
+        val start=m.optLong("start",-1)
+        val duration=m.optLong("duration",-1)
+        if(!id.matches(Regex("[0-9a-f]{32}"))||start<1577836800||duration<=0||!file.isFile)return null
+        return ArchiveSyncSource(file,id,start*1000,duration*1000,m.optInt("slot"),m.optString("operationId"))
+    }
+    private fun peer(first:ArchiveSyncSource):ArchiveSyncSource?=localFiles().asSequence().mapNotNull(::syncSource)
+        .filter{it.camera!=first.camera&&archiveOverlap(first.start,first.duration,it.start,it.duration)!=null}
+        .maxByOrNull{ val range=archiveOverlap(first.start,first.duration,it.start,it.duration)!!;range.second-range.first }
+    @UnstableApi
+    private fun startSync(){
+        if(busy||playing||closed)return
+        val a=selectedFile?.let(::syncSource) ?: return
+        val b=peer(a) ?: return
+        val id=UUID.randomUUID().toString()
+        playing=true;updateButtons()
+        val player=ArchiveLocalSync(context,a,b,id,{record(it)}) {
+            sync=null;playing=false
+            if(!closed){status.text="Synchronized local playback stopped.";updateButtons()}
+        }
+        sync=player
+        try{player.show()}catch(_:Exception){player.close()}
+    }
     private fun updateButtons() {
         if (closed || !::index.isInitialized) return
         val camera = cameras.getOrNull(cameraPicker.selectedItemPosition)
         cameraPicker.isEnabled = !busy && !playing
         files.isEnabled = !busy && !playing
+        if(timelineMode && ::dates.isInitialized){dates.isEnabled=!busy&&!playing;clips.isEnabled=!busy&&!playing;track.isEnabled=!busy&&!playing}
         index.isEnabled = !busy && !playing && camera != null
-        download.isEnabled = !busy && !playing && camera != null && camera.id == selectionCamera && selection != null
+        download.isEnabled = !busy && !playing && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || (remaining[camera.id] ?: 0)>0)
+        if(timelineMode&&::syncButton.isInitialized)syncButton.isEnabled=!busy&&!playing&&selectedFile?.let(::syncSource)?.let(::peer)!=null
         stop.isEnabled = busy && socket != null
         play.isEnabled = !busy && !playing && selectedFile != null
         seek.isEnabled = playing && video.duration > 0
@@ -196,7 +328,12 @@ internal class ArchiveLab(
     private fun refreshFiles() {
         val list = localFiles()
         selectedFile = list.firstOrNull()
-        files.adapter = ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,list.mapIndexed { i,f -> "Candidate ${i+1} · ${f.length()/1024} KiB" })
+        files.adapter = ArrayAdapter(cameraPicker.context,android.R.layout.simple_spinner_dropdown_item,list.mapIndexed { i,f ->
+            val meta=try{JSONObject(localMeta.getString(f.name,"{}") ?: "{}")}catch(_:Exception){JSONObject()}
+            val start=meta.optLong("start",-1)
+            if(start>0) "Camera "+meta.optInt("slot")+" · "+dateFormat.format(java.util.Date(start*1000))+" "+timeFormat.format(java.util.Date(start*1000))+" · "+f.length()/1024+" KiB"
+            else "Candidate ${i+1} · ${f.length()/1024} KiB"
+        })
         files.onItemSelectedListener = object: android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) { selectedFile = null; updateButtons() }
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
@@ -207,7 +344,8 @@ internal class ArchiveLab(
     }
     private fun record(event: JSONObject) {
         val history = history()
-        while (history.length() >= 24) history.remove(0)
+        while (history.length() >= 120) history.remove(0)
+        if(!event.has("operationId") && playbackId.isNotEmpty() && event.optString("event") in listOf("seek-request","seek-complete","playback-prepared","first-video-frame","playback-error","playback-complete","playback-stopped","media-metadata")) event.put("operationId",playbackId)
         history.put(event)
         prefs.edit().putString("history",history.toString()).apply()
     }
@@ -219,9 +357,14 @@ internal class ArchiveLab(
             status.text = "Local storage budget reached. Export or explicitly delete a phone copy first."; return
         }
         if (!cameraOperation.compareAndSet(false,true)) { status.text = "Previous camera operation still closing."; return }
+        val entry=if(timelineMode&&file)visibleEntries.firstOrNull{it.token==token} else null
+        if(timelineMode&&file&&entry==null){cameraOperation.set(false);return}
+        if(timelineMode&&file){catalogues[camera.id]=catalogues[camera.id].orEmpty().filter{it.token!=token};remaining[camera.id]=maxOf(0,(remaining[camera.id] ?: 0)-1)}
         selection = null
         val part = if (file) File(dir,"sample-${UUID.randomUUID()}.part") else null
         val requestId = UUID.randomUUID().toString().replace("-","")
+        val diagnosticId = UUID.randomUUID().toString()
+        operationId=diagnosticId
         val active = LocalSocket()
         val flag = AtomicBoolean(false)
         synchronized(cancelLock) { socket = active; cancelled = flag }
@@ -230,18 +373,23 @@ internal class ArchiveLab(
             val telemetry = LabTelemetry(context,control)
             var report: JSONObject? = null
             var next: String? = null
+            var entries: List<Entry>? = null
             var saved: File? = null
             var outcome = "local-error"
             try {
                 telemetry.start()
                 val response = active.use {
                     if (flag.get()) throw IOException("cancelled")
-                    control.archive(it,camera.id,token,part,flag,requestId)
+                    control.archive(it,camera.id,token,part,flag,requestId,timelineMode&&!file)
                 }
                 val engineReport = response.getJSONObject("report")
                 report = engineReport
                 next = response.optString("selection").takeIf { it.matches(Regex("[0-9a-f]{32}")) }
                 outcome = engineReport.getString("Outcome")
+                if(timelineMode&&!file&&outcome=="ok"){
+                    val array=response.getJSONArray("catalogue")
+                    entries=(0 until array.length()).map{ i -> val e=array.getJSONObject(i);Entry(e.getLong("start"),e.getLong("duration"),e.getLong("flags"),e.getString("token"),java.time.Instant.ofEpochSecond(e.getLong("start")).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()) }
+                }
                 synchronized(cancelLock) {
                     if (flag.get()) throw IOException("cancelled")
                     if (file && outcome == "ok") {
@@ -250,6 +398,10 @@ internal class ArchiveLab(
                         val target = File(dir,part.name.removeSuffix(".part") + ".mp4")
                         if (target.exists() || !part.renameTo(target)) throw IOException("candidate persistence")
                         saved = target
+                        if(entry!=null){
+                            val meta=JSONObject().put("camera",camera.id).put("slot",cameras.indexOf(camera)+1).put("start",entry.start).put("duration",entry.duration).put("flags",entry.flags).put("sha256",engineReport.getJSONObject("Candidate").getString("SHA256")).put("operationId",diagnosticId)
+                            if(!localMeta.edit().putString(target.name,meta.toString()).commit())throw IOException("local metadata persistence")
+                        }
                     }
                 }
             } catch (_: Exception) {
@@ -270,7 +422,7 @@ internal class ArchiveLab(
             }
             val metrics = try { telemetry.finish() } catch (_: Exception) { JSONObject().put("outcome","unavailable") }
             cameraOperation.set(false)
-            val event = JSONObject().put("event",if(file)"download" else "index")
+            val event = JSONObject().put("event",if(file)"download" else if(timelineMode)"catalogue" else "index").put("operationId",diagnosticId)
                 .put("nativeOutcome",outcome).put("cameraSlot",cameras.indexOf(camera)+1)
                 .put("engine",report ?: JSONObject.NULL).put("phone",metrics).put("persisted",saved!=null)
             context.runOnUiThread {
@@ -280,8 +432,21 @@ internal class ArchiveLab(
                 if (!closed) {
                     busy = false
                     if (outcome == "ok" && !file) { selection = next; selectionCamera = camera.id }
+                    if(timelineMode){
+                        if(!file){
+                            catalogues.remove(camera.id)
+                            if(outcome=="ok"){
+                                while(catalogues.size>=2){val old=catalogues.keys.first();catalogues.remove(old);remaining.remove(old)}
+                                catalogues[camera.id]=entries.orEmpty()
+                            }
+                            remaining[camera.id]=if(outcome=="ok")3 else 0
+                        }
+                        if(file&&outcome!="ok"){catalogues.remove(camera.id);remaining[camera.id]=0}
+                        refreshDates()
+                    }
                     status.text = when {
-                        outcome == "ok" && file -> "Original candidate saved. Play and seek before export."
+                        outcome == "ok" && file -> if(timelineMode)"Original saved. ${remaining[camera.id] ?: 0} distinct attempts left in this catalogue." else "Original candidate saved. Play and seek before export."
+                        outcome == "ok" && timelineMode -> "Catalogue: ${entries?.size ?: 0} selectable recordings. Up to three distinct attempts, valid 15 minutes; refresh explicitly when expired."
                         outcome == "ok" -> "Index read: ${report?.optInt("IndexCount")} entries, ${report?.optInt("CompletedCount")} completed. Selection expires in 5 minutes."
                         outcome == "busy" -> "Live or archive work still active. No camera request started; try explicitly after it stops."
                         outcome == "live-closure-unconfirmed" -> "Live teardown uncertain. Restart engine before archive testing."
@@ -305,6 +470,7 @@ internal class ArchiveLab(
         if (busy || playing) return
         playing = true
         playbackStart = SystemClock.elapsedRealtime()
+        playbackId=try{JSONObject(localMeta.getString(f.name,"{}") ?: "{}").optString("operationId")}catch(_:Exception){""}
         seekStart = -1
         video.visibility = View.VISIBLE
         video.setVideoPath(f.absolutePath)
@@ -342,6 +508,7 @@ internal class ArchiveLab(
         }
     }
     private fun stopPlayback() {
+        sync?.let{it.close();return}
         if (!playing) return
         playing = false; seekStart = -1
         video.stopPlayback(); video.visibility = View.GONE
@@ -350,6 +517,7 @@ internal class ArchiveLab(
     }
     private fun exportOriginal() {
         val f = selectedFile ?: return
+        val exportId=metadata(f).optString("operationId")
         if (busy || playing || Build.VERSION.SDK_INT < 29) return
         busy = true; updateButtons(); status.text = "Exporting original bytes…"
         worker.execute {
@@ -379,7 +547,7 @@ internal class ArchiveLab(
                 ok = true
             } catch (_: Exception) { uri?.let { try { resolver.delete(it,null,null) } catch (_: Exception) {} } }
             context.runOnUiThread {
-                record(JSONObject().put("event","export").put("outcome",if(ok)"verified-copy" else "failed"))
+                record(JSONObject().put("event","export").put("operationId",exportId).put("outcome",if(ok)"verified-copy" else "failed"))
                 if (!closed) { busy=false;status.text=if(ok)"Original exported to Download/Mi Cam Archives. Phone candidate retained." else "Export failed; candidate retained.";updateButtons() }
             }
         }
@@ -450,11 +618,184 @@ private class LabTelemetry(private val context: Context, private val control: En
         try { sampler.awaitTermination(800,TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
         return synchronized(lock) {
             JSONObject().put("elapsedMs",SystemClock.elapsedRealtime()-started)
-                .put("hostCpuMs",android.os.Process.getElapsedCpuTime()-cpu).put("engineCpuSampledMs",if(engineCpuStart>=0&&engineCpuEnd>=engineCpuStart)engineCpuEnd-engineCpuStart else -1)
+                .put("hostCpuMs",android.os.Process.getElapsedCpuTime()-cpu).put("engineCpuSampledMs",if(samples>=2&&engineCpuStart>=0&&engineCpuEnd>=engineCpuStart)engineCpuEnd-engineCpuStart else -1)
                 .put("combinedCpuSamplePeakPercent",cpuPeak)
                 .put("samples",samples).put("hostPssPeakKiB",hostPss).put("enginePssPeakKiB",enginePss)
                 .put("engineRssPeakKiB",engineRss).put("goHeapPeakKiB",heap).put("phoneThermalPeak",thermal)
                 .put("batteryStart",batteryStart).put("batteryEnd",try { battery() } catch (_: Exception) { JSONObject() }).put("cameraTemperature","external-measurement-required")
         }
     }
+}
+
+
+/** Only immutable, already persisted local originals. No camera or network API. */
+internal data class ArchiveSyncSource(val file:File,val camera:String,val start:Long,val duration:Long,val slot:Int,val operationId:String)
+internal fun archiveOverlap(aStart:Long,aDuration:Long,bStart:Long,bDuration:Long):Pair<Long,Long>? {
+    if(aStart<0||bStart<0||aDuration<=0||bDuration<=0||aStart>Long.MAX_VALUE-aDuration||bStart>Long.MAX_VALUE-bDuration)return null
+    val start=maxOf(aStart,bStart);val end=minOf(aStart+aDuration,bStart+bDuration)
+    return if(end-start>=1000)start to end else null
+}
+
+@UnstableApi
+private class ArchiveLocalSync(
+    private val context:MainActivity, private val a:ArchiveSyncSource, private val b:ArchiveSyncSource,
+    private val id:String, private val record:(JSONObject)->Unit,private val finished:()->Unit
+){
+    private val handler=Handler(Looper.getMainLooper())
+    private val players=mutableListOf<ExoPlayer>()
+    private val textures=mutableListOf<TextureView>()
+    private var dialog:AlertDialog?=null
+    private var closed=false
+    private var wantsPlay=false
+    private var initialAligned=false
+    private var aligning=false
+    private var seekPending=false
+    private var corrections=0
+    private var peakDrift=0L
+    private var audio=0
+    private var overlap=archiveOverlap(a.start,a.duration,b.start,b.duration)
+    private lateinit var slider:SeekBar
+    private lateinit var status:TextView
+    private lateinit var toggle:Button
+    private val sources=listOf(a,b)
+    private val tick=object:Runnable{
+        override fun run(){
+            if(closed)return
+            val window=overlap
+            if(players.size==2&&initialAligned&&window!=null){
+                val p=players[0];val q=players[1]
+                val at=a.start+p.currentPosition
+                val other=b.start+q.currentPosition
+                if(at>=window.second-30||other>=window.second-30){pause();status.text="End of overlapping recordings."}
+                else if(wantsPlay&&p.playbackState==Player.STATE_READY&&q.playbackState==Player.STATE_READY&&!aligning){
+                    val drift=kotlin.math.abs(at-other)
+                    peakDrift=maxOf(peakDrift,drift)
+                    if(drift>250){corrections++;q.seekTo((at-b.start).coerceAtLeast(0))}
+                }
+                if(!seekPending)slider.progress=((at-window.first).coerceIn(0L,window.second-window.first)/100).toInt()
+            }
+            handler.postDelayed(this,300)
+        }
+    }
+    fun show(){
+        val layout=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL;setPadding(12,12,12,12)}
+        fun label(s:String)=TextView(context).apply{text=s;layout.addView(this)}
+        for(i in sources.indices){
+            label("Camera "+sources[i].slot+" · saved original")
+            val texture=TextureView(context)
+            textures.add(texture);layout.addView(texture,LinearLayout.LayoutParams(-1,(180*context.resources.displayMetrics.density).toInt()))
+            val player=ExoPlayer.Builder(context).build()
+            players.add(player);player.volume=if(i==0)1f else 0f
+            player.setVideoTextureView(texture)
+            player.setMediaItem(MediaItem.fromUri(android.net.Uri.fromFile(sources[i].file)))
+            player.addListener(object:Player.Listener{
+                override fun onPlaybackStateChanged(state:Int){ready()}
+                override fun onPlayerError(error:PlaybackException){if(!closed){pause();status.text="Local decoder error; recordings retained.";record(JSONObject().put("event","sync-error").put("operationId",id).put("code",error.errorCode))}}
+            })
+        }
+        status=label("Preparing both local recordings…")
+        slider=SeekBar(context);layout.addView(slider);slider.isEnabled=false
+        toggle=Button(context).apply{text="Play";isEnabled=false;setOnClickListener{if(wantsPlay)pause() else {wantsPlay=true;ready()}};layout.addView(this)}
+        Button(context).apply{text="Audio: Camera "+a.slot;setOnClickListener{audio=1-audio;players.forEachIndexed{i,p->p.volume=if(i==audio)1f else 0f};text="Audio: Camera "+sources[audio].slot};layout.addView(this)}
+        slider.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+            override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){}
+            override fun onStartTrackingTouch(bar:SeekBar?){seekPending=true;players.forEach{it.pause()}}
+            override fun onStopTrackingTouch(bar:SeekBar?){
+                seekPending=false;val w=overlap ?: return
+                align((w.first+slider.progress*100L).coerceAtMost(w.second-100))
+            }
+        })
+        val scroll=ScrollView(context).apply{addView(layout)}
+        dialog=AlertDialog.Builder(context).setTitle("Synchronized playback · local").setView(scroll).setNegativeButton("Close"){_,_->close()}.create()
+        dialog?.setOnDismissListener{close()};dialog?.show()
+        dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        players.forEach{it.prepare()}
+        handler.post(tick)
+    }
+    private fun ready(){
+        if(closed||!::status.isInitialized||players.size!=2||aligning||seekPending)return
+        if(players.any{it.playbackState!=Player.STATE_READY}){
+            players.forEach{it.pause()}
+            return
+        }
+        if(!initialAligned){
+            // Refine source duration with real local media duration. Never bridge gaps.
+            val da=minOf(a.duration,players[0].duration)
+            val db=minOf(b.duration,players[1].duration)
+            overlap=archiveOverlap(a.start,da,b.start,db)
+            val w=overlap
+            if(w==null){status.text="No overlapping playable time.";return}
+            initialAligned=true;slider.max=((w.second-w.first)/100).toInt();slider.isEnabled=true;toggle.isEnabled=true
+            status.text="Shared recording interval · "+((w.second-w.first)/1000)+" seconds"
+            align(w.first);return
+        }
+        if(wantsPlay){players.forEach{it.play()};toggle.text="Pause"}
+    }
+    private fun align(at:Long){
+        aligning=true
+        players.forEachIndexed{i,p->p.pause();p.seekTo((at-sources[i].start).coerceAtLeast(0))}
+        // Media3 reports buffering/READY after seeks; start only once both are ready.
+        handler.postDelayed({if(!closed){aligning=false;ready()}},250)
+    }
+    private fun pause(){
+        wantsPlay=false;players.forEach{it.pause()};if(::toggle.isInitialized)toggle.text="Play"
+    }
+    fun close(){
+        if(closed)return
+        closed=true;handler.removeCallbacksAndMessages(null)
+        players.forEachIndexed{i,p->try{p.clearVideoTextureView(textures[i]);p.release()}catch(_:Exception){}}
+        record(JSONObject().put("event","sync-session").put("operationId",id).put("firstOperationId",a.operationId).put("secondOperationId",b.operationId).put("peakSampledDriftMs",peakDrift).put("corrections",corrections).put("localOnly",true))
+        dialog?.dismiss();finished()
+    }
+}
+
+
+private data class ArchiveTimelineRow(val label:String,val selected:Boolean,val ranges:List<Pair<Long,Long>>)
+/** Availability only; raw flags are never interpreted as motion or AI events. */
+private class ArchiveTimelineStrip(context:Context,private val choose:(Long)->Unit):View(context){
+    private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+    private val font=try{Typeface.createFromAsset(context.assets,"player/sn-pro.ttf")}catch(_:Exception){Typeface.DEFAULT}
+    private var start=0L
+    private var end=0L
+    private var rows=emptyList<ArchiveTimelineRow>()
+    var marker=-1L
+    private val d=resources.displayMetrics.density
+    private val trackLeft get()=48*d
+    private val trackRight get()=width-10*d
+    fun update(start:Long,end:Long,rows:List<ArchiveTimelineRow>,marker:Long){
+        this.start=start;this.end=end;this.rows=rows;this.marker=marker
+        contentDescription="Recorded time coverage, local day. Use recording selector for accessible clip selection."
+        invalidate()
+    }
+    override fun onDraw(canvas:android.graphics.Canvas){
+        super.onDraw(canvas)
+        if(end<=start||trackRight<=trackLeft)return
+        paint.typeface=font;paint.textSize=10*d
+        val x:(Long)->Float={t->trackLeft+(trackRight-trackLeft)*((t-start).toDouble()/(end-start)).coerceIn(0.0,1.0).toFloat()}
+        paint.color=0xffa6b3c3.toInt()
+        val format=java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault())
+        for(i in 0..4){
+            val at=start+(end-start)*i/4
+            val label=format.format(java.util.Date(at))
+            canvas.drawText(label,(x(at)-paint.measureText(label)/2).coerceIn(0f,maxOf(0f,width-paint.measureText(label))),13*d,paint)
+        }
+        rows.take(2).forEachIndexed{i,row->
+            val y=(24+i*33)*d
+            paint.color=0xffa6b3c3.toInt();canvas.drawText(row.label,3*d,y+16*d,paint)
+            paint.color=0xff243344.toInt();canvas.drawRoundRect(trackLeft,y,trackRight,y+22*d,4*d,4*d,paint)
+            paint.color=if(row.selected)0xffff8c60.toInt() else 0xff66b4cf.toInt()
+            row.ranges.forEach{(a,b)->canvas.drawRect(x(a),y,maxOf(x(a)+1f,x(b)).coerceAtMost(trackRight),y+22*d,paint)}
+        }
+        if(marker in start..end){paint.color=0xffffd2b5.toInt();paint.strokeWidth=2*d;canvas.drawLine(x(marker),18*d,x(marker),height.toFloat()-6*d,paint)}
+    }
+    override fun onTouchEvent(event:android.view.MotionEvent):Boolean{
+        if(!isEnabled||end<=start||trackRight<=trackLeft)return false
+        if(event.action==android.view.MotionEvent.ACTION_UP){
+            performClick()
+            if(event.x>=trackLeft&&event.x<=trackRight)choose(start+((event.x-trackLeft)/(trackRight-trackLeft)*(end-start)).toLong())
+            return true
+        }
+        return event.action==android.view.MotionEvent.ACTION_DOWN
+    }
+    override fun performClick():Boolean{super.performClick();return true}
 }

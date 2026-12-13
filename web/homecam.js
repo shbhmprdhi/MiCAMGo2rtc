@@ -908,7 +908,7 @@ function exitFullscreen(){
     window.scrollTo(0,previousScroll);
     return true;
 }
-window.homecamBack=()=>{if(exitFullscreen())return true;if(page==='settings'){showPage('home');return true;}return false;};
+window.homecamBack=()=>{if(exitFullscreen())return true;if(page!=='home'){showPage('home');return true;}return false;};
 window.homecamNativeClosed=()=>{nativeTesting=false;releaseWarm();syncPlaybackTicker();for(const s of sessions.values())if(s.eligible())s.start();};
 window.addEventListener('resize',()=>{if(focused)focused.applyZoom();});
 function publishCameraOrder(force=false){
@@ -1207,13 +1207,14 @@ async function runBenchmark(){
 function releaseWarm(){return controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>null);}
 function showPage(next){
     if(next!=='home')startupFrames.cancel();
-    if(next!=='home'&&next!=='settings')return;
+    if(!['home','settings','timeline'].includes(next))return;
     if(next!=='settings')cancelBenchmark('navigation');
     // Change eligibility before exiting fullscreen so hidden feeds never restart.
     page=next;
     if(focused&&next!=='home')exitFullscreen();
     if(next!=='home')releaseWarm();
-    syncPlaybackTicker();$('home').hidden=next!=='home';$('setup').hidden=next!=='settings';
+    syncPlaybackTicker();$('home').hidden=next!=='home';$('setup').hidden=next!=='settings';$('timeline').hidden=next!=='timeline';
+    for(const [id,name] of [['navHome','home'],['navTimeline','timeline'],['navMe','settings']]){if(next===name)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');}
     $('settings').hidden=next==='settings';$('backHome').hidden=next==='home';$('brandmark').hidden=next==='settings';
     $('intro').hidden=!firstLogin;
     for(const s of sessions.values()) {if(s.eligible())s.start();else s.suspend();}
@@ -1247,6 +1248,10 @@ async function resumeOnboarding(){
     }
 }
 $('settings').onclick=openSetup;
+$('navHome').onclick=()=>showPage('home');
+$('navMe').onclick=openSetup;
+$('navTimeline').onclick=()=>showPage('timeline');
+$('openTimeline').onclick=async()=>{if(cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='timeline')return;await releaseWarm();if(page!=='timeline'||!active||document.hidden)return;try{const r=await nativeCall('archive-timeline');$('timelineStatus').textContent=r.status===200?'':'Archive unavailable while other work is active.';}catch{$('timelineStatus').textContent='Archive unavailable.';}};
 $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};

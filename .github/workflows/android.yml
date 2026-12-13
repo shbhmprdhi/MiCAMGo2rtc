@@ -119,6 +119,7 @@ jobs:
           sed -i "s/@HOMECAM_VERSION@/$HOMECAM_VERSION/g" upstream/www/homecam.html
           mkdir -p app/src/main/assets/player
           cp upstream/www/homecam.html upstream/www/homecam.js upstream/www/session-policy.js upstream/www/video-rtc.js app/src/main/assets/player/
+          bash scripts/bundle-sn-pro.sh app/src/main/assets/player
           cp engine/main.go upstream/main.go
           cp engine/vault_channel.go upstream/vault_channel.go
           cp engine/ram_config.go engine/ram_config_test.go engine/stream_names.go upstream/internal/app/
@@ -411,8 +412,8 @@ jobs:
           bash scripts/verify-update-signature.sh "${old[0]}"
           echo "PREVIOUS_SIGNED_APK=${old[0]}" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/homecam-current-baseline"
-          gh release download homecam-build-62 --repo "$GITHUB_REPOSITORY" --pattern 'MiCamGo2RTC-v0.2.0-alpha52.apk' --dir "$RUNNER_TEMP/homecam-current-baseline"
-          current="$RUNNER_TEMP/homecam-current-baseline/MiCamGo2RTC-v0.2.0-alpha52.apk"
+          gh release download homecam-build-63 --repo "$GITHUB_REPOSITORY" --pattern 'MiCamGo2RTC-v0.2.0-alpha53.apk' --dir "$RUNNER_TEMP/homecam-current-baseline"
+          current="$RUNNER_TEMP/homecam-current-baseline/MiCamGo2RTC-v0.2.0-alpha53.apk"
           bash scripts/verify-update-signature.sh "$current"
           echo "CURRENT_BASELINE_APK=$current" >> "$GITHUB_ENV"
       - name: Enable KVM

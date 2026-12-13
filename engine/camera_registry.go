@@ -264,6 +264,7 @@ func archiveReportRead(w http.ResponseWriter,id string){
 type archiveLabMetadata struct {
     Report miss.HomeCamRDTLabReport `json:"report"`
     Selection string `json:"selection,omitempty"`
+    Catalogue []miss.HomeCamRDTCatalogueEntry `json:"catalogue,omitempty"`
 }
 func validArchiveHex(s string)bool{
     if len(s)!=32{return false}
@@ -283,29 +284,32 @@ func archiveLabRequest(r *http.Request)(op,id,selection,request string,ok bool){
     id=q.Get("camera")
     if !validArchiveHex(id){return}
     switch op{
-    case "index":ok=len(q)==3
+    case "index","catalogue":ok=len(q)==3
     case "download":selection=q.Get("selection");ok=len(q)==4&&len(q["selection"])==1&&validArchiveHex(selection)
     }
     return
 }
 func apiHomeCamArchiveLab(w http.ResponseWriter,r *http.Request){
-    serveHomeCamArchiveLab(w,r,homeCamArchiveLab.Index,homeCamArchiveLab.Download)
+    serveHomeCamArchiveLab(w,r,homeCamArchiveLab.Index,homeCamArchiveLab.Download,homeCamArchiveLab.Catalogue)
 }
-func serveHomeCamArchiveLab(w http.ResponseWriter,r *http.Request,index func(context.Context,string)miss.HomeCamRDTLabResult,download func(context.Context,string,string)miss.HomeCamRDTLabResult){
+func serveHomeCamArchiveLab(w http.ResponseWriter,r *http.Request,index func(context.Context,string)miss.HomeCamRDTLabResult,download func(context.Context,string,string)miss.HomeCamRDTLabResult,catalogue ...func(context.Context,string)miss.HomeCamRDTLabResult){
     op,id,selection,request,ok:=archiveLabRequest(r)
     if !ok{http.Error(w,"invalid archive lab request",400);return}
     if op=="report"{archiveReportRead(w,request);return}
+    if op=="catalogue"&&len(catalogue)!=1{http.Error(w,"unavailable",400);return}
     select{case archiveReplySlot<-struct{}{}:default:http.Error(w,"archive lab busy",409);return}
     defer func(){<-archiveReplySlot}()
     archiveReportStart(request)
     var result miss.HomeCamRDTLabResult
-    if op=="index"{result=index(r.Context(),id)}else{result=download(r.Context(),id,selection)}
+    if op=="index"{result=index(r.Context(),id)}else if op=="catalogue"{result=catalogue[0](r.Context(),id)}else{result=download(r.Context(),id,selection)}
     archiveReportFinish(request,result.Report)
     if r.Context().Err()!=nil{return}
     if len(result.Body)>16<<20||len(result.Body)!=result.Report.Candidate.Bytes||len(result.Body)>0&&(op!="download"||result.Report.Outcome!="ok"){http.Error(w,"invalid archive result",500);return}
     if result.Selection!=""&&(op!="index"||result.Report.Outcome!="ok"||!validArchiveHex(result.Selection)){http.Error(w,"invalid archive selection",500);return}
-    meta,err:=json.Marshal(archiveLabMetadata{Report:result.Report,Selection:result.Selection})
-    if err!=nil||len(meta)>32768{http.Error(w,"invalid archive report",500);return}
+    if len(result.Catalogue)>20000||len(result.Catalogue)>0&&(op!="catalogue"||result.Report.Outcome!="ok"){http.Error(w,"invalid catalogue",500);return}
+    meta,err:=json.Marshal(archiveLabMetadata{Report:result.Report,Selection:result.Selection,Catalogue:result.Catalogue})
+    maxMeta:=32768;if op=="catalogue"{maxMeta=2<<20}
+    if err!=nil||len(meta)>maxMeta{http.Error(w,"invalid archive report",500);return}
     // A stalled native reader must not retain a candidate indefinitely.
     _=http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10*time.Second))
     w.Header().Set("Cache-Control","no-store")

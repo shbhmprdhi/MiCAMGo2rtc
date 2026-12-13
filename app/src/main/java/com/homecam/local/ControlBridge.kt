@@ -31,7 +31,7 @@ internal class ControlBridge(
     private val firstFrame: () -> Unit,
     private val startupFrames: (Int, Int) -> Unit,
     private val stopNativeBenchmark: () -> Unit,
-    private val archiveLab: () -> Boolean,
+    private val archiveLab: (Boolean) -> Boolean,
     private val nativeVideo: (String, Int, Boolean, Long, (String) -> Unit) -> Boolean
 ) {
     private val diagnosticGeneration = Diagnostics.currentEngineGeneration()
@@ -232,8 +232,8 @@ internal class ControlBridge(
                     if (event.matches(Regex("Camera first frame [0-9]{1,8} ms"))) firstFrame()
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
-                "archive-lab" -> {
-                    val allowed = !benchmarkArmed && foreground() && view.isShown && view.hasWindowFocus() && archiveLab()
+                "archive-lab", "archive-timeline" -> {
+                    val allowed = !benchmarkArmed && foreground() && view.isShown && view.hasWindowFocus() && archiveLab(obj.optString("kind")=="archive-timeline")
                     send(reply,id,EngineControl.Reply(if(allowed)200 else 409,"",null))
                 }
                 "diagnostics" -> {
