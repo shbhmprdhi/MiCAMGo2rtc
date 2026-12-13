@@ -381,6 +381,7 @@ type HomeCamArchiveGate struct {
     mu sync.Mutex
     archive *homeCamArchiveLease
     live int
+    uncertain bool
 }
 
 type homeCamArchiveLease struct {
@@ -389,6 +390,11 @@ type homeCamArchiveLease struct {
 }
 
 var errHomeCamArchiveBusy = errors.New("archive or live work active")
+var errHomeCamArchiveUnsafe = errors.New("live closure unconfirmed")
+
+// Unknown live teardown blocks archive for this engine generation, never
+// ordinary live viewing. Only engine restart can clear this uncertainty.
+func(g *HomeCamArchiveGate) BlockArchive(){g.mu.Lock();g.uncertain=true;g.mu.Unlock()}
 
 // TryArchive never queues or retries. The caller must release only after
 // confirmed socket teardown and all camera work has returned. Cancellation
@@ -399,6 +405,7 @@ func (g *HomeCamArchiveGate) TryArchive(parent context.Context) (context.Context
     if err := parent.Err(); err != nil {
         return nil, nil, err
     }
+    if g.uncertain {return nil,nil,errHomeCamArchiveUnsafe}
     if g.live != 0 || g.archive != nil {
         return nil, nil, errHomeCamArchiveBusy
     }
@@ -537,7 +544,7 @@ func homeCamRDTLabOutcome(ctx context.Context,err error)string{
     var ne net.Error
     if errors.As(err,&ne)&&ne.Timeout(){return "timeout"}
     for _,v:=range []struct{err error;name string}{
-        {errHomeCamArchiveBusy,"busy"},{ErrHomeCamAuthRejected,"auth-rejected"},
+        {errHomeCamArchiveBusy,"busy"},{errHomeCamArchiveUnsafe,"live-closure-unconfirmed"},{ErrHomeCamAuthRejected,"auth-rejected"},
         {ErrHomeCamAuthUnknown,"auth-unknown"},{ErrHomeCamAuthWrite,"auth-write"},
         {ErrHomeCamAuthRead,"auth-read"},{ErrHomeCamKeyMaterial,"key-material"},
         {ErrHomeCamTransport,"transport"},

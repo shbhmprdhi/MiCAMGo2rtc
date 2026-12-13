@@ -2,6 +2,7 @@ package xiaomi
 
 import (
     "errors"
+    "context"
     "fmt"
     "io"
     "net"
@@ -207,8 +208,49 @@ func ageBucket(age time.Duration) string{
 }
 type sessionDial func(string)(core.Producer,error)
 type sessionPersist func(string,any)error
+// All Xiaomi producer creation (including native, WebView and reconnect)
+// uses the existing guarded handler -> dialOffline. Attach a lease to the
+// real producer, not a consumer or a wrapper that changes its interfaces.
+var homeCamArchiveGate miss.HomeCamArchiveGate
+
 func dialOffline(u *url.URL,raw string,dial sessionDial)(core.Producer,error){
-    return dialCached(u,raw,dial,app.SaveHomeCamSession)
+    release,err:=homeCamArchiveGate.BeginLive(context.Background())
+    if err!=nil{return nil,err}
+    attempted:=false
+    producer,err:=dialCached(u,raw,func(source string)(core.Producer,error){
+        attempted=true
+        return homeCamLiveDialAdmitted(&homeCamArchiveGate,release,source,dial)
+    },app.SaveHomeCamSession)
+    if !attempted{release()}
+    return producer,err
+}
+
+// Standalone admission helper for synthetic lifecycle tests; production
+// reserves before dialCached mutates session state.
+func homeCamLiveDial(gate *miss.HomeCamArchiveGate,source string,dial sessionDial)(core.Producer,error){
+    release,err:=gate.BeginLive(context.Background())
+    if err!=nil{return nil,err}
+    return homeCamLiveDialAdmitted(gate,release,source,dial)
+}
+func homeCamLiveDialAdmitted(gate *miss.HomeCamArchiveGate,release func(),source string,dial sessionDial)(core.Producer,error){
+    producer,err:=dial(source)
+    if err!=nil||producer==nil{
+        // Current upstream failed dial paths discard close errors. Do not
+        // treat a transport/auth/probe failure as proof of local closure.
+        if !errors.Is(err,miss.ErrHomeCamKeyMaterial){gate.BlockArchive()}
+        release()
+        return producer,err
+    }
+    if observed,ok:=producer.(interface{HomeCamSetLocalCloseHook(func(error))});ok{
+        observed.HomeCamSetLocalCloseHook(func(err error){
+            if err!=nil{gate.BlockArchive()}
+            release()
+        })
+    }else{
+        gate.BlockArchive()
+        release()
+    }
+    return producer,nil
 }
 
 // Admit only one in-flight dial for a camera identity across all quality aliases.

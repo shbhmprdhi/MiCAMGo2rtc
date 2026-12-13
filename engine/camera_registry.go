@@ -1,6 +1,8 @@
 package xiaomi
 
 import (
+    "context"
+    "errors"
     "crypto/sha256"
     "encoding/hex"
     "net/http"
@@ -14,6 +16,7 @@ import (
     "github.com/AlexxIT/go2rtc/internal/api"
     "github.com/AlexxIT/go2rtc/internal/app"
     "github.com/AlexxIT/go2rtc/internal/streams"
+    "github.com/AlexxIT/go2rtc/pkg/xiaomi/miss"
 )
 
 type cameraCard struct {
@@ -176,4 +179,48 @@ func apiHomeCamCameras(w http.ResponseWriter,r *http.Request) {
     default:
         http.Error(w,"method not allowed",405)
     }
+}
+
+// No runtime route yet. The only archive source is a current registered
+// identity with its exact retained local credentials; never a caller URL.
+var homeCamArchiveLab = miss.NewHomeCamRDTLab(&homeCamArchiveGate, resolveHomeCamArchiveSource)
+
+func resolveHomeCamArchiveSource(ctx context.Context,id string)(string,error){
+    if err:=ctx.Err();err!=nil{return "",err}
+    registryMu.Lock()
+    defer registryMu.Unlock()
+    all:=streams.GetAllSources()
+    offlineMu.RLock()
+    defer offlineMu.RUnlock()
+    if err:=ctx.Err();err!=nil{return "",err}
+    return homeCamArchiveCachedSource(id,all,offlineCache,time.Now())
+}
+
+func homeCamArchiveCachedSource(id string,all map[string][]string,cache map[string]preparedCamera,now time.Time)(string,error){
+    unavailable:=errors.New("archive source unavailable")
+    name:="hc_"+id+"_hd"
+    if !app.IsHomeCamRegistrationStream(name){return "",unavailable}
+    sources,exists:=all[name]
+    if !exists{name="homecam_hd";sources=all[name]}
+    if len(sources)!=1{return "",unavailable}
+    u,err:=url.Parse(sources[0])
+    if err!=nil||!localCamera(u)||!cameraStreamMatches(name,u)||cameraID(u)!=id||u.Query().Get("model")!=miss.HomeCamRDTModel{return "",unavailable}
+    key:=offlineKey(u)
+    // If a registered SD alias exists it must describe the same exact
+    // account/model/DID/address. No quality alias is an archive identity.
+    sd:=strings.TrimSuffix(name,"_hd")+"_sd"
+    if aliases,exists:=all[sd];exists{
+        if len(aliases)!=1{return "",unavailable}
+        v,e:=url.Parse(aliases[0])
+        if e!=nil||!localCamera(v)||offlineKey(v)!=key{return "",unavailable}
+    }
+    cached,ok:=cache[key]
+    if !ok||!now.Before(cached.expires)||cached.blocked||cached.rejected||cached.checking||cached.recoverable{return "",unavailable}
+    raw,err:=resolvedSource(u,cached)
+    if err!=nil{return "",unavailable}
+    v,err:=url.Parse(raw)
+    if err!=nil||v.Query().Get("vendor")!="cs2"||v.Query().Get("model")!=miss.HomeCamRDTModel{return "",unavailable}
+    // Return the existing cached material, never credential parameters
+    // supplied by registration or request. The archive transport is TCP only.
+    return raw,nil
 }

@@ -2,6 +2,7 @@ package xiaomi
 
 import (
     "net/url"
+    "context"
     "net"
     "io"
     "os"
@@ -224,4 +225,38 @@ func TestHomeCamOfflineAuthIORecovery(t *testing.T){
     }
     for _,stage:=range []string{"auth-unknown","auth-rejected","key-material","media-probe","media-start","other"}{if localTransportFailure(stage,"network"){t.Fatal("unsafe retry eligibility",stage)}}
     if localTransportFailure("auth-read","other")||localTransportFailure("auth-write","other"){t.Fatal("unclassified auth I/O admitted")}
+}
+
+type archiveObservedFake struct{core.Connection}
+func(f *archiveObservedFake) Start()error{return nil}
+type archiveCloseFake struct{err error}
+func(f archiveCloseFake) Close()error{return f.err}
+func TestHomeCamOfflineArchiveLiveLifetime(t *testing.T){
+    var gate miss.HomeCamArchiveGate
+    ctx:=context.Background()
+    f:=&archiveObservedFake{Connection:core.Connection{Transport:archiveCloseFake{}}}
+    p,err:=homeCamLiveDial(&gate,"synthetic",func(string)(core.Producer,error){return f,nil})
+    if err!=nil||p!=f{t.Fatal("producer wrapped or failed")}
+    if _,release,e:=gate.TryArchive(ctx);e==nil{release();t.Fatal("active producer admitted archive")}
+    if err=p.Stop();err!=nil{t.Fatal(err)}
+    if _,release,e:=gate.TryArchive(ctx);e!=nil{t.Fatal("closed producer blocked archive",e)}else{release()}
+    if err=p.Stop();err!=nil{t.Fatal(err)}
+    // Unknown close must block archive but never prevent future live work.
+    bad:=&archiveObservedFake{Connection:core.Connection{Transport:archiveCloseFake{err:errors.New("synthetic close")}}}
+    p,err=homeCamLiveDial(&gate,"synthetic",func(string)(core.Producer,error){return bad,nil})
+    if err!=nil||p.Stop()==nil{t.Fatal("close result changed")}
+    if _,release,e:=gate.TryArchive(ctx);e==nil{release();t.Fatal("unknown close admitted archive")}
+    p,err=homeCamLiveDial(&gate,"synthetic",func(string)(core.Producer,error){return f,nil})
+    if err!=nil||p==nil{t.Fatal("unknown close blocked live")}
+    _=p.Stop()
+}
+func TestHomeCamOfflineArchiveFailedDial(t *testing.T){
+    var gate miss.HomeCamArchiveGate
+    ctx:=context.Background()
+    _,err:=homeCamLiveDial(&gate,"synthetic",func(string)(core.Producer,error){return nil,miss.ErrHomeCamKeyMaterial})
+    if !errors.Is(err,miss.ErrHomeCamKeyMaterial){t.Fatal("key error changed")}
+    if _,release,e:=gate.TryArchive(ctx);e!=nil{t.Fatal("pre-dial failure blocked archive")}else{release()}
+    _,err=homeCamLiveDial(&gate,"synthetic",func(string)(core.Producer,error){return nil,miss.ErrHomeCamAuthUnknown})
+    if !errors.Is(err,miss.ErrHomeCamAuthUnknown){t.Fatal("auth error changed")}
+    if _,release,e:=gate.TryArchive(ctx);e==nil{release();t.Fatal("unproven failed dial admitted archive")}
 }

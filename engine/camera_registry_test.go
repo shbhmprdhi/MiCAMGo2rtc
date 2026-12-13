@@ -3,6 +3,7 @@ package xiaomi
 import (
     "net/url"
     "testing"
+    "time"
     "strings"
 )
 
@@ -45,4 +46,41 @@ func TestHomeCamDiagnosticSlots(t *testing.T){
     d.slots=make(map[string]int)
     for i:=0;i<9999;i++{d.slots[strings.Repeat("x",i/100)+string(rune(100+i%100))]=i+1}
     if d.slot("overflow")!=0||d.slot(string(rune(100)))!=1{t.Fatal("slot cap or existing slot lookup")}
+}
+
+func TestHomeCamRegistryArchiveCachedSource(t *testing.T){
+    now:=time.Now()
+    u,_:=url.Parse("xiaomi://123:i2@192.168.1.9?did=one&model=chuangmi.camera.029b06&subtype=hd&client_private=untrusted")
+    id:=cameraID(u)
+    hd,sd:=cameraProfiles(u)
+    key:=offlineKey(u)
+    v,_:=url.Parse(key)
+    q:=v.Query();q.Set("vendor","cs2");q.Set("client_private","cached");v.RawQuery=q.Encode()
+    entry:=preparedCamera{source:v.String(),expires:now.Add(time.Hour)}
+    cache:=map[string]preparedCamera{key:entry}
+    all:=map[string][]string{"hc_"+id+"_hd":{hd},"hc_"+id+"_sd":{sd}}
+    got,err:=homeCamArchiveCachedSource(id,all,cache,now)
+    if err!=nil||!strings.Contains(got,"client_private=cached")||strings.Contains(got,"untrusted"){t.Fatal("cached source not resolved")}
+    for _,bad:=range []string{"",hd,id+"_q3",strings.Repeat("a",32)}{
+        if _,err=homeCamArchiveCachedSource(bad,all,cache,now);err==nil{t.Fatal("nonregistered identity accepted")}
+    }
+    for _,bad:=range []preparedCamera{
+        {source:entry.source,expires:now},
+        {source:entry.source,expires:entry.expires,blocked:true},
+        {source:entry.source,expires:entry.expires,rejected:true},
+        {source:entry.source,expires:entry.expires,checking:true},
+        {source:entry.source,expires:entry.expires,recoverable:true},
+        {source:strings.Replace(entry.source,"192.168.1.9","192.168.1.10",1),expires:entry.expires},
+        {source:strings.Replace(entry.source,"vendor=cs2","vendor=tutk",1),expires:entry.expires},
+    }{
+        cache[key]=bad
+        if _,err=homeCamArchiveCachedSource(id,all,cache,now);err==nil{t.Fatal("unsafe retained entry accepted")}
+    }
+    cache[key]=entry
+    all["hc_"+id+"_sd"]=[]string{strings.Replace(sd,"192.168.1.9","192.168.1.10",1)}
+    if _,err=homeCamArchiveCachedSource(id,all,cache,now);err==nil{t.Fatal("cross-address alias accepted")}
+    legacy:=map[string][]string{"homecam_hd":{hd},"homecam_sd":{sd}}
+    if _,err=homeCamArchiveCachedSource(id,legacy,cache,now);err!=nil{t.Fatal("legacy registration rejected")}
+    legacy["hc_"+id+"_hd"]=[]string{}
+    if _,err=homeCamArchiveCachedSource(id,legacy,cache,now);err==nil{t.Fatal("invalid canonical registration fell back")}
 }
