@@ -1,5 +1,5 @@
 package miss
-import("crypto/sha256";"encoding/hex";"encoding/binary";"testing";"time";"io";"context";"bytes";"os")
+import("encoding/json";"strings";"errors";"crypto/sha256";"encoding/hex";"encoding/binary";"testing";"time";"io";"context";"bytes";"os")
 func TestHomeCamRDTIndex(t *testing.T){
     now:=time.Unix(1800000000,0)
     b:=make([]byte,4)
@@ -222,4 +222,114 @@ func TestHomeCamRDTStrictCandidate(t *testing.T){
     if _,err=HomeCamRDTStrictCandidate(b,"idle-unverified");err==nil{t.Fatal("idle candidate promoted")}
     if _,err=HomeCamRDTStrictCandidate(b[:len(b)-1],"declared-length");err==nil{t.Fatal("truncated candidate promoted")}
     if _,err=HomeCamRDTStrictCandidate(append([]byte{0,0,0,0},b...),"declared-length");err==nil{t.Fatal("unexpected envelope in candidate")}
+}
+
+type homeCamRDTLabFake struct {
+    clips []HomeCamRDTClip
+    body []byte
+    mode string
+    stats HomeCamRDTStats
+    indexCalls,fileCalls,closeCalls int
+    file func(context.Context)([]byte,string,error)
+    closeHook func()
+}
+func(f *homeCamRDTLabFake) Index(context.Context)([]HomeCamRDTClip,error){f.indexCalls++;return f.clips,nil}
+func(f *homeCamRDTLabFake) File(ctx context.Context,_ HomeCamRDTClip)([]byte,string,error){
+    f.fileCalls++
+    if f.file!=nil{return f.file(ctx)}
+    return f.body,f.mode,nil
+}
+func(f *homeCamRDTLabFake) Stats()HomeCamRDTStats{return f.stats}
+func(f *homeCamRDTLabFake) Close(){f.closeCalls++;if f.closeHook!=nil{f.closeHook()}}
+func homeCamRDTLabFixture()(*HomeCamRDTLab,*homeCamRDTLabFake,*int,*time.Time){
+    now:=time.Unix(1800000000,0)
+    b:=append(rdtTestBox("ftyp",[]byte("iso50000")),rdtTestBox("moov",[]byte{1})...)
+    b=append(b,rdtTestBox("mdat",[]byte{1,2,3,4})...)
+    f:=&homeCamRDTLabFake{body:b,mode:"declared-length",clips:[]HomeCamRDTClip{{Start:1799999500,Duration:60},{Start:1799999900,Duration:60}}}
+    f.stats.Timing=unknownHomeCamRDTTiming()
+    f.stats.Timing.FileMS=10
+    resolves:=0
+    l:=NewHomeCamRDTLab(&HomeCamArchiveGate{},func(context.Context,string)(string,error){resolves++;return "private-source",nil})
+    l.now=func()time.Time{return now}
+    l.open=func(context.Context,string)(homeCamRDTLabSession,HomeCamRDTStats,string,error){return f,f.stats,"auth",nil}
+    return l,f,&resolves,&now
+}
+func TestHomeCamRDTLabSeparateOperations(t *testing.T){
+    l,f,resolves,_:=homeCamRDTLabFixture()
+    ctx:=context.Background()
+    index:=l.Index(ctx,"private-camera")
+    if index.Report.Outcome!="ok"||index.Report.IndexCount!=2||index.Report.CompletedCount!=1||index.Selection==""||len(index.Body)!=0||f.indexCalls!=1||f.fileCalls!=0||f.closeCalls!=1{t.Fatal("index performed unexpected work",index.Report)}
+    if r:=l.Download(ctx,"other-camera",index.Selection);r.Report.Outcome!="invalid-selection"||*resolves!=1{t.Fatal("cross-camera selection accepted")}
+    got:=l.Download(ctx,"private-camera",index.Selection)
+    if got.Report.Outcome!="ok"||got.Report.LocalTeardown!="local-closed"||len(got.Body)!=len(f.body)||got.Report.BytesPerSecond<=0||f.indexCalls!=1||f.fileCalls!=1||f.closeCalls!=2||*resolves!=2{t.Fatal("download unexpected work",got.Report)}
+    if r:=l.Download(ctx,"private-camera",index.Selection);r.Report.Outcome!="invalid-selection"||*resolves!=2{t.Fatal("selection replay")}
+    encoded,err:=json.Marshal(index)
+    if err!=nil||strings.Contains(string(encoded),index.Selection)||strings.Contains(string(encoded),"private-camera")||strings.Contains(string(encoded),"private-source"){t.Fatal("report leaked private data")}
+    encoded,err=json.Marshal(got)
+    if err!=nil||strings.Contains(string(encoded),"\"Body\"")||strings.Contains(string(encoded),"\"Selection\""){t.Fatal("report serialized private body or selection")}
+}
+func TestHomeCamRDTLabExpiredAndUnverified(t *testing.T){
+    l,f,resolves,now:=homeCamRDTLabFixture()
+    ctx:=context.Background()
+    index:=l.Index(ctx,"camera")
+    *now=now.Add(5*time.Minute)
+    if r:=l.Download(ctx,"camera",index.Selection);r.Report.Outcome!="invalid-selection"||*resolves!=1{t.Fatal("expired selection dialed")}
+    index=l.Index(ctx,"camera")
+    f.mode="idle-unverified"
+    got:=l.Download(ctx,"camera",index.Selection)
+    if got.Report.Outcome!="candidate-unverified"||len(got.Body)!=0||got.Report.Candidate.SHA256!=""{t.Fatal("unverified body published")}
+    if r:=l.Download(ctx,"camera",index.Selection);r.Report.Outcome!="invalid-selection"{t.Fatal("failure allowed retry")}
+}
+func TestHomeCamRDTLabFailuresAndBusy(t *testing.T){
+    l,_,resolves,_:=homeCamRDTLabFixture()
+    ctx:=context.Background()
+    release,err:=l.gate.BeginLive(ctx)
+    if err!=nil{t.Fatal(err)}
+    if r:=l.Index(ctx,"camera");r.Report.Outcome!="busy"||*resolves!=0{t.Fatal("live did not block archive")}
+    release()
+    l.open=func(context.Context,string)(homeCamRDTLabSession,HomeCamRDTStats,string,error){
+        stats:=HomeCamRDTStats{Timing:unknownHomeCamRDTTiming()}
+        stats.Timing.HandshakeMS=17
+        stats.Timing.AuthMS=22
+        return nil,stats,"auth",errors.Join(ErrHomeCamAuthUnknown,errors.New("secret-detail"))
+    }
+    r:=l.Index(ctx,"camera")
+    encoded,_:=json.Marshal(r)
+    if r.Report.Outcome!="auth-unknown"||r.Report.Stage!="auth"||r.Report.Stats.Timing.AuthMS!=22||strings.Contains(string(encoded),"secret-detail"){t.Fatal("failed auth report",r.Report)}
+    if r.Selection!=""||len(r.Body)!=0{t.Fatal("failed open published result")}
+}
+func TestHomeCamRDTLabCancellationWaitsForTeardown(t *testing.T){
+    l,f,_,_:=homeCamRDTLabFixture()
+    ctx:=context.Background()
+    index:=l.Index(ctx,"camera")
+    entered:=make(chan struct{})
+    closing:=make(chan struct{})
+    finish:=make(chan struct{})
+    f.file=func(c context.Context)([]byte,string,error){close(entered);<-c.Done();return nil,"",c.Err()}
+    f.closeHook=func(){close(closing);<-finish}
+    done:=make(chan HomeCamRDTLabResult,1)
+    go func(){done<-l.Download(ctx,"camera",index.Selection)}()
+    select{case <-entered:case <-time.After(time.Second):t.Fatal("download not entered")}
+    live:=make(chan func(),1)
+    go func(){r,_:=l.gate.BeginLive(ctx);live<-r}()
+    select{case <-closing:case <-time.After(time.Second):t.Fatal("cancel did not reach close")}
+    select{case <-live:t.Fatal("live admitted before teardown");default:}
+    close(finish)
+    select{case r:=<-done:if r.Report.Outcome!="cancelled"||r.Report.LocalTeardown!="local-closed"||len(r.Body)!=0{t.Fatal("cancelled result",r.Report)};case <-time.After(time.Second):t.Fatal("download not finished")}
+    select{case release:=<-live:if release==nil{t.Fatal("live not admitted")};release();case <-time.After(time.Second):t.Fatal("live blocked after close")}
+}
+
+func TestHomeCamRDTLabSourceValidation(t *testing.T){
+    for _,raw:=range []string{
+        "xiaomi://192.168.1.2?did=1&vendor=cs2&model=chuangmi.camera.029b06",
+        "xiaomi://account@8.8.8.8?did=1&vendor=cs2&model=chuangmi.camera.029b06",
+        "xiaomi://account@192.168.1.2?vendor=cs2&model=chuangmi.camera.029b06",
+    }{
+        session,stats,stage,err:=openHomeCamRDTObserved(context.Background(),raw)
+        if session!=nil||err==nil||stage!="validate"||stats.Timing.HandshakeMS!=-1{t.Fatal("invalid source reached dial")}
+    }
+    // Match the existing offline cache contract: userinfo and exact DID are
+    // required, but absent key material must still stop before any dial.
+    session,stats,stage,err:=openHomeCamRDTObserved(context.Background(),"xiaomi://account@192.168.1.2?did=1&vendor=cs2&model=chuangmi.camera.029b06")
+    if session!=nil||!errors.Is(err,ErrHomeCamKeyMaterial)||stage!="validate"||stats.Timing.HandshakeMS!=-1{t.Fatal("valid identity did not reach key validation")}
 }

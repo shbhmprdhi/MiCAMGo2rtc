@@ -7,6 +7,7 @@ import(
     "bytes"
     "context"
     "crypto/sha256"
+    "crypto/rand"
     "encoding/hex"
     "encoding/binary"
     "errors"
@@ -30,6 +31,7 @@ type HomeCamRDT struct{
     conn *cs2.HomeCamRDTConn
     key []byte
     timing HomeCamRDTTiming
+    fileStarted time.Time
     skipped, expected, received int
     fileExpected, fileReceived int
     shape HomeCamRDTFileShape
@@ -44,33 +46,49 @@ type HomeCamRDTStats struct{
 func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{Wire:p.conn.WireStats(),Skipped:p.skipped,Expected:p.expected,Received:p.received,FileExpected:p.fileExpected,FileReceived:p.fileReceived,Shape:p.shape,Timing:p.timing}}
 // Monotonic elapsed milliseconds only; -1 means unobserved, not zero.
 type HomeCamRDTTiming struct{
-    HandshakeMS, AuthMS, IndexMS, IndexFirstMS, FileMS, FileFirstMS int64
+    HandshakeMS, AuthMS, IndexMS, IndexFirstMS, FileMS, FileFirstMS, FileBodyFirstMS int64
 }
 
 var errRDTShortEncrypted=errors.New("rdt encrypted chunk too short")
 
 type HomeCamRDTClip struct{Start uint32; Duration uint32; RawFlags uint32}
 
+func unknownHomeCamRDTTiming() HomeCamRDTTiming {
+    return HomeCamRDTTiming{HandshakeMS:-1,AuthMS:-1,IndexMS:-1,IndexFirstMS:-1,FileMS:-1,FileFirstMS:-1,FileBodyFirstMS:-1}
+}
+
 func OpenHomeCamRDT(ctx context.Context,raw string)(*HomeCamRDT,error){
+    session,_,_,err:=openHomeCamRDTObserved(ctx,raw)
+    return session,err
+}
+
+// Even an unsuccessful open returns fixed stage and elapsed measurements.
+// No raw URL, protocol response, or error text enters the report.
+func openHomeCamRDTObserved(ctx context.Context,raw string)(*HomeCamRDT,HomeCamRDTStats,string,error){
+    stats:=HomeCamRDTStats{Timing:unknownHomeCamRDTTiming()}
+    if err:=ctx.Err();err!=nil{return nil,stats,"validate",err}
     u,err:=url.Parse(raw)
-    if err!=nil||u==nil||u.Scheme!="xiaomi"||u.Host!=u.Hostname(){return nil,ErrHomeCamTransport}
+    if err!=nil||u==nil||u.Scheme!="xiaomi"||u.Host!=u.Hostname()||u.User==nil||u.Path!=""||u.Fragment!=""{return nil,stats,"validate",ErrHomeCamTransport}
+    ip:=net.ParseIP(u.Host)
+    if ip==nil||ip.To4()==nil||!ip.IsPrivate(){return nil,stats,"validate",ErrHomeCamTransport}
     q:=u.Query()
-    if q.Get("vendor")!="cs2"||q.Get("model")!=HomeCamRDTModel{return nil,ErrHomeCamTransport}
-    if len(q.Get("device_public"))!=64||len(q.Get("client_private"))!=64{return nil,ErrHomeCamKeyMaterial}
+    if q.Get("did")==""||q.Get("vendor")!="cs2"||q.Get("model")!=HomeCamRDTModel{return nil,stats,"validate",ErrHomeCamTransport}
+    if len(q.Get("device_public"))!=64||len(q.Get("client_private"))!=64{return nil,stats,"validate",ErrHomeCamKeyMaterial}
     key,err:=crypto.CalcSharedKey(q.Get("device_public"),q.Get("client_private"))
-    if err!=nil{return nil,ErrHomeCamKeyMaterial}
+    if err!=nil{return nil,stats,"validate",ErrHomeCamKeyMaterial}
     started:=time.Now()
     conn,err:=cs2.DialHomeCamRDT(ctx,u.Host)
-    if err!=nil{clear(key);return nil,errors.Join(ErrHomeCamTransport,err)}
-    p:=&HomeCamRDT{conn:conn,key:key,timing:HomeCamRDTTiming{HandshakeMS:time.Since(started).Milliseconds(),AuthMS:-1,IndexMS:-1,IndexFirstMS:-1,FileMS:-1,FileFirstMS:-1}}
+    stats.Timing.HandshakeMS=time.Since(started).Milliseconds()
+    if err!=nil{clear(key);return nil,stats,"handshake",errors.Join(ErrHomeCamTransport,err)}
+    p:=&HomeCamRDT{conn:conn,key:key,timing:stats.Timing}
     authStarted:=time.Now()
     until:=time.Now().Add(5*time.Second)
     if d,ok:=ctx.Deadline();ok&&d.Before(until){until=d}
     if err=conn.SetDeadline(until);err==nil{err=login(conn,q.Get("client_public"),q.Get("sign"))}
     if err==nil{err=ctx.Err()}
-    if err!=nil{p.Close();return nil,err}
     p.timing.AuthMS=time.Since(authStarted).Milliseconds()
-    return p,nil
+    if err!=nil{p.Close();return nil,p.Stats(),"auth",err}
+    return p,p.Stats(),"auth",nil
 }
 func(p *HomeCamRDT) Close(){
     p.conn.Finish()
@@ -179,6 +197,8 @@ func(p *HomeCamRDT) File(ctx context.Context,clip HomeCamRDTClip)([]byte,string,
     if clip.Duration==0||int64(clip.Start)<1577836800||int64(clip.Start)+int64(clip.Duration)>time.Now().Add(-5*time.Minute).Unix(){return nil,"",errors.New("rdt clip not completed")}
     started:=time.Now()
     p.timing.FileFirstMS=-1
+    p.timing.FileBodyFirstMS=-1
+    p.fileStarted=started
     defer func(){p.timing.FileMS=time.Since(started).Milliseconds()}()
     payload:=make([]byte,12)
     binary.LittleEndian.PutUint32(payload,clip.Start)
@@ -224,6 +244,7 @@ func(p *HomeCamRDT) readFile(next func(time.Time)([]byte,error),until time.Time,
             b=b[8:]
             if want<=16{want=0}
         }
+        if len(b)>0&&!p.fileStarted.IsZero()&&p.timing.FileBodyFirstMS<0{p.timing.FileBodyFirstMS=time.Since(p.fileStarted).Milliseconds()}
         p.fileReceived=len(data)+len(b)
         if p.fileReceived>rdtLimit{return nil,"",errors.New("rdt file limit")}
         if want>0&&p.fileReceived>want+4{return nil,"",errors.New("rdt file excess")}
@@ -450,4 +471,174 @@ func HomeCamRDTStrictCandidate(body []byte,mode string)(HomeCamRDTCandidate,erro
     if err!=nil||len(checked)!=len(body){return HomeCamRDTCandidate{},errors.New("rdt candidate structure")}
     sum:=sha256.Sum256(body)
     return HomeCamRDTCandidate{Bytes:len(body),SHA256:hex.EncodeToString(sum[:])},nil
+}
+
+// Lab operation runner. Not registered as a runtime route: the integration
+// must supply the same gate used by ALL live producer lifetimes and a
+// resolver that accepts only exact registered identities and cached local
+// credentials. Resolver must never prepare, renew, or contact the cloud.
+type HomeCamRDTLab struct {
+    gate *HomeCamArchiveGate
+    resolve func(context.Context,string)(string,error)
+    open func(context.Context,string)(homeCamRDTLabSession,HomeCamRDTStats,string,error)
+    now func()time.Time
+    // Access only while holding the global archive lease.
+    selection homeCamRDTLabSelection
+}
+type homeCamRDTLabSession interface {
+    Index(context.Context)([]HomeCamRDTClip,error)
+    File(context.Context,HomeCamRDTClip)([]byte,string,error)
+    Stats()HomeCamRDTStats
+    Close()
+}
+type homeCamRDTLabSelection struct {
+    camera, token string
+    clip HomeCamRDTClip
+    expires time.Time
+}
+type HomeCamRDTLabReport struct {
+    Schema int
+    Operation, Stage, Outcome string
+    TotalMS, TeardownMS, BytesPerSecond int64
+    IndexCount, CompletedCount int
+    LocalTeardown, TransferMode string
+    Stats HomeCamRDTStats
+    Candidate HomeCamRDTCandidate
+}
+// Private result fields are never serialized into a diagnostic report.
+// Body is an original candidate, not yet persisted or playback-verified.
+type HomeCamRDTLabResult struct {
+    Report HomeCamRDTLabReport
+    Selection string `json:"-"`
+    Body []byte `json:"-"`
+}
+func NewHomeCamRDTLab(gate *HomeCamArchiveGate,resolve func(context.Context,string)(string,error))*HomeCamRDTLab{
+    return &HomeCamRDTLab{gate:gate,resolve:resolve,now:time.Now,
+        open:func(ctx context.Context,raw string)(homeCamRDTLabSession,HomeCamRDTStats,string,error){
+            p,stats,stage,err:=openHomeCamRDTObserved(ctx,raw)
+            if p==nil{return nil,stats,stage,err}
+            return p,stats,stage,err
+        }}
+}
+
+// One explicit index only; never fetch footage. Returns an opaque one-use
+// selection for the newest completed clip, valid for five minutes.
+func(l *HomeCamRDTLab) Index(ctx context.Context,camera string)HomeCamRDTLabResult{
+    return l.run(ctx,camera,"",false)
+}
+// One separately requested clip, same registered identity and selection.
+// The cached source is re-resolved; no catalogue refresh or arbitrary time.
+func(l *HomeCamRDTLab) Download(ctx context.Context,camera,selection string)HomeCamRDTLabResult{
+    return l.run(ctx,camera,selection,true)
+}
+func homeCamRDTLabOutcome(ctx context.Context,err error)string{
+    if errors.Is(ctx.Err(),context.Canceled)||errors.Is(err,context.Canceled){return "cancelled"}
+    if errors.Is(ctx.Err(),context.DeadlineExceeded)||errors.Is(err,context.DeadlineExceeded){return "timeout"}
+    var ne net.Error
+    if errors.As(err,&ne)&&ne.Timeout(){return "timeout"}
+    for _,v:=range []struct{err error;name string}{
+        {errHomeCamArchiveBusy,"busy"},{ErrHomeCamAuthRejected,"auth-rejected"},
+        {ErrHomeCamAuthUnknown,"auth-unknown"},{ErrHomeCamAuthWrite,"auth-write"},
+        {ErrHomeCamAuthRead,"auth-read"},{ErrHomeCamKeyMaterial,"key-material"},
+        {ErrHomeCamTransport,"transport"},
+    }{if errors.Is(err,v.err){return v.name}}
+    if err==nil{return "ok"}
+    return "failed"
+}
+func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download bool)(out HomeCamRDTLabResult){
+    started:=time.Now()
+    op:="index"
+    if download{op="download"}
+    out.Report=HomeCamRDTLabReport{Schema:1,Operation:op,Stage:"admission",Outcome:"unavailable",
+        TeardownMS:-1,BytesPerSecond:-1,IndexCount:-1,CompletedCount:-1,LocalTeardown:"not-started",TransferMode:"none",
+        Stats:HomeCamRDTStats{Timing:unknownHomeCamRDTTiming()}}
+    report:=&out.Report
+    defer func(){report.TotalMS=time.Since(started).Milliseconds()}()
+    if l==nil||l.gate==nil||l.resolve==nil||l.open==nil||camera==""{return}
+    limit,cancel:=context.WithTimeout(parent,60*time.Second)
+    defer cancel()
+    ctx,release,err:=l.gate.TryArchive(limit)
+    if err!=nil{report.Outcome=homeCamRDTLabOutcome(limit,err);return}
+    defer release()
+    var proposed homeCamRDTLabSelection
+    var session homeCamRDTLabSession
+    defer func(){
+        if session!=nil{
+            closeStarted:=time.Now()
+            session.Close()
+            report.TeardownMS=time.Since(closeStarted).Milliseconds()
+            report.LocalTeardown="local-closed"
+            report.Stats=session.Stats()
+        }
+        // Cancellation during teardown also invalidates unpublished results.
+        if ctx.Err()!=nil{
+            report.Outcome=homeCamRDTLabOutcome(ctx,ctx.Err())
+            out.Body=nil
+            out.Selection=""
+            report.Candidate=HomeCamRDTCandidate{}
+            return
+        }
+        if report.Outcome=="ok"&&proposed.token!=""{
+            proposed.expires=l.now().Add(5*time.Minute)
+            l.selection=proposed
+            out.Selection=proposed.token
+        }
+    }()
+    report.Stage="selection"
+    var clip HomeCamRDTClip
+    if download{
+        saved:=l.selection
+        if token==""||token!=saved.token||camera!=saved.camera||!l.now().Before(saved.expires){
+            report.Outcome="invalid-selection";return
+        }
+        // Consume before resolution/open; failures never trigger retry.
+        l.selection=homeCamRDTLabSelection{}
+        clip=saved.clip
+        if clip.Duration==0||int64(clip.Start)+int64(clip.Duration)>l.now().Add(-5*time.Minute).Unix(){
+            report.Outcome="invalid-selection";return
+        }
+    }else{
+        l.selection=homeCamRDTLabSelection{}
+    }
+    report.Stage="resolve"
+    raw,err:=l.resolve(ctx,camera)
+    if err!=nil||raw==""{report.Outcome="source-unavailable";return}
+    if ctx.Err()!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,ctx.Err());return}
+    session,report.Stats,report.Stage,err=l.open(ctx,raw)
+    if err!=nil||session==nil{
+        if report.Stage=="handshake"||report.Stage=="auth"{report.LocalTeardown="local-closed"}
+        report.Outcome=homeCamRDTLabOutcome(ctx,err)
+        if err==nil{report.Outcome="failed"}
+        return
+    }
+    if download{
+        report.Stage="file"
+        body,mode,err:=session.File(ctx,clip)
+        if mode=="declared-length"||mode=="idle-unverified"{report.TransferMode=mode}
+        if err!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,err);return}
+        report.Stage="candidate"
+        candidate,err:=HomeCamRDTStrictCandidate(body,mode)
+        if err!=nil{report.Outcome="candidate-unverified";return}
+        report.Candidate=candidate
+        if ms:=session.Stats().Timing.FileMS;ms>0{report.BytesPerSecond=int64(candidate.Bytes)*1000/ms}
+        out.Body=body
+    }else{
+        report.Stage="index"
+        clips,err:=session.Index(ctx)
+        if err!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,err);return}
+        report.IndexCount=len(clips)
+        report.CompletedCount=0
+        now:=l.now()
+        for _,c:=range clips{
+            if c.Duration>0&&int64(c.Start)+int64(c.Duration)<=now.Add(-5*time.Minute).Unix(){report.CompletedCount++}
+        }
+        clip,ok:=HomeCamRDTCompleted(clips,now)
+        if !ok{report.Outcome="no-completed";return}
+        var entropy [16]byte
+        if _,err:=rand.Read(entropy[:]);err!=nil{report.Outcome="failed";return}
+        proposed=homeCamRDTLabSelection{camera:camera,token:hex.EncodeToString(entropy[:]),clip:clip}
+    }
+    report.Stage="complete"
+    report.Outcome="ok"
+    return
 }
