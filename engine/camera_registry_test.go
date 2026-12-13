@@ -93,6 +93,7 @@ func TestHomeCamRegistryArchiveCachedSource(t *testing.T){
 func TestHomeCamRegistryArchivePrivateFrame(t *testing.T){
     id:=strings.Repeat("a",32)
     token:=strings.Repeat("b",32)
+    request:=strings.Repeat("c",32)
     calls:=0
     index:=func(context.Context,string)miss.HomeCamRDTLabResult{calls++;return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Outcome:"ok"},Selection:token}}
     download:=func(context.Context,string,string)miss.HomeCamRDTLabResult{calls++;return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Outcome:"ok",Candidate:miss.HomeCamRDTCandidate{Bytes:3}},Body:[]byte{1,2,3}}}
@@ -105,7 +106,9 @@ func TestHomeCamRegistryArchivePrivateFrame(t *testing.T){
         {"POST","/archive","op=index&camera="+id,200},
         {"POST","/archive","op=download&camera="+id+"&selection="+token,200},
     }{
-        r:=httptest.NewRequest(tc.method,tc.path,strings.NewReader(tc.body))
+        body:=tc.body
+        if body!=""{body+="&request="+request}
+        r:=httptest.NewRequest(tc.method,tc.path,strings.NewReader(body))
         r.Header.Set("Content-Type","application/x-www-form-urlencoded")
         w:=httptest.NewRecorder()
         serveHomeCamArchiveLab(w,r,index,download)
@@ -121,4 +124,27 @@ func TestHomeCamRegistryArchivePrivateFrame(t *testing.T){
         }
     }
     if calls!=2{t.Fatal("invalid requests invoked runner")}
+}
+
+func TestHomeCamRegistryArchiveDisconnectedReport(t *testing.T){
+    id:=strings.Repeat("a",32)
+    req:=strings.Repeat("c",32)
+    ctx,cancel:=context.WithCancel(context.Background())
+    calls:=0
+    index:=func(ctx context.Context,_ string)miss.HomeCamRDTLabResult{
+        calls++;cancel()
+        return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Schema:1,Operation:"index",Outcome:"cancelled",LocalTeardown:"local-closed"}}
+    }
+    download:=func(context.Context,string,string)miss.HomeCamRDTLabResult{t.Fatal("unexpected download");return miss.HomeCamRDTLabResult{}}
+    r:=httptest.NewRequest("POST","/archive",strings.NewReader("op=index&camera="+id+"&request="+req)).WithContext(ctx)
+    r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+    w:=httptest.NewRecorder();serveHomeCamArchiveLab(w,r,index,download)
+    if w.Body.Len()!=0||calls!=1{t.Fatal("disconnected response wrote bytes")}
+    for _,tc:=range []struct{id string;want int}{{req,200},{strings.Repeat("d",32),404}}{
+        r:=httptest.NewRequest("POST","/archive",strings.NewReader("op=report&request="+tc.id))
+        r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+        w:=httptest.NewRecorder();serveHomeCamArchiveLab(w,r,index,download)
+        if w.Code!=tc.want||calls!=1{t.Fatal("report read caused camera work or wrong status")}
+        if tc.want==200&&(!strings.Contains(w.Body.String(),"cancelled")||strings.Contains(w.Body.String(),req)||strings.Contains(w.Body.String(),id)){t.Fatal("unsafe report")}
+    }
 }

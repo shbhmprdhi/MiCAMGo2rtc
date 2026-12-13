@@ -82,15 +82,16 @@ internal class EngineControl(private val socketPath: String, private val base: S
 
     // Dedicated binary endpoint is deliberately NOT in generic methods.
     // Caller owns socket and can close it on cancel/background.
-    fun archive(socket: LocalSocket, camera: String, selection: String?, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean): org.json.JSONObject {
+    fun archive(socket: LocalSocket, camera: String, selection: String?, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean, requestId: String): org.json.JSONObject {
         require(camera.matches(Regex("[0-9a-f]{32}")))
+        require(requestId.matches(Regex("[0-9a-f]{32}")))
         require(selection == null || selection.matches(Regex("[0-9a-f]{32}")))
         require((selection == null) == (part == null))
         socket.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
         if (cancelled.get()) throw IOException("Cancelled archive request")
         socket.soTimeout = 70_000
         val body = ("op=" + if (selection == null) "index" else "download") + "&camera=" + camera +
-            (selection?.let { "&selection=" + it } ?: "")
+            (selection?.let { "&selection=" + it } ?: "") + "&request=" + requestId
         val request = "POST $base/api/homecam/archive-lab HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${body.length}\r\n\r\n$body"
         socket.outputStream.write(request.toByteArray(Charsets.US_ASCII))
         val input = BufferedInputStream(socket.inputStream)
@@ -110,6 +111,41 @@ internal class EngineControl(private val socketPath: String, private val base: S
             }
         }
         if (!ended || length !in 5..(16 * 1024 * 1024 + 32772)) throw IOException("Invalid archive frame")
+        return decodeArchiveFrame(input,length,part,cancelled)
+    }
+
+    // Native-only, no generic request allowlist entry. A bounded report read
+    // never invokes a camera operation or fetches the selection/body.
+    fun archiveReport(requestId: String): org.json.JSONObject? {
+        require(requestId.matches(Regex("[0-9a-f]{32}")))
+        LocalSocket().use { socket ->
+            socket.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
+            socket.soTimeout=1000
+            val body="op=report&request="+requestId
+            val request="POST $base/api/homecam/archive-lab HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${body.length}\r\n\r\n$body"
+            socket.outputStream.write(request.toByteArray(Charsets.US_ASCII))
+            val input=BufferedInputStream(socket.inputStream)
+            val code=line(input).split(' ',limit=3).getOrNull(1)
+            if(code!="200")return null
+            var ended=false
+            for(i in 0 until 64){if(line(input).isEmpty()){ended=true;break}}
+            if(!ended)throw IOException("Invalid report headers")
+            val out=ByteArrayOutputStream()
+            val buffer=ByteArray(4096)
+            while(true){
+                val count=input.read(buffer)
+                if(count<0)break
+                if(out.size()+count>32768)throw IOException("Report too large")
+                out.write(buffer,0,count)
+            }
+            val report=org.json.JSONObject(out.toString("UTF-8"))
+            if(report.getInt("Schema")!=1)throw IOException("Unsupported report")
+            return report
+        }
+    }
+
+    internal fun decodeArchiveFrame(input: java.io.InputStream, length: Int, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean): org.json.JSONObject {
+        if (length !in 5..(16 * 1024 * 1024 + 32772)) throw IOException("Invalid archive frame")
         val data = java.io.DataInputStream(input)
         val size = data.readInt()
         if (size !in 1..32768 || size > length - 4) throw IOException("Invalid archive metadata")
@@ -117,9 +153,13 @@ internal class EngineControl(private val socketPath: String, private val base: S
         data.readFully(meta)
         val result = org.json.JSONObject(String(meta, Charsets.UTF_8))
         val report = result.getJSONObject("report")
+        if (report.getInt("Schema") != 1) throw IOException("Unsupported archive report")
         val bytes = length - 4 - size
         val candidate = report.getJSONObject("Candidate")
         if (bytes != candidate.getInt("Bytes") || bytes > 16 * 1024 * 1024) throw IOException("Archive size mismatch")
+        val selection = result.optString("selection")
+        if (selection.isNotEmpty() && (part != null || bytes != 0 || report.getString("Outcome") != "ok" || !selection.matches(Regex("[0-9a-f]{32}")))) throw IOException("Invalid archive selection")
+        if (report.getString("Outcome") == "ok" && ((part == null && selection.isEmpty()) || (part != null && bytes == 0))) throw IOException("Missing archive result")
         if (bytes > 0) {
             if (part == null || report.getString("Outcome") != "ok") throw IOException("Unexpected candidate")
             val digest = java.security.MessageDigest.getInstance("SHA-256")
@@ -127,6 +167,7 @@ internal class EngineControl(private val socketPath: String, private val base: S
                 val buffer = ByteArray(65536)
                 var remaining = bytes
                 while (remaining > 0) {
+                    if (cancelled.get()) throw IOException("Cancelled archive response")
                     val n = minOf(remaining, buffer.size)
                     data.readFully(buffer, 0, n)
                     out.write(buffer, 0, n)

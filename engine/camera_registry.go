@@ -234,6 +234,33 @@ func homeCamArchiveCachedSource(id string,all map[string][]string,cache map[stri
 // bounded JSON {report, selection}, then the original candidate bytes.
 // Selection is private control data, never part of the diagnostic report.
 var archiveReplySlot=make(chan struct{},1)
+// The one most recent report survives client disconnect. No clip bytes,
+// camera identity or selection token are retained here.
+var archiveReportCache struct{
+    sync.Mutex
+    request string
+    report *miss.HomeCamRDTLabReport
+    expires time.Time
+}
+func archiveReportStart(id string){
+    archiveReportCache.Lock();defer archiveReportCache.Unlock()
+    archiveReportCache.request=id;archiveReportCache.report=nil
+    archiveReportCache.expires=time.Now().Add(2*time.Minute)
+}
+func archiveReportFinish(id string,report miss.HomeCamRDTLabReport){
+    archiveReportCache.Lock();defer archiveReportCache.Unlock()
+    if archiveReportCache.request==id{archiveReportCache.report=&report}
+}
+func archiveReportRead(w http.ResponseWriter,id string){
+    archiveReportCache.Lock()
+    if archiveReportCache.request!=id||time.Now().After(archiveReportCache.expires){archiveReportCache.Unlock();http.Error(w,"report unavailable",404);return}
+    report:=archiveReportCache.report
+    archiveReportCache.Unlock()
+    if report==nil{http.Error(w,"report pending",409);return}
+    _=http.NewResponseController(w).SetWriteDeadline(time.Now().Add(time.Second))
+    w.Header().Set("Cache-Control","no-store")
+    api.ResponseJSON(w,report)
+}
 type archiveLabMetadata struct {
     Report miss.HomeCamRDTLabReport `json:"report"`
     Selection string `json:"selection,omitempty"`
@@ -243,17 +270,21 @@ func validArchiveHex(s string)bool{
     for _,c:=range s{if !(c>='0'&&c<='9'||c>='a'&&c<='f'){return false}}
     return true
 }
-func archiveLabRequest(r *http.Request)(op,id,selection string,ok bool){
+func archiveLabRequest(r *http.Request)(op,id,selection,request string,ok bool){
     if r.Method!=http.MethodPost||r.URL.RawQuery!=""||r.URL.RawPath!=""||r.ContentLength<1||r.ContentLength>256||r.Header.Get("Content-Type")!="application/x-www-form-urlencoded"{return}
     b,e:=io.ReadAll(io.LimitReader(r.Body,257))
     if e!=nil||len(b)>256||int64(len(b))!=r.ContentLength{return}
     q,e:=url.ParseQuery(string(b))
-    if e!=nil||len(q["op"])!=1||len(q["camera"])!=1{return}
-    op,id=q.Get("op"),q.Get("camera")
+    if e!=nil||len(q["op"])!=1||len(q["request"])!=1{return}
+    op,request=q.Get("op"),q.Get("request")
+    if !validArchiveHex(request){return}
+    if op=="report"{ok=len(q)==2;return}
+    if len(q["camera"])!=1{return}
+    id=q.Get("camera")
     if !validArchiveHex(id){return}
     switch op{
-    case "index":ok=len(q)==2
-    case "download":selection=q.Get("selection");ok=len(q)==3&&len(q["selection"])==1&&validArchiveHex(selection)
+    case "index":ok=len(q)==3
+    case "download":selection=q.Get("selection");ok=len(q)==4&&len(q["selection"])==1&&validArchiveHex(selection)
     }
     return
 }
@@ -261,12 +292,15 @@ func apiHomeCamArchiveLab(w http.ResponseWriter,r *http.Request){
     serveHomeCamArchiveLab(w,r,homeCamArchiveLab.Index,homeCamArchiveLab.Download)
 }
 func serveHomeCamArchiveLab(w http.ResponseWriter,r *http.Request,index func(context.Context,string)miss.HomeCamRDTLabResult,download func(context.Context,string,string)miss.HomeCamRDTLabResult){
-    op,id,selection,ok:=archiveLabRequest(r)
+    op,id,selection,request,ok:=archiveLabRequest(r)
     if !ok{http.Error(w,"invalid archive lab request",400);return}
+    if op=="report"{archiveReportRead(w,request);return}
     select{case archiveReplySlot<-struct{}{}:default:http.Error(w,"archive lab busy",409);return}
     defer func(){<-archiveReplySlot}()
+    archiveReportStart(request)
     var result miss.HomeCamRDTLabResult
     if op=="index"{result=index(r.Context(),id)}else{result=download(r.Context(),id,selection)}
+    archiveReportFinish(request,result.Report)
     if r.Context().Err()!=nil{return}
     if len(result.Body)>16<<20||len(result.Body)!=result.Report.Candidate.Bytes||len(result.Body)>0&&(op!="download"||result.Report.Outcome!="ok"){http.Error(w,"invalid archive result",500);return}
     if result.Selection!=""&&(op!="index"||result.Report.Outcome!="ok"||!validArchiveHex(result.Selection)){http.Error(w,"invalid archive selection",500);return}

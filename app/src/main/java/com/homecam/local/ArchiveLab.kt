@@ -66,6 +66,8 @@ internal class ArchiveLab(
 
     fun show() {
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Archive storage unavailable")
+        // Only abandoned partial candidates, never completed clips.
+        if (!cameraOperation.get()) dir.listFiles()?.filter { it.isFile && it.name.matches(Regex("sample-[0-9a-f-]{36}\\.part")) }?.forEach { it.delete() }
         val layout = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
             val pad = (16 * resources.displayMetrics.density).toInt()
@@ -213,12 +215,13 @@ internal class ArchiveLab(
         if (closed || busy || playing) return
         val camera = cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
         val token = if (file) selection?.takeIf { selectionCamera == camera.id } ?: return else null
-        if (file && (dir.usableSpace < 64L*1024*1024 || localFiles().sumOf { it.length() } > 112L*1024*1024)) {
+        if (file && (dir.usableSpace < 64L*1024*1024 || (dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: Long.MAX_VALUE) > 112L*1024*1024)) {
             status.text = "Local storage budget reached. Export or explicitly delete a phone copy first."; return
         }
         if (!cameraOperation.compareAndSet(false,true)) { status.text = "Previous camera operation still closing."; return }
         selection = null
         val part = if (file) File(dir,"sample-${UUID.randomUUID()}.part") else null
+        val requestId = UUID.randomUUID().toString().replace("-","")
         val active = LocalSocket()
         val flag = AtomicBoolean(false)
         synchronized(cancelLock) { socket = active; cancelled = flag }
@@ -233,7 +236,7 @@ internal class ArchiveLab(
                 telemetry.start()
                 val response = active.use {
                     if (flag.get()) throw IOException("cancelled")
-                    control.archive(it,camera.id,token,part,flag)
+                    control.archive(it,camera.id,token,part,flag,requestId)
                 }
                 val engineReport = response.getJSONObject("report")
                 report = engineReport
@@ -255,6 +258,15 @@ internal class ArchiveLab(
             } finally {
                 try { active.close() } catch (_: Exception) {}
                 part?.delete()
+            }
+            if (report == null) {
+                // Bounded report-only recovery, no camera retry. Keep native
+                // failure/cancellation outcome even if engine report is recovered.
+                val until = SystemClock.elapsedRealtime()+5000L
+                while (report == null && SystemClock.elapsedRealtime()<until) {
+                    report = try { control.archiveReport(requestId) } catch (_: Exception) { null }
+                    if(report==null)try { Thread.sleep(200) } catch (_: InterruptedException) { break }
+                }
             }
             val metrics = try { telemetry.finish() } catch (_: Exception) { JSONObject().put("outcome","unavailable") }
             cameraOperation.set(false)
