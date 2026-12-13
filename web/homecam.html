@@ -38,6 +38,17 @@ body.focus-mode .card.expanded .meta>.row+.row{margin-top:6px}
 @font-face{font-family:SN Pro;src:url('sn-pro.ttf') format('truetype');font-weight:200 900;font-display:swap}
 :root{color-scheme:dark;--bg:#101923;--panel:#192532;--text:#f1f5f9;--muted:#a6b3c3;--accent:#ff8c60;--onaccent:#17212c;--line:#304050;--soft:#243344;--live:#79d9a8;--livebg:#203b35;--video:#090f16}
 body{font-family:"SN Pro",system-ui,sans-serif}.bottomnav[hidden],section[hidden]{display:none!important}main{padding:12px 13px 92px}.card,.panel,.empty{border-radius:12px;box-shadow:none}.grid{gap:12px;margin-top:12px}.meta{padding:11px 12px}.sectionhead h1{font-size:26px}header{margin-bottom:15px}.brandmark{background:#263648;color:var(--accent)}.settings-action{border-radius:8px}.bottomnav{position:fixed;bottom:0;left:0;right:0;z-index:50;display:grid;grid-template-columns:repeat(3,1fr);padding:6px 12px max(8px,env(safe-area-inset-bottom));background:#192532;border-top:1px solid var(--line)}.bottomnav button{min-height:53px;display:grid;justify-items:center;gap:3px;padding:5px;background:transparent;border:0;color:var(--muted);font-size:12px}.bottomnav button[aria-current=page]{color:var(--accent);font-weight:750}.bottomnav svg{width:21px;height:21px}.timeline-card{padding:18px;margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:12px}.timeline-card .primary{width:100%;margin-top:12px}.timeline-card p{color:var(--muted)}.timeline-card h2{margin:0}.state.live{color:#fff;background:#b93036}
+/* Compact stacked camera cards; fullscreen retains its established controls. */
+@media(max-width:700px){
+#cameras .card:not(.expanded){display:flex;flex-direction:column;gap:0}
+#cameras .card:not(.expanded) .meta{display:contents}
+#cameras .card:not(.expanded) .meta>.row:first-child{order:0;padding:8px 10px;background:var(--panel)}
+#cameras .card:not(.expanded) .view{order:1}
+#cameras .card:not(.expanded) .dpad{order:2}
+#cameras .card:not(.expanded) .meta>.row:last-child{order:3;padding:6px 10px;margin:0}
+#cameras .card:not(.expanded) .name{font-size:15px}
+}
+body.focus-mode .bottomnav{display:none!important}
 </style></head><body><main>
 <header><div class="brandlock"><button id="backHome" class="icon" aria-label="Back to cameras" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></button><div id="brandmark" class="brandmark"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 12V8a2 2 0 0 1 2-2h4m8 0h4a2 2 0 0 1 2 2v4m0 8v4a2 2 0 0 1-2 2h-4m-8 0H8a2 2 0 0 1-2-2v-4" stroke-width="2.6"/><circle cx="16" cy="16" r="6.1" stroke-width="2.5"/><circle cx="16" cy="16" r="2.4" fill="currentColor" stroke="none"/></svg></div><div><div class="wordmark">MiCamGo2RTC</div><small>Private camera viewer</small></div></div><button id="settings" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.6 2.3 2 .9 2.1-1.2 2.3 2.8-1.5 1.9.3 2.2 2 1.4-.9 3.5-2.4.1-1.5 1.6.2 2.4-3.3 1.4-1.5-1.9-2.2-.1-1.5 1.9-3.3-1.4.2-2.4-1.5-1.6-2.4-.1-.9-3.5 2-1.4.3-2.2L3 7.8 5.3 5l2.1 1.2 2-.9z"/><circle cx="12" cy="12" r="3"/></svg></button></header>
 <section id="home"><div class="sectionhead"><p class="eyebrow">Live view</p><div class="row between"><h1>My home</h1><span id="connection" class="connection" role="status">Connecting…</span></div><p class="subtext">Tap a camera to view in full quality.</p></div>

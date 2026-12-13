@@ -1,5 +1,5 @@
-• New Home / Timeline / Me navigation with dark navy and orange accents and offline-bundled SN Pro typography.
-• Explicit local recording catalogue, date calendar, availability tracks and manual selection of completed originals. Up to three distinct attempts per catalogue; no scheduled reads, no automatic retry or SD writes.
-• Save original clips to private storage and explicitly export verified copies. Local two-camera playback prototype aligns overlapping recordings on a shared clock; single audio source and sampled drift diagnostics. Requires physical dual-player testing; no simultaneous camera transfer.
-• Keep Alpha53 live path, existing Archive Lab, encrypted credentials, signer and in-place upgrade; improved operation-correlated diagnostics. No auto archiving or Telegram yet.
-• Controlled physical validation: check external camera warmth, recording continuity and live recovery after each stage; test three distinct clips and cancellation before larger batches.
+• Persistent private recording catalogue: browse saved recording dates without contacting a camera; fresh explicit refresh is needed to download. Consumed or expired tokens never become reusable.
+• Refined Timeline layout with a seven-day date strip, recording coverage tracks and inline synchronized local playback, shared seek, ±10-second controls and 1×/2×/4× playback speeds.
+• Compact Home camera headers and preserved SD previews/fullscreen behavior. Improved synchronized playback diagnostics include first-frame timings, drift samples and seek-ready timing.
+• Standing authorization for reviewed, ready Time Capsule milestone PRs to be automatically integrated after exact-head CI and previous signed release publication. Dynamic immediate-previous upgrade regression alongside legacy Alpha07.
+• No scheduled camera work, auto archive activation, Telegram, simultaneous camera downloads or SD writes. Dual-player and three-clip physical tests remain necessary; five-clip work follows evidence.

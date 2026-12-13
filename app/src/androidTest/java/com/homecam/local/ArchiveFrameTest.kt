@@ -50,6 +50,18 @@ class ArchiveFrameTest {
         assertNull(archiveOverlap(1000,1000,2000,1000))
         assertNull(archiveOverlap(Long.MAX_VALUE-10,20,0,2000))
     }
+    @Test fun catalogueCacheContainsMetadataOnly(){
+        val cache=archiveCatalogueCache(listOf(Triple(1799999000L,60L,3L)),123456L)
+        assertEquals(1,cache.getInt("schema"))
+        assertEquals(123456L,cache.getLong("capturedAt"))
+        val entry=cache.getJSONArray("entries").getJSONObject(0)
+        assertEquals(1799999000L,entry.getLong("start"))
+        assertEquals(60L,entry.getLong("duration"))
+        assertEquals(3L,entry.getLong("flags"))
+        assertEquals(setOf("start","duration","flags"),entry.keys().asSequence().toSet())
+        assertFalse(cache.toString().contains("token"))
+        assertFalse(cache.toString().contains("selection"))
+    }
     @Test fun boundedOriginalBytesAndHash(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val file=File.createTempFile("archive-test",".part",context.cacheDir)

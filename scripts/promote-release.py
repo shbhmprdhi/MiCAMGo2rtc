@@ -17,6 +17,11 @@ REPO = "shbhmprdhi/MiCAMGo2rtc"
 OWNER = REPO.split("/")[0]
 SHA = re.compile(r"[0-9a-f]{40}")
 BRANCH = re.compile(r"agent/[1-9][0-9]*-[a-z0-9-]+")
+PROJECT = "project/time-capsule"
+
+
+def eligible_branch(branch):
+    return branch == PROJECT or bool(BRANCH.fullmatch(branch))
 VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9.]+)?")
 COMMAND = re.compile(r"/release ([0-9a-f]{40})")
 ALLOWED_PREFIXES = ("app/src/", "engine/", "web/", "patches/go2rtc/", "tests/", "docs/")
@@ -95,11 +100,18 @@ def approved(comments, sha):
                for c in comments)
 
 
+def standing_approval(pr):
+    # Maintainer granted standing approval for ready, same-repo Time Capsule
+    # milestone PRs only. Drafts are development, not release candidates.
+    return (pr["head"]["ref"] == PROJECT and not pr["draft"]
+            and pr.get("user", {}).get("login") == OWNER)
+
+
 def check_pr(pr, sha):
     head, base = pr["head"], pr["base"]
     need(pr["state"] == "open" and not pr["draft"], "PR is closed or draft")
     need(head.get("repo", {}).get("full_name") == REPO and base.get("repo", {}).get("full_name") == REPO, "fork or foreign repository")
-    need(base["ref"] == "main" and BRANCH.fullmatch(head["ref"]), "not an eligible app development branch")
+    need(base["ref"] == "main" and eligible_branch(head["ref"]), "not an eligible app development branch")
     need(SHA.fullmatch(sha) and head["sha"] == sha, "head changed")
 
 
@@ -138,8 +150,20 @@ def main():
     elif kind == "workflow_run":
         run = event["workflow_run"]
         sha, branch = run["head_sha"], run["head_branch"]
-        check_run(run, sha, branch, workflow_id)
-        need(SHA.fullmatch(sha) and BRANCH.fullmatch(branch), "not an eligible development branch")
+        if branch == "main":
+            # A candidate can become green during the prior trusted release.
+            # Re-evaluate it automatically after that release finishes.
+            need(run.get("event") in ("push", "workflow_dispatch") and run.get("workflow_id") == workflow_id
+                 and run.get("status") == "completed" and run.get("conclusion") == "success"
+                 and (run.get("head_repository") or {}).get("full_name") == REPO,
+                 "not a successful trusted main release run")
+            branch = PROJECT
+            prs = api(query("/pulls", state="open", base="main", head=OWNER + ":" + branch, per_page=100))
+            need(len(prs) == 1 and standing_approval(prs[0]), "no ready Time Capsule milestone")
+            sha = prs[0]["head"]["sha"]
+        else:
+            check_run(run, sha, branch, workflow_id)
+        need(SHA.fullmatch(sha) and eligible_branch(branch), "not an eligible development branch")
         prs = api(query("/pulls", state="open", base="main", head=OWNER + ":" + branch, per_page=100))
         need(len(prs) == 1, "no unique open PR")
         number = prs[0]["number"]
@@ -149,7 +173,8 @@ def main():
     pr = api("/pulls/" + str(number))
     check_pr(pr, sha)
     branch = pr["head"]["ref"]
-    # Only exact owner approval on this head, never labels that survive new commits.
+    # Other branches require exact owner approval on this head. The named
+    # project has narrowly scoped standing approval for ready milestone PRs.
     comments = []
     for page in range(1, 11):
         batch = api(query("/issues/" + str(number) + "/comments", per_page=100, page=page))
@@ -158,7 +183,7 @@ def main():
             break
     else:
         raise Hold("approval listing too large")
-    need(approved(comments, sha), "awaiting exact-head owner release approval")
+    need(standing_approval(pr) or approved(comments, sha), "awaiting exact-head owner release approval")
     runs = api(query("/actions/workflows/android.yml/runs", head_sha=sha, event="pull_request", per_page=100))["workflow_runs"]
     need(bool(runs), "Android CI has not started")
     latest = max(runs, key=lambda r: r["id"])
@@ -182,8 +207,17 @@ def main():
     need(notes != contents("release-notes.txt", current), "release notes must change")
     code = check_versions(contents("gradle.properties", current), contents("gradle.properties", sha), notes)
     need(api("/releases/tags/homecam-build-" + str(code), missing=True) is None, "version already published")
+    # Serialize milestones: prior signed release must be fully published before
+    # moving main. Completion of the trusted main run re-evaluates a held PR.
+    prior = api("/releases/tags/homecam-build-" + str(code - 1), missing=True)
+    need(prior and not prior.get("draft"), "previous signed milestone not published")
+    previous_name = properties(contents("gradle.properties", current))["homecamVersionName"]
+    required = {"MiCamGo2RTC-v" + previous_name + ".apk", "update.json", "SHA256SUMS.txt", "SIGNING-CERTIFICATE.txt"}
+    need(required <= {a["name"] for a in prior.get("assets", []) if a.get("state") == "uploaded" and a.get("size", 0) > 0}, "previous release assets incomplete")
     # Recheck live refs and PR immediately before the non-force fast-forward.
-    check_pr(api("/pulls/" + str(number)), sha)
+    fresh_pr = api("/pulls/" + str(number))
+    check_pr(fresh_pr, sha)
+    need(standing_approval(fresh_pr) or approved(comments, sha), "release authorization changed")
     need(api("/git/ref/heads/main")["object"]["sha"] == current, "main changed")
     api("/git/refs/heads/main", "PATCH", {"sha": sha, "force": False})
     # A GITHUB_TOKEN push does not start push workflows. Explicitly dispatch
@@ -224,6 +258,13 @@ def self_test():
     check_pr(pr, a)
     blocked(check_pr, pr, b)
     blocked(check_pr, {**pr, "draft": True}, a)
+    project = {**pr, "head": {**pr["head"], "ref": PROJECT}, "user": {"login": OWNER}}
+    check_pr(project, a)
+    assert standing_approval(project) and not standing_approval(pr)
+    assert not standing_approval({**project, "draft": True})
+    assert not standing_approval({**project, "user": {"login": "other"}})
+    blocked(check_pr, {**project, "head": {**project["head"], "repo": {"full_name": "fork/repo"}}}, a)
+    blocked(check_pr, {**project, "head": {**project["head"], "ref": "project/other"}}, a)
     run = {"event": "pull_request", "head_sha": a, "head_branch": "agent/30-update", "workflow_id": 1, "head_repository": {"full_name": REPO}, "status": "completed", "conclusion": "success"}
     check_run(run, a, "agent/30-update", 1)
     blocked(check_run, {**run, "conclusion": "failure"}, a, "agent/30-update", 1)
