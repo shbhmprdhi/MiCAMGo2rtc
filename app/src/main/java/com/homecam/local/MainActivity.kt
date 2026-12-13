@@ -73,7 +73,7 @@ class MainActivity : ComponentActivity() {
     private var startupSample: StartupHistory.Sample? = null
     private var startupEngine: EngineService.StartupTiming? = null
     private lateinit var updater: AppUpdater
-    private var updateCheckScheduled = false
+    private var updateCheckTask: Runnable? = null
     private var dashboardView: WebView? = null
     private var firstFrameView: WebView? = null
     private var resumed = false
@@ -133,6 +133,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         resumed = false
         finishStartup()
+        cancelUpdateSchedule()
         updater.paused()
         bridge?.paused()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
@@ -197,6 +198,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun releaseWeb() {
+        cancelUpdateSchedule()
         if (web != null) finishStartup()
         archiveLab?.close()
         nativeBenchmark?.close()
@@ -216,9 +218,11 @@ class MainActivity : ComponentActivity() {
     private fun applySystemColors() {
         window.statusBarColor = getColor(R.color.app_background)
         window.navigationBarColor = getColor(R.color.app_background)
-        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+        // The bundled player is consistently dark, independent of the phone theme.
+        window.statusBarColor = Color.rgb(16,25,35)
+        window.navigationBarColor = Color.rgb(16,25,35)
         val flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        window.decorView.systemUiVisibility = if (dark) window.decorView.systemUiVisibility and flags.inv() else window.decorView.systemUiVisibility or flags
+        window.decorView.systemUiVisibility = window.decorView.systemUiVisibility and flags.inv()
     }
 
     private fun loading(message: String) {
@@ -312,7 +316,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showWeb(control: EngineControl, mediaTicket: String, socket: String, base: String) {
-        frame = FrameLayout(this)
+        frame = FrameLayout(this).apply{setBackgroundColor(Color.rgb(16,25,35))}
         val warmed = preparedWeb
         preparedWeb = null
         val player = try { warmed ?: newWebView() } catch (_: RuntimeException) {
@@ -338,8 +342,18 @@ class MainActivity : ComponentActivity() {
             { nativeBenchmark?.cancelAutomated() }, { timelineMode ->
                 if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || priorOrientation != null) false
                 else {
-                    archiveLab = ArchiveLab(this, control,timelineMode) { archiveLab = null }
-                    try { archiveLab?.show(); true } catch (_: Exception) { archiveLab?.close(); false }
+                    archiveLab = ArchiveLab(this,control,timelineMode,if(timelineMode)frame else null,{ destination ->
+                        if(web===player&&resumed){
+                            val target=if(destination=="settings")"settings" else "home"
+                            player.evaluateJavascript("window.homecamArchiveNavigate?.('$target')",null)
+                            player.requestFocus()
+                        }
+                    }) { archiveLab=null;player.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO }
+                    try {
+                        archiveLab?.show()
+                        if(timelineMode)player.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        true
+                    } catch (_: Exception) { archiveLab?.close(); false }
                 }
             }) { source, camera, automated, sampleMs, done ->
             if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || !NativeVideoTest.validSource(source) ||
@@ -532,13 +546,18 @@ class MainActivity : ComponentActivity() {
         scheduleUpdate(view)
     }
 
-    private fun scheduleUpdate(view: WebView) {
-        if (closed || view !== web || updateCheckScheduled || !resumed) return
-        updateCheckScheduled = true
-        view.postDelayed({
-            if (!closed && view === web && resumed) updater.check(false)
-            else updateCheckScheduled = false
-        }, 1_000)
+    internal fun canShowUpdatePrompt():Boolean = !closed&&resumed&&archiveLab==null&&nativeBenchmark==null&&priorOrientation==null&&full==null
+
+    private fun cancelUpdateSchedule(){
+        updateCheckTask?.let{window.decorView.removeCallbacks(it)};updateCheckTask=null
+    }
+    private fun scheduleUpdate(view:WebView,delay:Long=1000L){
+        if(closed||view!==web||updateCheckTask!=null||!resumed)return
+        val task=Runnable{
+            updateCheckTask=null
+            if(!closed&&view===web&&resumed){updater.check(false);scheduleUpdate(view,5*60*1000L)}
+        }
+        updateCheckTask=task;window.decorView.postDelayed(task,delay)
     }
 
     // Explicit Settings action only: never interrupt the first camera frame,

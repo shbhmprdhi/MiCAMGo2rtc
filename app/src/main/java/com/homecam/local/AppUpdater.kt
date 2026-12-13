@@ -28,6 +28,12 @@ internal object UpdatePolicy {
     const val REPO = "shbhmprdhi/MiCAMGo2rtc"
     const val SIGNER = "2338c560e1520bea50f2d4d4ec20f03bd35f4ec1c409f1957a7e319014d4ffe2"
     const val MAX_APK = 150L * 1024 * 1024
+    const val SUCCESS_INTERVAL_MS=5*60*1000L
+    const val FAILURE_INTERVAL_MS=2*60*1000L
+    fun due(now:Long,lastAttempt:Long,lastSuccess:Long):Boolean{
+        if(lastAttempt<=0L||now<lastAttempt)return true
+        return now-lastAttempt>= (if(lastSuccess>=lastAttempt)SUCCESS_INTERVAL_MS else FAILURE_INTERVAL_MS)
+    }
     private val tagPattern = Regex("homecam-build-([1-9][0-9]{0,8})")
     data class Release(val code: Int, val tag: String)
     data class Info(val code: Int, val version: String, val apk: String, val size: Long, val sha: String, val notes: String) {
@@ -77,7 +83,8 @@ internal class AppUpdater(private val activity: MainActivity) {
     private var downloadingDialog: android.app.ProgressDialog? = null
     private var permissionPending: UpdatePolicy.Info? = null
     private val dir = File(activity.cacheDir, "updates")
-    private val day = 24 * 60 * 60 * 1000L
+    private var pendingOffer:UpdatePolicy.Info?=null
+    private var offeredCode=0
 
     fun resumed() {
         foreground = true
@@ -100,12 +107,15 @@ internal class AppUpdater(private val activity: MainActivity) {
 
     fun check(manual: Boolean) {
         if (BuildConfig.DEBUG) { if (manual) toast("Updates are disabled in CI debug builds."); return }
-        if (busy || closed || !foreground) return
+        if(closed||!foreground)return
+        if(busy){if(manual)toast("Update check or download already running.");return}
+        if(!activity.canShowUpdatePrompt()){if(manual)toast("Close playback before checking for an update.");return}
+        if(!manual)pendingOffer?.let{info->if(info.code!=offeredCode){pendingOffer=null;show(info);return}}
         if (!validatedNetwork()) { if (manual) toast("Internet is needed to check GitHub. Local viewing still works."); return }
         val now = System.currentTimeMillis()
-        if (!manual && now - prefs.getLong("last_check", 0L) in 0 until day) return
-        busy = true
-        prefs.edit().putLong("last_check", now).apply()
+        if(!manual&&!UpdatePolicy.due(now,prefs.getLong("last_attempt_v2",0L),prefs.getLong("last_success_v2",0L)))return
+        busy=true
+        prefs.edit().putLong("last_attempt_v2",now).apply()
         worker.execute {
             try {
                 val releases = JSONArray(readText("https://api.github.com/repos/${UpdatePolicy.REPO}/releases?per_page=20", 512 * 1024))
@@ -114,20 +124,23 @@ internal class AppUpdater(private val activity: MainActivity) {
                     val raw = readText("https://github.com/${UpdatePolicy.REPO}/releases/download/${it.tag}/update.json", 32 * 1024)
                     UpdatePolicy.parse(JSONObject(raw), it.code, BuildConfig.VERSION_CODE)
                 }
+                prefs.edit().putLong("last_success_v2",System.currentTimeMillis()).apply()
                 ui {
-                    busy = false
-                    if (!foreground) return@ui
-                    if (info != null) show(info)
-                    else if (manual) toast("MiCamGo2RTC is up to date.")
+                    busy=false;pendingOffer=info
+                    if(!foreground||!activity.canShowUpdatePrompt())return@ui
+                    if(info!=null&&(manual||info.code!=offeredCode)){pendingOffer=null;show(info)}
+                    else if(info==null&&manual)toast("MiCamGo2RTC is up to date.")
                 }
-            } catch (_: Exception) {
-                ui { busy = false; if (manual && foreground) toast("Could not check for updates. Try again later.") }
+            }catch(e:Exception){
+                val message=when(e){is UpdateHttpException->if(e.status==403||e.status==429)"GitHub update rate limit reached. Try again later." else "GitHub update server returned HTTP ${e.status}.";is java.net.SocketTimeoutException->"Update check timed out. Local viewing is unaffected.";is IllegalArgumentException,is org.json.JSONException->"Update metadata did not pass validation.";else->"Could not reach the update channel. Check phone internet."}
+                ui{busy=false;if(manual&&foreground)toast(message)}
             }
         }
     }
 
     private fun show(info: UpdatePolicy.Info) {
-        if (dialog?.isShowing == true) return
+        if(dialog?.isShowing==true)return
+        offeredCode=info.code
         val size = String.format(java.util.Locale.ROOT, "%.1f MB", info.size / (1024.0 * 1024.0))
         val notice = if (metered()) "\n\nYou are on a metered connection." else ""
         val message = "MiCamGo2RTC ${info.version} · $size\nTesting channel$notice\n\nWhat's new\n${info.notes}\n\nYour saved cameras and login are retained by a normal signed update."
@@ -242,7 +255,7 @@ internal class AppUpdater(private val activity: MainActivity) {
         return UpdatePolicy.hex(md.digest())
     }
     private fun readText(url: String, max: Int): String {
-        val connection = open(url)
+        val connection = open(url,true)
         try {
             return connection.inputStream.use { input ->
                 val out = ByteArrayOutputStream(); val buffer = ByteArray(8192)
@@ -251,12 +264,14 @@ internal class AppUpdater(private val activity: MainActivity) {
             }
         } finally { connection.disconnect() }
     }
-    private fun open(raw: String): HttpsURLConnection {
+    private class UpdateHttpException(val status:Int):IOException("Update HTTP failure")
+    private fun open(raw: String,fresh:Boolean=false): HttpsURLConnection {
         var url = URL(raw)
         repeat(5) {
             if (!UpdatePolicy.allowed(url)) throw IOException("Untrusted update host")
             val c = url.openConnection() as HttpsURLConnection
             c.instanceFollowRedirects = false
+            if(fresh){c.useCaches=false;c.setRequestProperty("Cache-Control","no-cache, no-store, max-age=0");c.setRequestProperty("Pragma","no-cache")}
             c.connectTimeout = 8_000; c.readTimeout = 15_000
             c.setRequestProperty("User-Agent", "MiCamGo2RTC-Updater")
             c.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream")
@@ -266,7 +281,7 @@ internal class AppUpdater(private val activity: MainActivity) {
                 if (status in listOf(301, 302, 303, 307, 308)) {
                     val location = c.getHeaderField("Location") ?: throw IOException("Missing redirect")
                     url = URL(url, location)
-                } else throw IOException("Update server unavailable")
+                } else throw UpdateHttpException(status)
             } catch (e: Exception) { c.disconnect(); throw e }
             c.disconnect()
         }

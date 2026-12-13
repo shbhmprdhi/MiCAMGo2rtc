@@ -1250,8 +1250,11 @@ async function resumeOnboarding(){
 $('settings').onclick=openSetup;
 $('navHome').onclick=()=>showPage('home');
 $('navMe').onclick=openSetup;
-$('navTimeline').onclick=()=>showPage('timeline');
-$('openTimeline').onclick=async()=>{if(cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='timeline')return;await releaseWarm();if(page!=='timeline'||!active||document.hidden)return;try{const r=await nativeCall('archive-timeline');$('timelineStatus').textContent=r.status===200?'':'Archive unavailable while other work is active.';}catch{$('timelineStatus').textContent='Archive unavailable.';}};
+let timelineOpening=false;
+async function openTimelinePage(){if(timelineOpening||cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='timeline')return;timelineOpening=true;try{await releaseWarm();if(page!=='timeline'||!active||document.hidden)return;const r=await nativeCall('archive-timeline');$('timelineStatus').textContent=r.status===200?'':'Archive unavailable while other work is active.';}catch{$('timelineStatus').textContent='Archive unavailable.';}finally{timelineOpening=false;}}
+$('navTimeline').onclick=()=>{showPage('timeline');openTimelinePage();};
+$('openTimeline').onclick=openTimelinePage;
+window.homecamArchiveNavigate=destination=>{if(destination==='settings')openSetup();else showPage('home');};
 $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};

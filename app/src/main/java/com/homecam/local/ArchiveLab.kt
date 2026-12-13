@@ -41,6 +41,8 @@ internal class ArchiveLab(
     private val context: MainActivity,
     private val control: EngineControl,
     private val timelineMode: Boolean = false,
+    private val pageHost: FrameLayout? = null,
+    private val navigate: (String) -> Unit = {},
     private val finished: () -> Unit
 ) {
     private val dir = File(context.noBackupFilesDir, "archive-lab")
@@ -63,6 +65,8 @@ internal class ArchiveLab(
     private val cachedAt = mutableMapOf<String,Long>()
     private val expiresAt = mutableMapOf<String,Long>()
     private lateinit var dateStrip: LinearLayout
+    private lateinit var calendarButton: Button
+    private lateinit var zoomBar: LinearLayout
     private lateinit var syncHost: LinearLayout
     private lateinit var cacheStatus: TextView
     private var visibleEntries = emptyList<Entry>()
@@ -84,6 +88,12 @@ internal class ArchiveLab(
     private var playbackStart = 0L
     private var seekStart = -1L
     private var dialog: AlertDialog? = null
+    private var pageView: LinearLayout? = null
+    private var destination = "home"
+    private var rangeHours = 24
+    private var dayStartMs = 0L
+    private var dayEndMs = 0L
+    private var dayRows = emptyList<ArchiveTimelineRow>()
     private lateinit var status: TextView
     private lateinit var cameraPicker: Spinner
     private lateinit var files: Spinner
@@ -100,7 +110,7 @@ internal class ArchiveLab(
         if (!dir.isDirectory && !dir.mkdirs()) throw IOException("Archive storage unavailable")
         // Only abandoned partial candidates, never completed clips.
         if (!cameraOperation.get()) dir.listFiles()?.filter { it.isFile && it.name.matches(Regex("sample-[0-9a-f-]{36}\\.part")) }?.forEach { it.delete() }
-        val font=try{Typeface.createFromAsset(context.assets,"player/sn-pro.ttf")}catch(_:Exception){Typeface.DEFAULT}
+        val font=archiveFont(context,500)
         val ui=android.view.ContextThemeWrapper(context,android.R.style.Theme_Material)
         val layout = LinearLayout(ui).apply {
             setBackgroundColor(android.graphics.Color.rgb(16,25,35))
@@ -108,27 +118,36 @@ internal class ArchiveLab(
             val pad = (16 * resources.displayMetrics.density).toInt()
             setPadding(pad, pad, pad, pad)
         }
-        fun label(text: String) = TextView(ui).apply { this.text = text; typeface=font; layout.addView(this) }
-        fun button(text: String, action: () -> Unit) = Button(ui).apply {
-            this.text = text; typeface=font; isAllCaps = false; setOnClickListener { action() }; layout.addView(this)
+        fun label(text: String) = TextView(ui).apply { this.text = text; typeface=font; textSize=13f; setTextColor(0xffb8c5d3.toInt()); setPadding(0,dp(5),0,dp(5));layout.addView(this) }
+        fun button(text: String, action: () -> Unit) = archiveButton(ui,text,action).also{layout.addView(it,LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(5)})}
+        fun compactRow(vararg views:View){
+            val at=layout.indexOfChild(views.first());views.forEach{layout.removeView(it)}
+            val row=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL;gravity=android.view.Gravity.CENTER_VERTICAL}
+            for(v in views)row.addView(v,LinearLayout.LayoutParams(0,dp(44),1f).apply{marginEnd=dp(4)})
+            layout.addView(row,at)
         }
-        label(if(timelineMode) "Calendar & Timeline · local time. Select a camera and refresh explicitly. Choose up to 3 distinct recordings per catalogue; no background retrieval." else "Read-only camera compatibility. No automatic archiving. One index, then one completed clip. Keep camera WAN disabled during physical testing.")
+        label(if(timelineMode) "Original recordings · local time" else "Read-only camera compatibility. No automatic archiving. One index, then one completed clip. Keep camera WAN disabled during physical testing.")
         cameraPicker = Spinner(ui); layout.addView(cameraPicker)
-        index = button(if(timelineMode)"Refresh recording catalogue" else "1 · Retrieve index") { run(false) }
+        index = button(if(timelineMode)"Refresh recordings" else "1 · Retrieve index") { run(false) }
         if(timelineMode){
-            label("Recording date")
-            dates=Spinner(ui);layout.addView(dates)
+            dates=Spinner(ui);layout.addView(dates);dates.visibility=View.GONE
             dateStrip=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL}
             layout.addView(HorizontalScrollView(ui).apply{isHorizontalScrollBarEnabled=false;addView(dateStrip)})
-            button("Choose date in calendar") { showCalendar() }
+            calendarButton=button("Calendar") { showCalendar() }
+            compactRow(index,calendarButton)
             cacheStatus=label("No cached catalogue. Refresh explicitly.")
             syncHost=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE};layout.addView(syncHost)
-            label("Timeline · choose recording")
+            label("Recorded coverage")
             track=ArchiveTimelineStrip(context){at ->
                 val i=visibleEntries.indexOfFirst{at>=it.start*1000&&at<(it.start+it.duration)*1000}
                 if(i>=0)clips.setSelection(i) else status.text="No completed recording at that time for selected camera."
-            };layout.addView(track,LinearLayout.LayoutParams(-1,(115*context.resources.displayMetrics.density).toInt()))
-            clips=Spinner(ui);layout.addView(clips)
+            };layout.addView(track,LinearLayout.LayoutParams(-1,dp(86)));track.visibility=View.GONE
+            val zoom=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL}
+            for(hours in listOf(24,6,1))zoom.addView(archiveButton(ui,if(hours==24)"Day" else "${hours}h"){
+                if(!busy&&!playing){rangeHours=hours;renderCoverage(track.marker)}
+            },LinearLayout.LayoutParams(0,dp(38),1f).apply{marginEnd=dp(3)})
+            zoomBar=zoom;layout.addView(zoom);zoom.visibility=View.GONE
+            clips=Spinner(ui);layout.addView(clips);clips.visibility=View.GONE
             dates.onItemSelectedListener=object: AdapterView.OnItemSelectedListener{
                 override fun onNothingSelected(parent:AdapterView<*>?){}
                 override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){refreshClips()}
@@ -138,19 +157,20 @@ internal class ArchiveLab(
                 override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){
                     selection=visibleEntries.getOrNull(position)?.token?.takeIf{it.isNotEmpty()}
                     selectionCamera=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
-                    track.marker=visibleEntries.getOrNull(position)?.start?.times(1000) ?: -1L;track.invalidate()
+                    renderCoverage(visibleEntries.getOrNull(position)?.start?.times(1000) ?: -1L)
                     updateButtons()
                 }
             }
         }
         download = button(if(timelineMode)"Download selected original" else "2 · Download one completed clip") { run(true) }
-        stop = button("Cancel camera operation") { cancel() }
+        stop = button(if(timelineMode)"Cancel" else "Cancel camera operation") { cancel() }
+        if(timelineMode)compactRow(download,stop)
         status = label("Loading registered cameras…")
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-        label("Local original candidates (not a verified archive)")
+        label(if(timelineMode)"Saved on this phone" else "Local original candidates (not a verified archive)")
         files = Spinner(ui); layout.addView(files)
-        play = button("Play local candidate") { startPlayback() }
-        if(timelineMode)syncButton=button("Synchronize two saved recordings") { startSync() }
+        play = button(if(timelineMode)"Play original" else "Play local candidate") { startPlayback() }
+        if(timelineMode){syncButton=button("Sync two cameras") { startSync() };compactRow(play,syncButton)}
         seek = button("Seek to middle") {
             if (playing && video.duration > 0) {
                 seekStart = SystemClock.elapsedRealtime()
@@ -189,27 +209,39 @@ internal class ArchiveLab(
         video.setOnCompletionListener {
             if (!closed) { record(JSONObject().put("event","playback-complete")); stopPlayback() }
         }
-        button("Stop playback") { stopPlayback() }
-        export = button("Export original to Mi Cam Archives") { exportOriginal() }
-        remove = button("Delete selected LOCAL candidate") {
+        val stopPlaybackButton=button("Stop playback") { stopPlayback() }
+        if(timelineMode)compactRow(seek,stopPlaybackButton)
+        export = button(if(timelineMode)"Export original" else "Export original to Mi Cam Archives") { exportOriginal() }
+        remove = button(if(timelineMode)"Delete phone copy" else "Delete selected LOCAL candidate") {
             val f = selectedFile ?: return@button
             AlertDialog.Builder(context).setMessage("Delete this phone copy only? Nothing on the camera is changed.")
                 .setNegativeButton("Keep",null).setPositiveButton("Delete") { _,_ ->
                     if (!busy && !closed) { stopPlayback(); if (f.delete()) { localMeta.edit().remove(f.name).apply(); refreshFiles() } }
                 }.show()
         }
-        button("Copy sanitized Archive Lab report") {
+        if(timelineMode)compactRow(export,remove)
+        button(if(timelineMode)"Copy diagnostic report" else "Copy sanitized Archive Lab report") {
             val report = JSONObject().put("schema",1).put("appVersion",BuildConfig.VERSION_NAME).put("events",history())
             context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Archive Lab report",report.toString(2)))
             Toast.makeText(context,"Archive Lab report copied",Toast.LENGTH_SHORT).show()
         }
-        val scroll = ScrollView(context).apply { addView(layout) }
-        dialog = AlertDialog.Builder(context,android.R.style.Theme_Material_Dialog_Alert).setTitle(if(timelineMode)"Calendar & Timeline" else "Archive Lab").setView(scroll)
-            .setNegativeButton("Close") { _,_ -> close() }.create()
-        dialog?.setOnDismissListener { close() }
-        dialog?.show()
-        if(timelineMode)dialog?.window?.setLayout(-1,-1)
-        dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        val scroll = ScrollView(ui).apply { isFillViewport=true;addView(layout) }
+        if(timelineMode && pageHost!=null){
+            val screen=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xff101923.toInt());isClickable=true;isFocusable=true;keepScreenOn=true}
+            val header=TextView(ui).apply{text="Calendar & Timeline";textSize=20f;typeface=archiveFont(context,700);setTextColor(0xfff1f5f9.toInt());gravity=android.view.Gravity.CENTER;setPadding(dp(12),dp(10),dp(12),dp(10))}
+            screen.addView(header,LinearLayout.LayoutParams(-1,dp(51)))
+            screen.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+            val nav=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(0xff192532.toInt());setPadding(dp(6),dp(5),dp(6),dp(5))}
+            for((title,target) in listOf("Home" to "home","Timeline" to "timeline","Me" to "settings")){
+                nav.addView(archiveButton(ui,title){if(target!="timeline"){destination=target;close()}}.apply{isSelected=target=="timeline"},LinearLayout.LayoutParams(0,dp(50),1f).apply{marginEnd=dp(3)})
+            }
+            screen.addView(nav);pageView=screen;pageHost.addView(screen,FrameLayout.LayoutParams(-1,-1));screen.requestFocus()
+        }else{
+            dialog = AlertDialog.Builder(context,android.R.style.Theme_Material_Dialog_Alert).setTitle(if(timelineMode)"Calendar & Timeline" else "Archive Lab").setView(scroll)
+                .setNegativeButton("Close") { _, _ -> close() }.create()
+            dialog?.setOnDismissListener { close() };dialog?.show()
+            dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
         refreshFiles()
         cameraPicker.onItemSelectedListener = object: android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
@@ -247,6 +279,7 @@ internal class ArchiveLab(
         }
     }
 
+    private fun dp(value:Int)=(value*context.resources.displayMetrics.density).toInt()
     private fun dayOf(start:Long):String=java.time.Instant.ofEpochSecond(start).atZone(java.time.ZoneId.systemDefault()).toLocalDate().toString()
     private fun readCatalogue(id:String):Pair<Long,List<Entry>>?{
         if(!id.matches(Regex("[0-9a-f]{32}")))return null
@@ -281,6 +314,7 @@ internal class ArchiveLab(
         val previous=dateKeys.getOrNull(dates.selectedItemPosition)
         val grouped=entries.groupBy{it.day}
         dateKeys=grouped.keys.toList().sortedDescending()
+        dates.visibility=if(dateKeys.isEmpty())View.GONE else View.VISIBLE
         dates.adapter=ArrayAdapter(cameraPicker.context,android.R.layout.simple_spinner_dropdown_item,dateKeys.map{key->
             dateFormat.format(java.util.Date(grouped.getValue(key).first().start*1000))+" · "+grouped.getValue(key).size+" clips"
         })
@@ -296,12 +330,13 @@ internal class ArchiveLab(
             val center=day?.let{java.time.LocalDate.parse(it)}
             if(center!=null)for(delta in -3L..3L){
                 val date=center.plusDays(delta);val key=date.toString()
-                val b=Button(dateStrip.context).apply{isAllCaps=false;text=date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,java.util.Locale.getDefault())+"\n"+date.dayOfMonth;isEnabled=key in dateKeys;setTextColor(if(key==day)0xffff8c60.toInt() else 0xffa6b3c3.toInt());setOnClickListener{dates.setSelection(dateKeys.indexOf(key))}}
+                val b=archiveButton(dateStrip.context,date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,java.util.Locale.getDefault())+"\n"+date.dayOfMonth){if(!busy&&!playing)dates.setSelection(dateKeys.indexOf(key))}.apply{isEnabled=key in dateKeys;isSelected=key==day}
                 dateStrip.addView(b,LinearLayout.LayoutParams((48*context.resources.displayMetrics.density).toInt(),-2))
             }
         }
         if(::cacheStatus.isInitialized){val stamp=cachedAt[id];cacheStatus.text=when{stamp==null->"No cached catalogue. Refresh explicitly.";(expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()&&(remaining[id] ?: 0)>0->"Fresh selections · ${remaining[id]} distinct attempts left";else->"Saved catalogue · "+dateFormat.format(java.util.Date(stamp))+" "+timeFormat.format(java.util.Date(stamp))+" · refresh to download"}}
         visibleEntries=catalogues[id].orEmpty().filter{it.day==day}
+        clips.visibility=if(visibleEntries.isEmpty())View.GONE else View.VISIBLE
         clips.adapter=ArrayAdapter(cameraPicker.context,android.R.layout.simple_spinner_dropdown_item,visibleEntries.map{
             timeFormat.format(java.util.Date(it.start*1000))+" – "+timeFormat.format(java.util.Date((it.start+it.duration)*1000))+" · "+it.duration+"s"
         })
@@ -316,10 +351,18 @@ internal class ArchiveLab(
                 val rows=cameras.filter{catalogues.containsKey(it.id)}.map{c->
                     ArchiveTimelineRow("Cam "+(cameras.indexOf(c)+1),c.id==id,catalogues[c.id].orEmpty().filter{it.start*1000<end&&(it.start+it.duration)*1000>start}.map{it.start*1000 to (it.start+it.duration)*1000})
                 }
-                track.update(start,end,rows,visibleEntries.getOrNull(clips.selectedItemPosition)?.start?.times(1000) ?: -1L)
-            }else track.update(0,0,emptyList(),-1)
+                dayStartMs=start;dayEndMs=end;dayRows=rows
+                renderCoverage(visibleEntries.getOrNull(clips.selectedItemPosition)?.start?.times(1000) ?: -1L)
+            }else{dayStartMs=0;dayEndMs=0;dayRows=emptyList();renderCoverage(-1)}
         }
         updateButtons()
+    }
+    private fun renderCoverage(marker:Long){
+        if(!::track.isInitialized)return
+        track.visibility=if(dayEndMs>dayStartMs&&dayRows.isNotEmpty())View.VISIBLE else View.GONE
+        if(::zoomBar.isInitialized)zoomBar.visibility=track.visibility
+        val window=archiveCoverageWindow(dayStartMs,dayEndMs,marker,rangeHours)
+        track.update(window.first,window.second,dayRows,marker)
     }
     private fun showCalendar(){
         if(busy||playing||dateKeys.isEmpty())return
@@ -365,9 +408,11 @@ internal class ArchiveLab(
         val camera = cameras.getOrNull(cameraPicker.selectedItemPosition)
         cameraPicker.isEnabled = !busy && !playing
         files.isEnabled = !busy && !playing
-        if(timelineMode && ::dates.isInitialized){dates.isEnabled=!busy&&!playing;clips.isEnabled=!busy&&!playing;track.isEnabled=!busy&&!playing}
+        if(timelineMode && ::dates.isInitialized){dates.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty();clips.isEnabled=!busy&&!playing&&visibleEntries.isNotEmpty();track.isEnabled=!busy&&!playing}
         index.isEnabled = !busy && !playing && camera != null
         download.isEnabled = !busy && !playing && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || ((remaining[camera.id] ?: 0)>0&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()))
+        if(timelineMode&&::calendarButton.isInitialized)calendarButton.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty()
+        if(timelineMode&&::zoomBar.isInitialized)for(i in 0 until zoomBar.childCount)zoomBar.getChildAt(i).isEnabled=!busy&&!playing
         if(timelineMode&&::dateStrip.isInitialized)for(i in 0 until dateStrip.childCount)dateStrip.getChildAt(i).isClickable=!busy&&!playing
         if(timelineMode&&::syncButton.isInitialized)syncButton.isEnabled=!busy&&!playing&&selectedFile?.let(::syncSource)?.let(::peer)!=null
         stop.isEnabled = busy && socket != null
@@ -615,8 +660,11 @@ internal class ArchiveLab(
         if (::video.isInitialized) stopPlayback()
         closed = true
         dialog?.dismiss()
+        val hadPage=pageView!=null
+        pageView?.let{pageHost?.removeView(it)};pageView=null
         worker.shutdown()
         finished()
+        if(hadPage)navigate(destination)
     }
 }
 
@@ -857,7 +905,7 @@ private class ArchiveTimelineStrip(context:Context,private val choose:(Long)->Un
             paint.color=0xffa6b3c3.toInt();canvas.drawText(row.label,3*d,y+16*d,paint)
             paint.color=0xff243344.toInt();canvas.drawRoundRect(trackLeft,y,trackRight,y+22*d,4*d,4*d,paint)
             paint.color=if(row.selected)0xffff8c60.toInt() else 0xff66b4cf.toInt()
-            row.ranges.forEach{(a,b)->canvas.drawRect(x(a),y,maxOf(x(a)+1f,x(b)).coerceAtMost(trackRight),y+22*d,paint)}
+            row.ranges.filter{(a,b)->a<end&&b>start}.forEach{(a,b)->canvas.drawRect(x(a),y,maxOf(x(a)+1f,x(b)).coerceAtMost(trackRight),y+22*d,paint)}
         }
         if(marker in start..end){paint.color=0xffffd2b5.toInt();paint.strokeWidth=2*d;canvas.drawLine(x(marker),18*d,x(marker),height.toFloat()-6*d,paint)}
     }
@@ -879,4 +927,28 @@ internal fun archiveCatalogueCache(entries:List<Triple<Long,Long,Long>>,captured
     val rows=JSONArray()
     for((start,duration,flags) in entries)rows.put(JSONObject().put("start",start).put("duration",duration).put("flags",flags))
     return JSONObject().put("schema",1).put("capturedAt",capturedAt).put("entries",rows)
+}
+
+// Shared compact dark controls for the normal Timeline and separate Lab.
+private fun archiveFont(context:Context,weight:Int):Typeface{
+    val base=try{Typeface.createFromAsset(context.assets,"player/sn-pro.ttf")}catch(_:Exception){Typeface.DEFAULT}
+    return if(Build.VERSION.SDK_INT>=28)Typeface.create(base,weight,false) else Typeface.create(base,if(weight>=700)Typeface.BOLD else Typeface.NORMAL)
+}
+private fun archiveButton(context:Context,title:String,action:()->Unit):Button=Button(context).apply{
+    text=title;isAllCaps=false;typeface=archiveFont(context,600);textSize=13f
+    minHeight=0;minimumHeight=0;minWidth=0;minimumWidth=0
+    val d=resources.displayMetrics.density
+    setPadding((8*d).toInt(),(4*d).toInt(),(8*d).toInt(),(4*d).toInt())
+    background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=9*d;setColor(0xff243344.toInt());setStroke(d.toInt().coerceAtLeast(1),0xff304050.toInt())}
+    val states=arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_selected),intArrayOf())
+    setTextColor(android.content.res.ColorStateList(states,intArrayOf(0xff68798a.toInt(),0xffff8c60.toInt(),0xfff1f5f9.toInt())))
+    setOnClickListener{action()}
+}
+internal fun archiveCoverageWindow(dayStart:Long,dayEnd:Long,marker:Long,hours:Int):Pair<Long,Long>{
+    if(dayEnd<=dayStart)return 0L to 0L
+    if(hours==24)return dayStart to dayEnd
+    val span=minOf(dayEnd-dayStart,hours.coerceIn(1,24)*3600000L)
+    val center=if(marker in dayStart until dayEnd)marker else dayStart
+    val start=(center-span/2).coerceIn(dayStart,dayEnd-span)
+    return start to start+span
 }

@@ -23,6 +23,18 @@ class UpdatePolicyTest {
         assertFalse(UpdatePolicy.allowed(URL("http://github.com/example")))
         assertFalse(UpdatePolicy.allowed(URL("https://github.com.evil.example/")))
     }
+    @Test fun foregroundUpdateCadence(){
+        val t=1_000_000L
+        assertTrue(UpdatePolicy.due(t,0,0))
+        assertFalse(UpdatePolicy.due(t+299999,t,t))
+        assertTrue(UpdatePolicy.due(t+300000,t,t))
+        assertFalse(UpdatePolicy.due(t+119999,t,t-1))
+        assertTrue(UpdatePolicy.due(t+120000,t,t-1))
+        assertTrue(UpdatePolicy.due(t-1,t,t))
+        assertEquals(0L to 86400000L,archiveCoverageWindow(0L,86400000L,3600000L,24))
+        assertEquals(0L to 3600000L,archiveCoverageWindow(0L,86400000L,1000L,1))
+        assertEquals(82800000L to 86400000L,archiveCoverageWindow(0L,86400000L,86399999L,1))
+    }
     @Test fun metadataRejectsWrongPackageSignerAndVersion() {
         val raw = JSONObject().put("schema",1).put("channel","testing")
             .put("package","com.homecam.local").put("signer",UpdatePolicy.SIGNER)

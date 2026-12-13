@@ -1,5 +1,4 @@
-• Persistent private recording catalogue: browse saved recording dates without contacting a camera; fresh explicit refresh is needed to download. Consumed or expired tokens never become reusable.
-• Refined Timeline layout with a seven-day date strip, recording coverage tracks and inline synchronized local playback, shared seek, ±10-second controls and 1×/2×/4× playback speeds.
-• Compact Home camera headers and preserved SD previews/fullscreen behavior. Improved synchronized playback diagnostics include first-frame timings, drift samples and seek-ready timing.
-• Standing authorization for reviewed, ready Time Capsule milestone PRs to be automatically integrated after exact-head CI and previous signed release publication. Dynamic immediate-previous upgrade regression alongside legacy Alpha07.
-• No scheduled camera work, auto archive activation, Telegram, simultaneous camera downloads or SD writes. Dual-player and three-clip physical tests remain necessary; five-clip work follows evidence.
+• Timeline is now a native in-app page reached directly from the Timeline tab, not a pop-up diagnostic dialog. Compact dark controls, consistent navigation, calendar strip, empty-state handling and day/6-hour/1-hour coverage zoom.
+• Fullscreen landscape has no bottom navigation overlay; the existing live controls and orientation restore are retained.
+• Testing-channel update checks refresh on foreground readiness/resume and every five minutes while eligible, with no-cache metadata, explicit error messages and no interruption to fullscreen, Archive Lab or native playback.
+• Previous signed upgrade and identity/hash verification remain unchanged; no automatic installation, camera reads or SD writes. Local dual-camera playback and bounded manual downloads still require physical verification.
