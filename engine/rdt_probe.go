@@ -11,6 +11,7 @@ import(
     "net"
     "net/url"
     "sort"
+    "sync"
     "time"
 
     "github.com/AlexxIT/go2rtc/pkg/xiaomi/crypto"
@@ -321,4 +322,89 @@ func HomeCamRDTSelectCompleted(clips []HomeCamRDTClip, from, to, now time.Time, 
         if len(result)==limit { break }
     }
     return result,nil
+}
+
+// HomeCamArchiveGate serializes one explicit archive operation against all
+// live producer intents. It is intentionally not wired into runtime routes
+// yet. Every live start path (including warm/native) must use the same gate
+// before archive admission is enabled. A lease covers the entire lifetime
+// of its producer, not just the dial.
+type HomeCamArchiveGate struct {
+    mu sync.Mutex
+    archive *homeCamArchiveLease
+    live int
+}
+
+type homeCamArchiveLease struct {
+    cancel context.CancelFunc
+    done chan struct{}
+}
+
+var errHomeCamArchiveBusy = errors.New("archive or live work active")
+
+// TryArchive never queues or retries. The caller must release only after
+// confirmed socket teardown and all camera work has returned. Cancellation
+// alone does not release the lease, including cancellation during a dial.
+func (g *HomeCamArchiveGate) TryArchive(parent context.Context) (context.Context, func(), error) {
+    g.mu.Lock()
+    defer g.mu.Unlock()
+    if err := parent.Err(); err != nil {
+        return nil, nil, err
+    }
+    if g.live != 0 || g.archive != nil {
+        return nil, nil, errHomeCamArchiveBusy
+    }
+    ctx, cancel := context.WithCancel(parent)
+    lease := &homeCamArchiveLease{cancel: cancel, done: make(chan struct{})}
+    g.archive = lease
+    var once sync.Once
+    release := func() {
+        once.Do(func() {
+            cancel()
+            g.mu.Lock()
+            defer g.mu.Unlock()
+            g.archive = nil
+            close(lease.done)
+        })
+    }
+    return ctx, release, nil
+}
+
+// BeginLive reserves priority before cancelling archive work. It admits live
+// only after the archive owner acknowledges teardown. A timeout is an error,
+// not permission to overlap. The three-second bound limits waiting, not the
+// camera's actual teardown time. Callers must not dial on error.
+func (g *HomeCamArchiveGate) BeginLive(parent context.Context) (func(), error) {
+    ctx, cancel := context.WithTimeout(parent, 3*time.Second)
+    defer cancel()
+    g.mu.Lock()
+    if err := ctx.Err(); err != nil {
+        g.mu.Unlock()
+        return nil, err
+    }
+    g.live++
+    archive := g.archive
+    g.mu.Unlock()
+    var once sync.Once
+    release := func() {
+        once.Do(func() {
+            g.mu.Lock()
+            defer g.mu.Unlock()
+            g.live--
+        })
+    }
+    if archive != nil {
+        archive.cancel()
+        select {
+        case <-archive.done:
+        case <-ctx.Done():
+            release()
+            return nil, ctx.Err()
+        }
+    }
+    if err := ctx.Err(); err != nil {
+        release()
+        return nil, err
+    }
+    return release, nil
 }

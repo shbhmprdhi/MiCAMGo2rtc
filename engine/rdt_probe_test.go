@@ -138,3 +138,77 @@ func TestHomeCamRDTSelectCompleted(t *testing.T) {
     parsed,e:=parseHomeCamRDTIndex(b,now)
     if e!=nil || len(parsed)!=1 || parsed[0].RawFlags!=316 || parsed[0].Duration!=60 {t.Fatal("raw flags not preserved")}
 }
+
+func TestHomeCamRDTGateLivePriority(t *testing.T) {
+    var g HomeCamArchiveGate
+    ctx, finish, err := g.TryArchive(context.Background())
+    if err != nil { t.Fatal(err) }
+    if _, _, err := g.TryArchive(context.Background()); err == nil { t.Fatal("second archive admitted") }
+    type result struct { release func(); err error }
+    ready := make(chan result, 1)
+    go func() { release, err := g.BeginLive(context.Background()); ready <- result{release, err} }()
+    select {
+    case <-ctx.Done():
+    case <-time.After(time.Second): t.Fatal("archive not cancelled")
+    }
+    select {
+    case <-ready: t.Fatal("live admitted before teardown")
+    default:
+    }
+    if _, _, err := g.TryArchive(context.Background()); err == nil { t.Fatal("archive admitted during teardown") }
+    finish()
+    finish() // stale/double completion must not clear another lease
+    var live result
+    select {
+    case live = <-ready:
+    case <-time.After(time.Second): t.Fatal("live not admitted after teardown")
+    }
+    if live.err != nil { t.Fatal(live.err) }
+    second, err := g.BeginLive(context.Background())
+    if err != nil { t.Fatal(err) }
+    live.release()
+    live.release()
+    if _, _, err := g.TryArchive(context.Background()); err == nil { t.Fatal("archive admitted while second live active") }
+    second()
+    _, next, err := g.TryArchive(context.Background())
+    if err != nil { t.Fatal(err) }
+    defer next()
+    finish()
+    if _, _, err := g.TryArchive(context.Background()); err == nil { t.Fatal("stale release cleared next lease") }
+}
+
+func TestHomeCamRDTGateTimeoutFailsClosed(t *testing.T) {
+    var g HomeCamArchiveGate
+    archive, finish, err := g.TryArchive(context.Background())
+    if err != nil { t.Fatal(err) }
+    defer finish()
+    deadline, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+    defer cancel()
+    if release, err := g.BeginLive(deadline); err == nil || release != nil { t.Fatal("live admitted without teardown") }
+    if archive.Err() == nil { t.Fatal("archive not cancelled") }
+    if _, _, err := g.TryArchive(context.Background()); err == nil { t.Fatal("timeout cleared archive lease") }
+    finish()
+    release, err := g.BeginLive(context.Background())
+    if err != nil { t.Fatal(err) }
+    release()
+    _, next, err := g.TryArchive(context.Background())
+    if err != nil { t.Fatal(err) }
+    next()
+}
+
+func TestHomeCamRDTGateParentCancellation(t *testing.T) {
+    var g HomeCamArchiveGate
+    parent, cancel := context.WithCancel(context.Background())
+    ctx, finish, err := g.TryArchive(parent)
+    if err != nil { t.Fatal(err) }
+    defer finish()
+    cancel()
+    <-ctx.Done()
+    if _, _, err := g.TryArchive(context.Background()); err == nil { t.Fatal("parent cancel released archive before teardown") }
+    if release, err := g.BeginLive(parent); err == nil || release != nil { t.Fatal("cancelled live intent admitted") }
+    finish()
+    if _, _, err := g.TryArchive(parent); err == nil { t.Fatal("cancelled archive admitted") }
+    _, release, err := g.TryArchive(context.Background())
+    if err != nil { t.Fatal(err) }
+    release()
+}

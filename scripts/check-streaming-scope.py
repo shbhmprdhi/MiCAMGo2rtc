@@ -1,10 +1,37 @@
 #!/usr/bin/env python3
 """Keep RDT/recording storage out of the streaming release; retain live diagnostics."""
 from pathlib import Path
+import os
+import json
 root = Path(__file__).resolve().parents[1]
+# The maintainer-authorized project PR may compile the exact foundation
+# overlays; all other contexts (including main and local default) retain
+# the original prohibition. This does not authorize runtime archive routes.
+def foundation_context(env, event):
+    return (env.get("GITHUB_REPOSITORY") == "shbhmprdhi/MiCAMGo2rtc"
+            and env.get("GITHUB_EVENT_NAME") == "pull_request"
+            and env.get("GITHUB_HEAD_REF") == "project/time-capsule"
+            and env.get("GITHUB_BASE_REF") == "main"
+            and event.get("pull_request", {}).get("head", {}).get("repo", {}).get("full_name") == "shbhmprdhi/MiCAMGo2rtc")
+
+event = {}
+if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+    try:
+        event = json.loads(Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text())
+    except (OSError, ValueError):
+        pass  # Missing or invalid event data never permits the exception.
+foundation = foundation_context(os.environ, event)
+foundation_files = {
+    "engine/RDT-NOTICE.txt",
+    "engine/rdt_probe.go", "engine/rdt_probe_test.go",
+    "engine/rdt_transport.go", "engine/rdt_transport_test.go",
+}
 for folder in ("engine", "app/src/main/java", "web", "tools", "tests"):
     for p in (root / folder).rglob("*"):
         if p.is_file():
+            relative = p.relative_to(root).as_posix()
+            if foundation and relative in foundation_files:
+                continue
             assert not (p.name.lower().startswith("rdt") or "android-archive" in p.parts), str(p)
 for path in ("web/homecam.js", "web/homecam.html", "engine/camera_registry.go",
              "app/src/main/java/com/homecam/local/EngineControl.kt",
@@ -13,7 +40,16 @@ for path in ("web/homecam.js", "web/homecam.html", "engine/camera_registry.go",
              ".github/workflows/android.yml"):
     source = (root / path).read_text().lower()
     for token in ("rdt-test", "rdt-export", "apihomecamrdt", "rdtprobe", "rdt_probe", "rdt_transport"):
-        assert token not in source, f"{path}: {token}"
+        if foundation and path == ".github/workflows/android.yml" and token in ("rdt_probe", "rdt_transport"):
+            # Permit only the two exact overlay-copy lines, not runtime routes
+            # or arbitrary workflow references.
+            allowed = {
+                "          cp engine/miss_motor.go engine/miss_motor_test.go engine/probe_replay.go engine/probe_replay_test.go engine/session_auth_test.go engine/rdt_probe.go engine/rdt_probe_test.go upstream/pkg/xiaomi/miss/",
+                "          cp engine/rdt_transport.go engine/rdt_transport_test.go upstream/pkg/xiaomi/miss/cs2/",
+            }
+            assert all(line in allowed for line in source.splitlines() if token in line), f"{path}: {token}"
+        else:
+            assert token not in source, f"{path}: {token}"
 for path, required in {
     # One detailed toggle controls both video and protocol logging. Keep the
     # capabilities, not the old split-menu IDs, as the regression contract.
@@ -30,4 +66,4 @@ for path, required in {
     for token in required:
         assert token in source, f"{path}: missing {token}"
 assert (root / "app/src/main/java/com/homecam/local/DiagnosticStore.java").is_file()
-print("Streaming diagnostics retained; recording/storage code excluded")
+print("Streaming diagnostics retained; " + ("authorized compile-only foundation checked" if foundation else "recording/storage code excluded"))
