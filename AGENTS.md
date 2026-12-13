@@ -1,8 +1,10 @@
 # AGENTS.md — start here
 
-## Branch policy — 30 November 2026
+## Branch policy — 30 November 2026 (Time Capsule exception, 13 December UTC 2026)
 
 `main` is the live-streaming app and sole official signing/update channel. Keep advanced video/playback, transport/protocol and credential/session diagnostics, including opt-in logging and bounded app-private history. Only RDT/SD-card recording access, recording storage/archive, sample export and **their own diagnostics** are paused on [`experimental/rdt-storage-diagnostics`](https://github.com/shbhmprdhi/MiCAMGo2rtc/tree/experimental/rdt-storage-diagnostics). Do not merge or resume those features without explicit maintainer authorization. Preserve the package/signer, streaming behavior, credential guards and immutable release history. Experimental builds are not published through the official channel.
+
+**Time Capsule authorization:** maintainer explicitly resumed RDT on `project/time-capsule`, based on current main, not by merging the stale experiment. Read [TIME_CAPSULE.md](docs/agent/TIME_CAPSULE.md) before archive work; it governs phased implementation and supersedes older pause/two-screen wording for this project only. Keep main the sole signer; topic CI is not a signed release. No automatic archive activity until opt-in and physical safety gates pass. Coordinate shared IPC/lifecycle and build workflow changes with streaming work. The legacy branch remains historical.
 
 MiCamGo2RTC is a local-first Android viewer for Xiaomi/Mi Home cameras: native Kotlin host, bundled WebView dashboard, embedded pinned go2rtc (Go), private control/vault IPC, and an opt-in native Media3 video benchmark. The goal is immediate SD home previews and maximum-quality fullscreen without repetitive login or routine cloud traffic. The public repo has one canonical streaming branch, main, and a paused recording/storage experimental branch.
 
