@@ -21,3 +21,6 @@ Historical anchors: [Alpha13 core baseline](https://github.com/shbhmprdhi/MiCAMG
 
 `main` is the live-streaming app and sole official signing/update channel. Keep advanced video/playback, transport/protocol and credential/session diagnostics, including opt-in logging and bounded app-private history. Only RDT/SD-card recording access, recording storage/archive, sample export and **their own diagnostics** are paused on [`experimental/rdt-storage-diagnostics`](https://github.com/shbhmprdhi/MiCAMGo2rtc/tree/experimental/rdt-storage-diagnostics). Do not merge or resume those features without explicit maintainer authorization. Preserve the package/signer, streaming behavior, credential guards and immutable release history. Experimental builds are not published through the official channel.
 
+
+## Phase 2 integration decision
+The maintainer-authorized Time Capsule exception permits a reviewed signed Archive Lab milestone on main only after exact-head candidate CI. Keep the exact Phase 2 source scope, private IPC, live priority, and the original signing identity. Calendar/timeline/automatic archive and Telegram require physical validation and later scope changes. Integrate signing isolation from PR #62 as a separate trusted-main sign and verification chain; PR CI remains unsigned.

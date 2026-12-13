@@ -1,3 +1,4 @@
-• Harden local media Host and Origin checks; isolate optional diagnostic requests from camera controls.
-• Add optional engine notification permission in Settings, recency-based playback hints and detailed retained startup phases. Preserve live playback, credential protection and signed updates.
-• Deliver the per-engine media ticket over the private vault bootstrap socket instead of the process environment; encrypted configuration and signed updates remain compatible.
+• Introduce Project Time Capsule — Archive Lab (Settings → Archive Lab). Explicit read-only local camera index and one completed original clip using existing cached credentials. No automatic archiving, camera SD writes, cloud renewal or stress testing.
+• Play and seek the original candidate locally; export an explicit SHA-256-verified copy to Downloads/Mi Cam Archives (Android 10+). Copy sanitized diagnostic reports including transfer, cancellation, memory, CPU, phone battery and thermal observations.
+• Preserve live-view priority, private IPC, encrypted credentials, app package and existing signer. Signed release workflow isolates signing from build/test runners and checks in-place upgrades.
+• PHYSICAL VALIDATION REQUIRED: first test one index then one clip per supported camera with camera WAN disabled. Stop on recording gaps, abnormal warmth or playback/connection failures. Do not run repeated or multi-clip tests yet. Calendar, timeline, automatic archiving and Telegram are not included.

@@ -1,49 +1,32 @@
 #!/usr/bin/env python3
-"""Keep RDT/recording storage out of the streaming release; retain live diagnostics."""
+"""Allow only the reviewed Phase 2 Lab; retain live diagnostics and private boundaries."""
 from pathlib import Path
-import os
-import json
 root = Path(__file__).resolve().parents[1]
-# The maintainer-authorized project PR may compile the exact foundation
-# overlays and explicitly named private Lab files; all other contexts retain
-# the original prohibition until reviewed integration.
-def foundation_context(env, event):
-    return (env.get("GITHUB_REPOSITORY") == "shbhmprdhi/MiCAMGo2rtc"
-            and env.get("GITHUB_EVENT_NAME") == "pull_request"
-            and env.get("GITHUB_HEAD_REF") == "project/time-capsule"
-            and env.get("GITHUB_BASE_REF") == "main"
-            and event.get("pull_request", {}).get("head", {}).get("repo", {}).get("full_name") == "shbhmprdhi/MiCAMGo2rtc")
-
-event = {}
-if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-    try:
-        event = json.loads(Path(os.environ.get("GITHUB_EVENT_PATH", "")).read_text())
-    except (OSError, ValueError):
-        pass  # Missing or invalid event data never permits the exception.
-foundation = foundation_context(os.environ, event)
-foundation_files = {
+# Reviewed source policy, independent of branch/event environment. This
+# does not authorize signing; the workflow retains its main-only guard.
+# The exact Phase 2 overlay list is the only RDT/ArchiveLab exception.
+lab_files = {
     "engine/RDT-NOTICE.txt",
     "engine/rdt_probe.go", "engine/rdt_probe_test.go",
     "engine/rdt_transport.go", "engine/rdt_transport_test.go",
     "app/src/main/java/com/homecam/local/ArchiveLab.kt",
+    "app/src/androidTest/java/com/homecam/local/ArchiveFrameTest.kt",
 }
-for folder in ("engine", "app/src/main/java", "web", "tools", "tests"):
+for folder in ("engine", "app/src/main/java", "app/src/androidTest/java", "web", "tools", "tests"):
     for p in (root / folder).rglob("*"):
         if p.is_file():
             relative = p.relative_to(root).as_posix()
-            if foundation and relative in foundation_files:
+            if relative in lab_files:
                 continue
-            assert not (p.name.lower().startswith("rdt") or p.name == "ArchiveLab.kt" or "android-archive" in p.parts), str(p)
+            assert not (p.name.lower().startswith("rdt") or p.name.lower().startswith("archive") or "android-archive" in p.parts), str(p)
 for path in ("web/homecam.js", "web/homecam.html", "engine/camera_registry.go",
              "app/src/main/java/com/homecam/local/EngineControl.kt",
              "app/src/main/java/com/homecam/local/EngineService.kt",
              "app/src/main/java/com/homecam/local/ControlBridge.kt",
              ".github/workflows/android.yml"):
     source = (root / path).read_text().lower()
-    if not foundation:
-        assert "archive-lab" not in source and "archiveLab".lower() not in source, f"{path}: archive lab not integrated"
     for token in ("rdt-test", "rdt-export", "apihomecamrdt", "rdtprobe", "rdt_probe", "rdt_transport"):
-        if foundation and path == ".github/workflows/android.yml" and token in ("rdt_probe", "rdt_transport"):
+        if path == ".github/workflows/android.yml" and token in ("rdt_probe", "rdt_transport"):
             # Permit only the two exact overlay-copy lines, not runtime routes
             # or arbitrary workflow references.
             allowed = {
@@ -69,4 +52,21 @@ for path, required in {
     for token in required:
         assert token in source, f"{path}: missing {token}"
 assert (root / "app/src/main/java/com/homecam/local/DiagnosticStore.java").is_file()
-print("Streaming diagnostics retained; " + ("authorized project Lab checked" if foundation else "recording/storage code excluded"))
+
+
+# No generic WebView IPC access to archive; only the explicit native entry.
+control = (root / "app/src/main/java/com/homecam/local/EngineControl.kt").read_text()
+generic = control.split("fun archive(", 1)[0]
+assert "archive-lab" not in generic
+assert control.count("POST $base/api/homecam/archive-lab HTTP/1.0") == 2
+assert "archive-lab" not in (root / "engine/control_routes.go").read_text()
+assert '"api/homecam/archive-lab", apiHomeCamArchiveLab' in (root / "engine/camera_registry.go").read_text()
+assert 'id="archiveLab"' in (root / "web/homecam.html").read_text()
+assert "nativeCall('archive-lab')" in (root / "web/homecam.js").read_text()
+assert all((root / path).is_file() for path in lab_files)
+# Signing remains limited to trusted main and a single isolated step.
+workflow = (root / ".github/workflows/android.yml").read_text()
+assert workflow.count("secrets.HOMECAM_SIGNING_KEY") == 1
+assert "needs: verify-signed" in workflow and "needs: sign" in workflow
+assert "github.ref == 'refs/heads/main'" in workflow
+print("Streaming diagnostics retained; explicit Phase 2 private Lab checked")
