@@ -88,7 +88,7 @@ internal class TelegramCloudLab(
         check=button("Find pairing message"){findPair()}
         confirm=button("Confirm camera topic"){confirmPair()}
         status=text("")
-        text("Rolling storage: verified originals are removed from the phone after native playback is approved for that camera. Failed or uncertain uploads are retained.")
+        text("Rolling storage: after playback approval, delete originals immediately on smart verification. First 3 and every 100th clip use full SHA-256; others use matching Telegram file metadata. Failed or uncertain uploads are retained.")
         backup=button("Back up saved originals"){startBackup(false)}
         playbackConfirmed=button("Confirm selected camera’s test video plays"){startBackup(true)}
         wlanBackup=button("Start WLAN backup"){startPilot()}
@@ -260,7 +260,7 @@ internal class TelegramCloudLab(
         if(busy||fetchOriginal==null||!c.getJSONObject("topics").has(camera.first))return
         if(!capsuleHasInternet(context)){status.text="Connect to the internet using Wi-Fi or mobile data first.";return}
         AlertDialog.Builder(context).setTitle("Start WLAN backup · "+camera.second)
-            .setMessage("Back up saved originals for this camera, then retrieve the oldest missing completed recordings one by one (up to five new originals per pilot). Verify Telegram bytes and automatically delete each approved original before downloading the next. No retention window. Camera must be locally reachable (including this phone's hotspot). Telegram uses Wi-Fi or mobile data; upload and verification consume data. Stop on failure or lost internet.")
+            .setMessage("Back up saved originals for this camera, then retrieve the oldest missing completed recordings one by one (up to five new originals per pilot). Use smart verification (initial and periodic full checks, otherwise matching file metadata) and automatically delete each approved original before downloading the next. No retention window. Camera must be locally reachable (including this phone's hotspot). Telegram uses Wi-Fi or mobile data; upload and verification consume data. Stop on failure or lost internet.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start"){_,_->
                 if(!closed&&!busy&&capsuleHasInternet(context)){
                     pilotCamera=camera.first;pilotCount=0
@@ -301,7 +301,7 @@ internal class TelegramCloudLab(
                 .setNegativeButton("Cancel",null).setPositiveButton("I checked playback"){_,_->backupTask(c,topics,cameraNames,true,selected.first)}.show()
         }else{
             AlertDialog.Builder(context).setTitle("Back up saved originals")
-                .setMessage("Send existing verified phone recordings one at a time to their linked private topics using Wi-Fi or mobile data. Upload and verification consume data. After native playback is approved and the remote SHA-256 matches, delete the local copy automatically. Unverified recordings are retained.")
+                .setMessage("Send existing verified phone recordings one at a time to their linked private topics using Wi-Fi or mobile data. Upload and verification consume data. After native playback is approved and smart verification passes, delete the local copy automatically. Routine metadata checks do not prove byte-for-byte equality. Unverified recordings are retained.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Start"){_,_->backupTask(c,topics,cameraNames,false)}.show()
         }
     }
@@ -346,21 +346,35 @@ internal class TelegramCloudLab(
                             require(message.getJSONObject("chat").getLong("id")==chat&&message.optLong("message_thread_id")==thread)
                             val video=message.getJSONObject("video")
                             receipt.put("message",message.getLong("message_id")).put("file_id",video.getString("file_id"))
-                                .put("file_unique_id",video.optString("file_unique_id")).put("state","remote")
+                                .put("file_unique_id",video.optString("file_unique_id")).put("reported_size",video.optLong("file_size",-1)).put("state","remote")
                             ledger.write(original.identity,receipt)
                         }
                         when(receipt.getString("state")){
                             "uploading"->{continuePilot=false;result="An earlier upload has an uncertain result. Phone original retained; no duplicate sent.";break}
-                            "remote"->{
-                                main.post{if(!closed)status.text="Verifying Telegram bytes…"}
-                                val remote=remoteDigest(secret,receipt.getString("file_id"),length)
-                                if(remote.first!=length||remote.second!=original.hash){continuePilot=false;result="Remote file differs. Original retained; no automatic duplicate or conversion.";break}
-                                receipt.put("state","verified").put("verified_at",System.currentTimeMillis())
-                                ledger.write(original.identity,receipt)
-                            }
-                            "verified","purged"->{
-                                val remote=remoteDigest(secret,receipt.getString("file_id"),length)
-                                require(remote.first==length&&remote.second==original.hash)
+                            "remote","verified","purged"->{
+                                val remote=call(secret,"getFile",JSONObject().put("file_id",receipt.getString("file_id"))) as JSONObject
+                                val path=validatedRemotePath(remote)
+                                val reported=receipt.optLong("reported_size",-1)
+                                if(!capsuleMetadataMatches(length,receipt.optString("file_unique_id"),reported,remote)){
+                                    continuePilot=false;result="Telegram file identity or size differs. Original retained.";break
+                                }
+                                val complete=capsuleCompleteMetadata(length,reported,remote)
+                                val prior=receipt.optString("verification")
+                                val newlyVerified=receipt.optString("state")=="remote"||prior !in setOf("sha256","metadata")
+                                val full=if(newlyVerified) capsuleFullVerificationRequired(ledger.verificationCount(destination),ledger.approved(destination),complete)||receipt.optString("state")!="remote"
+                                    else prior=="metadata"&&!complete
+                                if(full){
+                                    main.post{if(!closed)status.text="Sample verification · checking full SHA-256…"}
+                                    val digest=remoteDigest(secret,path,length)
+                                    if(digest.first!=length||digest.second!=original.hash){
+                                        continuePilot=false;result="Remote checksum differs. Original retained; no automatic duplicate or conversion.";break
+                                    }
+                                }else main.post{if(!closed)status.text="Checking Telegram file metadata…"}
+                                if(newlyVerified||full){
+                                    receipt.put("state","verified").put("verified_at",System.currentTimeMillis())
+                                        .put("verification",if(full)"sha256" else "metadata")
+                                    ledger.recordVerification(destination,original.identity,receipt)
+                                }
                             }
                             else->throw IOException("Unknown receipt state")
                         }
@@ -446,11 +460,13 @@ internal class TelegramCloudLab(
             require(reply.optBoolean("ok"));reply.getJSONObject("result")
         }
     }
-    private fun remoteDigest(secret:String,fileId:String,size:Long):Pair<Long,String>{
-        require(size in 1L..16L*1024*1024)
-        val file=call(secret,"getFile",JSONObject().put("file_id",fileId)) as JSONObject
+    private fun validatedRemotePath(file:JSONObject):String{
         val path=file.getString("file_path")
         require(path.length in 1..512&&path.split('/').all{it.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]*"))&&it!="."&&it!=".."})
+        return path
+    }
+    private fun remoteDigest(secret:String,path:String,size:Long):Pair<Long,String>{
+        require(size in 1L..16L*1024*1024)
         return connected(URL("https://api.telegram.org/file/bot"+secret+"/"+path)){conn->
             if(conn.responseCode!=200)throw IOException("Verification failed")
             conn.inputStream.use{capsuleDigest(it,size)}
