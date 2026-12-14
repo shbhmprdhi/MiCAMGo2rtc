@@ -24,6 +24,9 @@ internal class TimeCapsuleLedger(context:Context):SQLiteOpenHelper(context,"time
         val fields=ContentValues().apply{put("identity",identity);put("payload",value.toString())}
         if(writableDatabase.insertWithOnConflict("receipts",null,fields,SQLiteDatabase.CONFLICT_REPLACE)<0)throw IOException("Receipt persistence")
     }
+    fun identities():Set<String> = readableDatabase.query("receipts",arrayOf("identity"),null,null,null,null,null).use{cursor->
+        buildSet{while(cursor.moveToNext())add(cursor.getString(0))}
+    }
     fun approved(destination:String):Boolean=readableDatabase.query("approved",arrayOf("destination"),"destination=?",arrayOf(destination),null,null,null).use{it.moveToFirst()}
     fun approve(destination:String){
         if(writableDatabase.insertWithOnConflict("approved",null,ContentValues().apply{put("destination",destination)},SQLiteDatabase.CONFLICT_REPLACE)<0)throw IOException("Approval persistence")
@@ -65,3 +68,9 @@ internal fun capsuleMayPurge(receipt:JSONObject,original:CapsuleOriginal,approve
 
 /** Separate from camera operations: one native Telegram transfer across dialog lifetimes. */
 internal object CapsuleTransferGate{val active=AtomicBoolean(false)}
+
+internal fun capsuleOnWifi(context:Context):Boolean = try{
+    val manager=context.getSystemService(android.net.ConnectivityManager::class.java)
+    val network=manager?.activeNetwork
+    network!=null&&manager.getNetworkCapabilities(network)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true
+}catch(_:Exception){false}
