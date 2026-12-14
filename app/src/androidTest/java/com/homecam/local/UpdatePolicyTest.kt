@@ -35,6 +35,39 @@ class UpdatePolicyTest {
         assertEquals(0L to 3600000L,archiveCoverageWindow(0L,86400000L,1000L,1))
         assertEquals(82800000L to 86400000L,archiveCoverageWindow(0L,86400000L,86399999L,1))
     }
+    @Test fun blockedUpdateOfferIsRetainedUntilPresented() {
+        val state = UpdateOfferState()
+        val old = UpdatePolicy.Info(67, "0.2.0-alpha57", "unused.apk", 1000, "a".repeat(64), "")
+        val newer = old.copy(code = 68)
+        state.discovered(old)
+        assertEquals(old, state.candidate(manual = false, blocked = false))
+        state.presented(old)
+        state.discovered(newer)
+        assertNull(state.candidate(manual = false, blocked = true))
+        assertNull(state.candidate(manual = true, blocked = true))
+        assertEquals(newer, state.candidate(manual = false, blocked = false))
+        // Merely obtaining a candidate must not consume it.
+        assertEquals(newer, state.candidate(manual = false, blocked = false))
+        state.presented(newer)
+        assertNull(state.candidate(manual = false, blocked = false))
+    }
+
+    @Test fun automaticOffersDeduplicateButManualDiscoveryCanReoffer() {
+        val state = UpdateOfferState()
+        val info = UpdatePolicy.Info(67, "0.2.0-alpha57", "unused.apk", 1000, "a".repeat(64), "")
+        state.discovered(info)
+        state.presented(info)
+        state.discovered(info)
+        assertNull(state.candidate(manual = false, blocked = false))
+        assertEquals(info, state.candidate(manual = true, blocked = false))
+        state.discovered(info.copy(code = 66))
+        assertNull(state.candidate(manual = false, blocked = false))
+        state.discovered(info.copy(code = 68))
+        assertEquals(68, state.candidate(manual = false, blocked = false)?.code)
+        state.discovered(null)
+        assertNull(state.candidate(manual = true, blocked = false))
+    }
+
     @Test fun metadataRejectsWrongPackageSignerAndVersion() {
         val raw = JSONObject().put("schema",1).put("channel","testing")
             .put("package","com.homecam.local").put("signer",UpdatePolicy.SIGNER)

@@ -72,6 +72,22 @@ internal object UpdatePolicy {
     fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it.toInt() and 255) }
 }
 
+/** Main-thread state: discovery is not presentation, and a blocked prompt is not consumed. */
+internal class UpdateOfferState {
+    private var pending: UpdatePolicy.Info? = null
+    private var offeredCode = 0
+
+    fun discovered(info: UpdatePolicy.Info?) { pending = info }
+
+    fun candidate(manual: Boolean, blocked: Boolean): UpdatePolicy.Info? =
+        pending?.takeIf { !blocked && (manual || it.code > offeredCode) }
+
+    fun presented(info: UpdatePolicy.Info) {
+        offeredCode = maxOf(offeredCode, info.code)
+        if (pending == info) pending = null
+    }
+}
+
 @Suppress("DEPRECATION")
 internal class AppUpdater(private val activity: MainActivity) {
     private val worker = Executors.newSingleThreadExecutor()
@@ -83,8 +99,7 @@ internal class AppUpdater(private val activity: MainActivity) {
     private var downloadingDialog: android.app.ProgressDialog? = null
     private var permissionPending: UpdatePolicy.Info? = null
     private val dir = File(activity.cacheDir, "updates")
-    private var pendingOffer:UpdatePolicy.Info?=null
-    private var offeredCode=0
+    private val offers = UpdateOfferState()
 
     fun resumed() {
         foreground = true
@@ -110,7 +125,8 @@ internal class AppUpdater(private val activity: MainActivity) {
         if(closed||!foreground)return
         if(busy){if(manual)toast("Update check or download already running.");return}
         if(!activity.canShowUpdatePrompt()){if(manual)toast("Close playback before checking for an update.");return}
-        if(!manual)pendingOffer?.let{info->if(info.code!=offeredCode){pendingOffer=null;show(info);return}}
+        if (dialog?.isShowing == true) return
+        if (!manual && offerPending(manual = false)) return
         if (!validatedNetwork()) { if (manual) toast("Internet is needed to check GitHub. Local viewing still works."); return }
         val now = System.currentTimeMillis()
         if(!manual&&!UpdatePolicy.due(now,prefs.getLong("last_attempt_v2",0L),prefs.getLong("last_success_v2",0L)))return
@@ -126,10 +142,11 @@ internal class AppUpdater(private val activity: MainActivity) {
                 }
                 prefs.edit().putLong("last_success_v2",System.currentTimeMillis()).apply()
                 ui {
-                    busy=false;pendingOffer=info
-                    if(!foreground||!activity.canShowUpdatePrompt())return@ui
-                    if(info!=null&&(manual||info.code!=offeredCode)){pendingOffer=null;show(info)}
-                    else if(info==null&&manual)toast("MiCamGo2RTC is up to date.")
+                    busy = false
+                    offers.discovered(info)
+                    if (!foreground || !activity.canShowUpdatePrompt()) return@ui
+                    if (!offerPending(manual) && info == null && manual)
+                        toast("MiCamGo2RTC is up to date.")
                 }
             }catch(e:Exception){
                 val message=when(e){is UpdateHttpException->if(e.status==403||e.status==429)"GitHub update rate limit reached. Try again later." else "GitHub update server returned HTTP ${e.status}.";is java.net.SocketTimeoutException->"Update check timed out. Local viewing is unaffected.";is IllegalArgumentException,is org.json.JSONException->"Update metadata did not pass validation.";else->"Could not reach the update channel. Check phone internet."}
@@ -138,9 +155,15 @@ internal class AppUpdater(private val activity: MainActivity) {
         }
     }
 
+    private fun offerPending(manual: Boolean): Boolean {
+        val blocked = closed || !foreground || !activity.canShowUpdatePrompt() ||
+            dialog?.isShowing == true
+        val info = offers.candidate(manual, blocked) ?: return false
+        show(info)
+        return true
+    }
+
     private fun show(info: UpdatePolicy.Info) {
-        if(dialog?.isShowing==true)return
-        offeredCode=info.code
         val size = String.format(java.util.Locale.ROOT, "%.1f MB", info.size / (1024.0 * 1024.0))
         val notice = if (metered()) "\n\nYou are on a metered connection." else ""
         val message = "MiCamGo2RTC ${info.version} · $size\nTesting channel$notice\n\nWhat's new\n${info.notes}\n\nYour saved cameras and login are retained by a normal signed update."
@@ -155,6 +178,7 @@ internal class AppUpdater(private val activity: MainActivity) {
                 catch (_: Exception) { toast("No browser available.") }
             }.create()
         dialog?.show()
+        offers.presented(info)
         dialog?.window?.apply {
             setGravity(Gravity.BOTTOM)
             setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
