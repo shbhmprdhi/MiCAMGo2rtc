@@ -1,4 +1,3 @@
-• Light iOS-inspired interface across Home, Recordings and Me: white cards, blue accents, matching icon navigation and light system bars.
-• Compact grouped Me settings; developer tests collapsed; update check remains visible.
-• Tap an hour to open its focused recording controls and preview, with All hours to return. Existing local playback and safeguards unchanged.
-• Place existing synchronized local playback in the visible Local section and use Android's standard playback controls for saved clips.
+• SD recording playback: play exact existing phone copy or refresh once and retrieve the selected original, then open playback in the same hour view.
+• Independent camera previews on explicit SD refresh: up to three distinct historical JPEGs per catalogue, serial, stop on failure, no video downloads for previews.
+• Retain local fallback and five distinct original-download allowance. No new libraries or background camera work.

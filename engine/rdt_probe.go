@@ -557,6 +557,7 @@ type homeCamRDTLabSelection struct {
 }
 const homeCamCatalogueLimit=20000
 const homeCamCatalogueAttempts=5
+const homeCamThumbnailAttempts=3
 const homeCamCatalogueLifetime=15*time.Minute
 // Catalogue metadata and capabilities are PRIVATE, never report fields.
 type HomeCamRDTCatalogueEntry struct {
@@ -570,7 +571,8 @@ type homeCamRDTCatalogue struct {
     source [32]byte
     clips map[string]HomeCamRDTClip
     remaining int
-    eventProbed, thumbnailProbed bool
+    eventProbed bool
+    thumbnailProbed map[string]bool
 }
 type HomeCamRDTLabReport struct {
     Schema int
@@ -696,11 +698,11 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
     if eventProbe||thumbnailProbe{
         snapshot,exists:=l.catalogues[camera]
         selected,found:=snapshot.clips[token]
-        if !exists||!found||(eventProbe&&snapshot.eventProbed)||(thumbnailProbe&&snapshot.thumbnailProbed)||!l.now().Before(snapshot.expires){report.Outcome="invalid-selection";return}
+        if !exists||!found||(eventProbe&&snapshot.eventProbed)||(thumbnailProbe&&(len(snapshot.thumbnailProbed)>=homeCamThumbnailAttempts||snapshot.thumbnailProbed[token]))||!l.now().Before(snapshot.expires){report.Outcome="invalid-selection";return}
         clip=selected
         expectedSource=snapshot.source
         if clip.Duration==0||int64(clip.Start)+int64(clip.Duration)>l.now().Add(-5*time.Minute).Unix(){report.Outcome="invalid-selection";return}
-        if thumbnailProbe{snapshot.thumbnailProbed=true}else{snapshot.eventProbed=true}
+        if thumbnailProbe{if snapshot.thumbnailProbed==nil{snapshot.thumbnailProbed=make(map[string]bool)};snapshot.thumbnailProbed[token]=true}else{snapshot.eventProbed=true}
         l.catalogues[camera]=snapshot
     }else if download{
         saved:=l.selection

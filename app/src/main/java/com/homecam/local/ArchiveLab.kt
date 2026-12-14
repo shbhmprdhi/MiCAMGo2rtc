@@ -52,6 +52,7 @@ internal class ArchiveLab(
     companion object {
         private val cameraOperation = AtomicBoolean(false)
         private const val CATALOGUE_ATTEMPTS = 5
+        private const val THUMBNAIL_ATTEMPTS = 3
     }
     private data class Camera(val id: String, val name: String)
     private val cameras = mutableListOf<Camera>()
@@ -81,10 +82,15 @@ internal class ArchiveLab(
     private val dateKey = java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.ROOT)
     private val remaining = mutableMapOf<String,Int>()
     private val eventProbed = mutableSetOf<String>()
-    private val thumbnailProbed=mutableSetOf<String>()
+    private val thumbnailProbed=mutableMapOf<String,MutableSet<String>>()
+    private val previewQueue=java.util.ArrayDeque<Entry>()
+    private lateinit var sdPlay: Button
+    private lateinit var sdStopPlayback: Button
+    private lateinit var sdVideoHost: LinearLayout
+    private var sdPlaying=false
     private lateinit var thumbnailProbeButton: Button
     private lateinit var eventProbeButton: Button
-    // Session-only bounded thumbnails; never fetch camera images implicitly.
+    // Session-only bounded thumbnails; foreground explicit refresh can load at most three distinct previews.
     private val cameraThumbs=android.util.LruCache<String,android.graphics.Bitmap>(12)
     private val localThumbs=android.util.LruCache<String,android.graphics.Bitmap>(12)
     private val failedThumbs=linkedSetOf<String>()
@@ -169,7 +175,7 @@ internal class ArchiveLab(
         status=label("Loading registered cameras…")
         status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
         val sdStart=layout.childCount
-        index = button(if(timelineMode)"Refresh SD" else "1 · Retrieve index") { run(false) }
+        index = button(if(timelineMode)"Refresh SD" else "1 · Retrieve index") { run(false,loadPreviews=timelineMode) }
         if(timelineMode){
             dates=Spinner(ui);layout.addView(dates);dates.visibility=View.GONE
             dateStrip=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL}
@@ -182,6 +188,9 @@ internal class ArchiveLab(
             val hourStart=layout.childCount
             button("‹  All hours"){if(!busy&&!playing){hourDetailOpen=false;refreshClips()}}
             hourPreview=ImageView(ui).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setBackgroundColor(0xffe5e5ea.toInt());visibility=View.GONE;contentDescription="Selected recording preview"};layout.addView(hourPreview,LinearLayout.LayoutParams(-1,dp(180)))
+            sdVideoHost=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE};layout.addView(sdVideoHost)
+            sdPlay=button("Play recording"){playSelectedSD()}
+            sdStopPlayback=button("Close player"){stopPlayback()};sdStopPlayback.visibility=View.GONE
             previousClip=button("‹"){stepClip(-1)}
             minuteButton=button("Choose time"){chooseMinute()}
             nextClip=button("›"){stepClip(1)}
@@ -204,11 +213,11 @@ internal class ArchiveLab(
             while(layout.childCount>hourStart){val child=layout.getChildAt(hourStart);layout.removeView(child);hourDetail.addView(child)}
             layout.addView(hourDetail);hourDetail.visibility=View.GONE
         }
-        download = button(if(timelineMode)"Download selected original" else "2 · Download one completed clip") { run(true) }
+        download = button(if(timelineMode)"Save original" else "2 · Download one completed clip") { run(true) }
         stop = button(if(timelineMode)"Cancel" else "Cancel camera operation") { cancel() }
         if(timelineMode){
             compactRow(download,stop)
-            thumbnailProbeButton=button("Load thumbnail") { requestThumbnailTest() }
+            thumbnailProbeButton=button("Load preview") { requestThumbnailTest() }
             eventProbeButton=button("Test events · selected hour (RDT 11)") { requestEventTest() }
             for(v in listOf(download.parent as View,thumbnailProbeButton)){layout.removeView(v);hourDetail.addView(v)}
         }
@@ -463,7 +472,7 @@ internal class ArchiveLab(
         hourGrid.visibility=if(hourDetailOpen)View.GONE else View.VISIBLE
         hourDetail.visibility=if(hourDetailOpen&&chosen!=null)View.VISIBLE else View.GONE
         val detailBitmap=chosen?.let{cameraThumbs.get(thumbKey(id,it)) ?: localThumbs.get(thumbKey(id,it))}
-        hourPreview.setImageBitmap(detailBitmap);hourPreview.visibility=if(detailBitmap!=null)View.VISIBLE else View.GONE
+        hourPreview.setImageBitmap(detailBitmap);hourPreview.visibility=if(detailBitmap!=null&&!playing)View.VISIBLE else View.GONE
         minuteButton.text=chosen?.let{"Time  "+timeFormat.format(java.util.Date(it.start*1000))+"  ·  "+it.duration+"s"} ?: "Choose time"
         cacheStatus.text=when{
             engineBlocked->"Engine recovery required. Stop the engine, reopen app, then Refresh SD."
@@ -548,17 +557,48 @@ internal class ArchiveLab(
             }
         }
     }
+    private fun playSelectedSD(){
+        if(closed||busy||playing||!timelineMode)return
+        val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return
+        val entry=visibleEntries.firstOrNull{it.start==selectedStart} ?: return
+        val key=thumbKey(id,entry)
+        if(key.isEmpty())return
+        localFiles().firstOrNull{localRecordKey(it)==key}?.let{startPlayback(it,true);return}
+        if(engineBlocked){status.text="Engine recovery required before reading the camera.";return}
+        if((expiresAt[id] ?: 0)<=SystemClock.elapsedRealtime()||(remaining[id] ?: 0)<=0||selection.isNullOrEmpty()){
+            // One user-initiated catalogue refresh, then only the exact selected recording.
+            run(false,playKey=key)
+        }else run(true,playKey=key)
+    }
+    private fun queueGalleryPreviews(camera:Camera){
+        previewQueue.clear()
+        if(closed||busy||playing||engineBlocked||sdSection.visibility!=View.VISIBLE)return
+        val entries=catalogues[camera.id].orEmpty().filter{it.day==selectedDay&&it.token.isNotEmpty()}
+        val zone=java.time.ZoneId.systemDefault()
+        val attempted=thumbnailProbed[camera.id].orEmpty()
+        val limit=(THUMBNAIL_ATTEMPTS-attempted.size).coerceAtLeast(0)
+        val candidates=entries.groupBy{archiveHour(it.start,zone)}.toSortedMap(compareByDescending{it}).values
+            .mapNotNull{hour->if(hour.any{cameraThumbs.get(thumbKey(camera.id,it))!=null||localThumbs.get(thumbKey(camera.id,it))!=null})null
+                else hour.filter{it.token !in attempted}.maxByOrNull{it.start}}
+            .take(limit)
+        previewQueue.addAll(candidates)
+        nextGalleryPreview(camera)
+    }
+    private fun nextGalleryPreview(camera:Camera){
+        if(closed||busy||playing||engineBlocked||sdSection.visibility!=View.VISIBLE||cameras.getOrNull(cameraPicker.selectedItemPosition)?.id!=camera.id){previewQueue.clear();return}
+        val entry=previewQueue.pollFirst() ?: return
+        run(false,thumbnailProbe=true,previewEntry=entry)
+    }
     private fun requestThumbnailTest(){
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return
         val entry=visibleEntries.firstOrNull{it.start==selectedStart} ?: return
-        val cached=cameraThumbs.get(thumbKey(id,entry))
-        if(cached!=null){val camera=cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return;val copy=cached.copy(android.graphics.Bitmap.Config.ARGB_8888,false) ?: return;showThumbnailPreview(camera,entry,copy);return}
+        if(cameraThumbs.get(thumbKey(id,entry))!=null){status.text="Camera preview available.";return}
         if(engineBlocked){status.text="Engine recovery required. Copy report.";return}
-        if(id in thumbnailProbed){status.text="Thumbnail already tested. Copy report.";return}
-        if((expiresAt[id] ?: 0)<=SystemClock.elapsedRealtime()||selectionCamera!=id||selection.isNullOrEmpty()){status.text="Refresh SD and choose a completed clip first.";return}
-        AlertDialog.Builder(context).setTitle("Load recording thumbnail")
-            .setMessage("Read one image from the selected recording. No video download.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Load"){_,_->run(false,thumbnailProbe=true)}.show()
+        val attempted=thumbnailProbed[id].orEmpty()
+        if(attempted.size>=THUMBNAIL_ATTEMPTS||entry.token in attempted){status.text="Refresh SD to load another preview.";return}
+        if((expiresAt[id] ?: 0)<=SystemClock.elapsedRealtime()||entry.token.isEmpty()){status.text="Refresh SD to load previews.";return}
+        previewQueue.clear()
+        run(false,thumbnailProbe=true,previewEntry=entry)
     }
     private fun requestEventTest(){
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return
@@ -634,7 +674,23 @@ internal class ArchiveLab(
         }
         if(timelineMode&&::localTab.isInitialized){localTab.isEnabled=!busy&&!playing;sdTab.isEnabled=!busy&&!playing}
         download.isEnabled = !busy && !playing && !engineBlocked && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || ((remaining[camera.id] ?: 0)>0&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()))
-        if(timelineMode&&::thumbnailProbeButton.isInitialized){thumbnailProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedStart!=null;thumbnailProbeButton.text=when{camera!=null&&visibleEntries.firstOrNull{it.start==selectedStart}?.let{cameraThumbs.get(thumbKey(camera.id,it))!=null}==true->"View thumbnail";engineBlocked->"Thumbnail · engine recovery required";camera==null->"Test thumbnail";camera.id in thumbnailProbed->"Refresh SD for another thumbnail";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||selection.isNullOrEmpty()->"Thumbnail · refresh SD first";else->"Load thumbnail"}}
+        if(timelineMode&&::sdPlay.isInitialized){
+            val entry=visibleEntries.firstOrNull{it.start==selectedStart}
+            val key=if(camera!=null&&entry!=null)thumbKey(camera.id,entry) else ""
+            val saved=key.isNotEmpty()&&localFiles().any{localRecordKey(it)==key}
+            sdPlay.isEnabled=!busy&&!playing&&entry!=null&&(saved||!engineBlocked)
+            sdPlay.text=if(saved)"Play saved recording" else "Play recording"
+            sdPlay.visibility=if(sdPlaying)View.GONE else View.VISIBLE
+            sdStopPlayback.visibility=if(sdPlaying)View.VISIBLE else View.GONE
+        }
+        if(timelineMode&&::thumbnailProbeButton.isInitialized){
+            val entry=visibleEntries.firstOrNull{it.start==selectedStart}
+            val attempted=thumbnailProbed[camera?.id].orEmpty()
+            val cached=camera!=null&&entry!=null&&cameraThumbs.get(thumbKey(camera.id,entry))!=null
+            thumbnailProbeButton.isEnabled=!busy&&!playing&&camera!=null&&entry!=null&&!cached&&!engineBlocked&&entry.token.isNotEmpty()&&entry.token !in attempted&&attempted.size<THUMBNAIL_ATTEMPTS&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()
+            thumbnailProbeButton.text=if(cached)"Preview available" else "Load preview"
+            thumbnailProbeButton.visibility=if(cached||sdPlaying)View.GONE else View.VISIBLE
+        }
         if(timelineMode&&::eventProbeButton.isInitialized){eventProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedHour!=null;eventProbeButton.text=when{engineBlocked->"Events · engine recovery required";camera==null->"Test events";camera.id in eventProbed->"Events tested · copy report";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||eventToken(camera.id)==null->"Events · refresh SD first";else->"Test events · selected hour (RDT 11)"}}
         if(timelineMode&&::calendarButton.isInitialized)calendarButton.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty()
         if(timelineMode&&::zoomBar.isInitialized)for(i in 0 until zoomBar.childCount)zoomBar.getChildAt(i).isEnabled=!busy&&!playing
@@ -672,21 +728,21 @@ internal class ArchiveLab(
         history.put(event)
         prefs.edit().putString("history",history.toString()).apply()
     }
-    private fun run(file: Boolean,eventProbe: Boolean = false,thumbnailProbe: Boolean = false) {
+    private fun run(file: Boolean,eventProbe: Boolean = false,thumbnailProbe: Boolean = false,previewEntry:Entry?=null,playKey:String?=null,loadPreviews:Boolean=false) {
         if (closed || busy || playing || engineBlocked) return
         val camera = cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
-        val token = if(eventProbe) eventToken(camera.id) ?: return else if (file||thumbnailProbe) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
-        if(thumbnailProbe&&(!timelineMode||file||eventProbe||camera.id in thumbnailProbed||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()))return
+        val token = if(eventProbe) eventToken(camera.id) ?: return else if(thumbnailProbe&&previewEntry!=null)previewEntry.token.takeIf{it.isNotEmpty()&&catalogues[camera.id].orEmpty().contains(previewEntry)} ?: return else if (file||thumbnailProbe) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
+        if(thumbnailProbe&&(!timelineMode||file||eventProbe||thumbnailProbed[camera.id].orEmpty().size>=THUMBNAIL_ATTEMPTS||token in thumbnailProbed[camera.id].orEmpty()||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime())){previewQueue.clear();return}
         if(eventProbe&&(!timelineMode||file||camera.id in eventProbed||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()))return
         if(timelineMode&&file&&((expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||(remaining[camera.id] ?: 0)<=0)){status.text="Catalogue selection expired or exhausted. Refresh explicitly.";updateButtons();return}
         if (file && (dir.usableSpace < 64L*1024*1024 || (dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: Long.MAX_VALUE) > 112L*1024*1024)) {
             status.text = "Local storage budget reached. Export or explicitly delete a phone copy first."; return
         }
         if (!cameraOperation.compareAndSet(false,true)) { status.text = "Previous camera operation still closing."; return }
-        val entry=if(timelineMode&&(file||thumbnailProbe))visibleEntries.firstOrNull{it.token==token} else null
-        if(timelineMode&&(file||thumbnailProbe)&&entry==null){cameraOperation.set(false);return}
+        val entry=if(timelineMode&&(file||thumbnailProbe))catalogues[camera.id].orEmpty().firstOrNull{it.token==token} else null
+        if(timelineMode&&(file||thumbnailProbe)&&(entry==null||(file&&playKey!=null&&thumbKey(camera.id,entry)!=playKey))){cameraOperation.set(false);previewQueue.clear();status.text="Recording no longer available. Choose it again.";return}
         if(timelineMode&&file){catalogues[camera.id]=catalogues[camera.id].orEmpty().map{if(it.token==token)it.copy(token="") else it};remaining[camera.id]=maxOf(0,(remaining[camera.id] ?: 0)-1)}
-        if(thumbnailProbe)thumbnailProbed.add(camera.id) else if(eventProbe)eventProbed.add(camera.id) else selection = null
+        if(thumbnailProbe)thumbnailProbed.getOrPut(camera.id){mutableSetOf()}.add(token!!) else if(eventProbe)eventProbed.add(camera.id) else selection = null
         val part = if (file) File(dir,"sample-${UUID.randomUUID()}.part") else null
         val requestId = UUID.randomUUID().toString().replace("-","")
         val diagnosticId = UUID.randomUUID().toString()
@@ -694,7 +750,7 @@ internal class ArchiveLab(
         val active = LocalSocket()
         val flag = AtomicBoolean(false)
         synchronized(cancelLock) { socket = active; cancelled = flag }
-        busy = true; status.text = if(thumbnailProbe) "Testing one historical JPEG…" else if(eventProbe) "Testing one RDT 11 hour…" else if (file) "Downloading one completed clip…" else "Reading catalogue…"; updateButtons()
+        busy = true; status.text = if(thumbnailProbe) "Loading camera preview…" else if(eventProbe) "Testing one RDT 11 hour…" else if (file) "Downloading one completed clip…" else "Reading catalogue…"; updateButtons()
         val requestStarted = SystemClock.elapsedRealtime()
         worker.execute {
             val telemetry = LabTelemetry(context,control)
@@ -785,9 +841,9 @@ internal class ArchiveLab(
                     }
                     status.text = when {
                         outcome == "live-closure-unconfirmed" -> "Live connection closure uncertain. Force stop app or use engine Stop notification; reopen and refresh SD. Do not retry until restarted."
-                        thumbnailProbe -> if(outcome=="jpeg-observed")"Preview received. Check the recording time." else "Thumbnail unavailable · $outcome"
+                        thumbnailProbe -> if(outcome=="jpeg-observed")"Camera preview loaded." else "Preview unavailable · $outcome"
                         eventProbe -> "RDT 11: $outcome. Copy diagnostic report. No event labels enabled yet."
-                        outcome == "ok" && file -> if(timelineMode)"Original saved. ${remaining[camera.id] ?: 0} distinct attempts left in this catalogue." else "Original candidate saved. Play and seek before export."
+                        outcome == "ok" && file -> if(timelineMode)"Original saved." else "Original candidate saved. Play and seek before export."
                         outcome == "ok" && timelineMode -> "${entries?.size ?: 0} recordings available."
                         outcome == "ok" -> "Index read: ${report?.optInt("IndexCount")} entries, ${report?.optInt("CompletedCount")} completed. Selection expires in 5 minutes."
                         outcome == "busy" -> "Live or archive work still active. No camera request started; try explicitly after it stops."
@@ -795,9 +851,25 @@ internal class ArchiveLab(
                     }
                     if (saved != null) refreshFiles()
                     updateButtons()
-                    if(thumbnailProbe&&outcome=="jpeg-observed"&&!flag.get()&&entry!=null&&preview!=null){
-                        showThumbnailPreview(camera,entry,preview!!)
-                        preview=null
+                    if(thumbnailProbe){
+                        if(outcome=="jpeg-observed"&&!flag.get()&&entry!=null&&preview!=null&&report?.optString("LocalTeardown")=="local-closed"){
+                            cameraThumbs.put(thumbKey(camera.id,entry),preview!!)
+                            preview=null
+                            refreshClips()
+                            nextGalleryPreview(camera)
+                        }else previewQueue.clear()
+                    }else if(playKey!=null&&!flag.get()&&outcome=="ok"&&report?.optString("LocalTeardown")=="local-closed"){
+                        if(file){
+                            val exact=saved
+                            if(exact!=null&&localRecordKey(exact)==playKey)startPlayback(exact,true)
+                            else status.text="Recording could not be saved safely."
+                        }else{
+                            val chosen=visibleEntries.firstOrNull{it.start==selectedStart}
+                            if(chosen!=null&&thumbKey(camera.id,chosen)==playKey&&chosen.token.isNotEmpty())run(true,playKey=playKey)
+                            else status.text="Selected recording no longer available."
+                        }
+                    }else if(loadPreviews&&!file&&!eventProbe&&!flag.get()&&outcome=="ok"&&report?.optString("LocalTeardown")=="local-closed"){
+                        queueGalleryPreviews(camera)
                     }
                 }
                 preview?.recycle()
@@ -825,15 +897,23 @@ internal class ArchiveLab(
         try{d.show()}catch(_:Exception){view.setImageDrawable(null);if(!bitmap.isRecycled)bitmap.recycle();thumbnailDialog=null}
     }
     private fun cancel() {
+        previewQueue.clear()
         synchronized(cancelLock) {
             cancelled.set(true)
             try { socket?.close() } catch (_: Exception) {}
         }
         if (!closed && busy) status.text = "Cancelling…"
     }
-    private fun startPlayback() {
-        val f = selectedFile ?: return
-        if (busy || playing) return
+    private fun startPlayback(file:File?=selectedFile,fromSD:Boolean=false) {
+        val f = file?.takeIf{it.isFile} ?: return
+        if (busy || playing || closed) return
+        if(timelineMode){
+            val host=if(fromSD)sdVideoHost else localSection
+            (video.parent as? android.view.ViewGroup)?.removeView(video)
+            if(fromSD){host.addView(video,LinearLayout.LayoutParams(-1,dp(220)));host.visibility=View.VISIBLE;hourPreview.visibility=View.GONE}
+            else host.addView(video,host.indexOfChild(localPreview)+1,LinearLayout.LayoutParams(-1,dp(220)))
+            sdPlaying=fromSD
+        }
         playing = true
         playbackStart = SystemClock.elapsedRealtime()
         playbackId=try{JSONObject(localMeta.getString(f.name,"{}") ?: "{}").optString("operationId")}catch(_:Exception){""}
@@ -842,7 +922,7 @@ internal class ArchiveLab(
         if(::localPreview.isInitialized)localPreview.visibility=View.GONE
         video.setVideoPath(f.absolutePath)
         video.start()
-        status.text = "Playing local candidate. Check video, audio and seek."
+        status.text = if(timelineMode)"Playing recording" else "Playing local candidate. Check video, audio and seek."
         updateButtons()
         worker.execute {
             val data = JSONObject().put("event","media-metadata")
@@ -879,6 +959,7 @@ internal class ArchiveLab(
         if (!playing) return
         playing = false; seekStart = -1
         video.stopPlayback(); video.visibility = View.GONE
+        if(timelineMode&&sdPlaying){sdPlaying=false;sdVideoHost.visibility=View.GONE;if(!closed)refreshClips()}
         record(JSONObject().put("event","playback-stopped").put("elapsedMs",SystemClock.elapsedRealtime()-playbackStart))
         updateButtons();refreshLocalPreview()
     }

@@ -504,3 +504,15 @@ func TestHomeCamRDTThumbnailAdmission(t *testing.T){
     if l.EventProbe(ctx,"a",token).Report.Outcome!="disk-shape-observed"{t.Fatal("event allowance consumed")}
     if l.Download(ctx,"a",token).Report.Outcome!="ok"||f.fileCalls!=1{t.Fatal("download allowance consumed")}
 }
+
+func TestHomeCamRDTThumbnailBoundedBatch(t *testing.T){
+    l,f,resolves,_:=homeCamRDTLabFixture()
+    ctx:=context.Background()
+    f.clips=[]HomeCamRDTClip{{Start:1799999000,Duration:60},{Start:1799999100,Duration:60},{Start:1799999200,Duration:60},{Start:1799999300,Duration:60}}
+    cat:=l.Catalogue(ctx,"a")
+    if len(cat.Catalogue)!=4{t.Fatal("fixture",cat.Report)}
+    for i:=0;i<3;i++{if got:=l.ThumbnailProbe(ctx,"a",cat.Catalogue[i].Token);got.Report.Outcome!="jpeg-observed"{t.Fatal("distinct preview",got.Report)}}
+    before:=*resolves
+    if got:=l.ThumbnailProbe(ctx,"a",cat.Catalogue[3].Token);got.Report.Outcome!="invalid-selection"||*resolves!=before{t.Fatal("preview quota",got.Report)}
+    if got:=l.Download(ctx,"a",cat.Catalogue[3].Token);got.Report.Outcome!="ok"{t.Fatal("preview quota consumed download",got.Report)}
+}
