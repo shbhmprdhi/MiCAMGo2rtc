@@ -330,7 +330,7 @@ internal class ArchiveLab(
             val f = selectedFile ?: return@button
             AlertDialog.Builder(context).setMessage("Delete this phone copy only? Nothing on the camera is changed.")
                 .setNegativeButton("Keep",null).setPositiveButton("Delete") { _,_ ->
-                    if (!busy && !closed) { stopPlayback(); val key=localRecordKey(f); if (f.delete()) { if(key!=null){localThumbs.remove(key);failedThumbs.remove(key)};localMeta.edit().remove(f.name).apply(); refreshFiles() } }
+                    if (!busy && !closed && !CapsuleTransferGate.active.get()) { stopPlayback(); val key=localRecordKey(f); if (f.delete()) { if(key!=null){localThumbs.remove(key);failedThumbs.remove(key)};localMeta.edit().remove(f.name).apply(); refreshFiles() } }
                 }.show()
         }
         if(timelineMode){
@@ -343,7 +343,7 @@ internal class ArchiveLab(
         button("Time Capsule · Telegram backup") {
             browseGallery{
                 if(telegramLab==null&&!closed){
-                    val lab=TelegramCloudLab(context,cameras.map{it.id to it.name},if(timelineMode)::fetchCapsuleOriginal else null){
+                    val lab=TelegramCloudLab(context,cameras.map{it.id to it.name},if(timelineMode) ::fetchCapsuleOriginal else null){
                         telegramLab=null
                         if(!closed){if(busy)cancel();refreshFiles()}
                     }
@@ -971,7 +971,7 @@ internal class ArchiveLab(
         if(!busy)done(false,"Original download not admitted.")
     }
     private fun run(file: Boolean,eventProbe: Boolean = false,thumbnailProbe: Boolean = false,previewEntry:Entry?=null,playKey:String?=null,loadPreviews:Boolean=false,capsuleCamera:Camera?=null,capsuleEntry:Entry?=null,capsuleDone:((Boolean)->Unit)?=null) {
-        if (closed || busy || playing || engineBlocked) return
+        if (closed || busy || playing || engineBlocked || CapsuleTransferGate.active.get()) return
         val camera = capsuleCamera ?: cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
         val token = if(file&&capsuleEntry!=null) capsuleEntry.token.takeIf{it.isNotEmpty()&&catalogues[camera.id].orEmpty().contains(capsuleEntry)} ?: return else if(eventProbe) eventToken(camera.id) ?: return else if(thumbnailProbe&&previewEntry!=null)previewEntry.token.takeIf{it.isNotEmpty()&&catalogues[camera.id].orEmpty().contains(previewEntry)} ?: return else if (file||thumbnailProbe) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
         if(thumbnailProbe&&(!timelineMode||file||eventProbe||thumbnailProbed[camera.id].orEmpty().size>=THUMBNAIL_ATTEMPTS||(token!=null&&token in thumbnailProbed[camera.id].orEmpty())||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime())){previewQueue.clear();return}
@@ -1160,7 +1160,7 @@ internal class ArchiveLab(
     }
     private fun startPlayback(file:File?=selectedFile,fromSD:Boolean=false) {
         val f = file?.takeIf{it.isFile} ?: return
-        if (busy || playing || closed) return
+        if (busy || playing || closed || CapsuleTransferGate.active.get()) return
         initialSeekMs=0L
         if(fromSD){
             val m=metadata(f)
