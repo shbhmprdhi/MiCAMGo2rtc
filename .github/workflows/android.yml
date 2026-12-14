@@ -6,6 +6,11 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+    inputs:
+      full_checks:
+        description: Run full debug/instrumentation regression as well as signed verification
+        type: boolean
+        default: false
 concurrency:
   group: micamgo2rtc-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -14,6 +19,8 @@ permissions:
   actions: read
 jobs:
   apk:
+    # Drafts are work in progress; ready-for-review triggers the first complete PR run.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env:
@@ -35,6 +42,26 @@ jobs:
           done
           echo "HOMECAM_VERSION=$(sed -n 's/^homecamVersionName=//p' gradle.properties)" >> "$GITHUB_ENV"
           echo "GO2RTC_VERSION=$(sed -n 's/^go2rtcVersion=//p' gradle.properties)" >> "$GITHUB_ENV"
+      - name: Select alpha verification profile
+        id: profile
+        env:
+          TRUSTED_MAIN: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
+          REQUEST_FULL: ${{ inputs.full_checks == true }}
+          VERSION_CODE: ${{ steps.versions.outputs.homecamVersionCode }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          full=true
+          if [[ "$TRUSTED_MAIN" == true && "$REQUEST_FULL" != true && "$VERSION_CODE" =~ ^[1-9][0-9]{0,8}$ ]] && (( VERSION_CODE > 1 )); then
+            previous="homecam-build-$((VERSION_CODE-1))"
+            if git fetch --no-tags --depth=1 origin "refs/tags/$previous"; then
+              # Missing baseline, unknown paths, or inspection failures stay full.
+              profile=$(python3 scripts/alpha-release-profile.py FETCH_HEAD "$GITHUB_SHA") || profile=full
+              if [[ "$profile" == fast ]]; then full=false; fi
+            fi
+          fi
+          echo "full=$full" >> "$GITHUB_OUTPUT"
+          echo "### Alpha verification: full debug regression = $full" >> "$GITHUB_STEP_SUMMARY"
       - name: Fetch pinned go2rtc source
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -101,6 +128,7 @@ jobs:
           python3 scripts/check-streaming-scope.py
           python3 scripts/promote-release.py --self-test
           python3 scripts/release-candidate.py --self-test
+          python3 scripts/alpha-release-profile.py --self-test
       - name: Test legacy configuration migration and stream persistence
         shell: bash
         run: |
@@ -167,6 +195,7 @@ jobs:
         env:
           TRUSTED_UPDATE: ${{ github.repository == 'shbhmprdhi/MiCAMGo2rtc' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' }}
           SAME_REPO_PR: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+          FULL_CHECKS: ${{ steps.profile.outputs.full }}
         shell: bash
         run: |
           set -euo pipefail
@@ -174,7 +203,9 @@ jobs:
           if [ "$TRUSTED_UPDATE" = true ]; then
             # Retry transient Maven/Google repository failures without bypassing lint.
             for attempt in 1 2 3 4; do
-              if ./gradlew --no-daemon :app:assembleDebug :app:assembleRelease; then
+              tasks=(:app:assembleRelease)
+              if [[ "$FULL_CHECKS" == true ]]; then tasks=(:app:assembleDebug :app:assembleRelease); fi
+              if ./gradlew --no-daemon "${tasks[@]}"; then
                 break
               fi
               if [ "$attempt" -eq 4 ]; then exit 1; fi
@@ -190,9 +221,11 @@ jobs:
               ./gradlew --no-daemon :app:assembleDebug
             fi
           fi
-          APK=MiCamGo2RTC-v${HOMECAM_VERSION}-debug.apk
-          cp app/build/outputs/apk/debug/app-debug.apk "$APK"
-          echo "APK=$APK" >> "$GITHUB_ENV"
+          if [[ "$FULL_CHECKS" == true ]]; then
+            APK=MiCamGo2RTC-v${HOMECAM_VERSION}-debug.apk
+            cp app/build/outputs/apk/debug/app-debug.apk "$APK"
+            echo "APK=$APK" >> "$GITHUB_ENV"
+          fi
           echo "TRUSTED_UPDATE=$TRUSTED_UPDATE" >> "$GITHUB_ENV"
       - name: Audit shipped dependencies (report only)
         if: env.TRUSTED_UPDATE == 'true' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
@@ -238,6 +271,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
       - name: Verify APK and signature
+        if: steps.profile.outputs.full == 'true'
         run: |
           set -euo pipefail
           unzip -l "$APK" | grep 'lib/arm64-v8a/libgo2rtc.so'
@@ -250,11 +284,13 @@ jobs:
           done
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$APK" | tee SIGNING-CERTIFICATE.txt
       - name: Enable KVM
+        if: steps.profile.outputs.full == 'true'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Install and launch APK on Android emulator
+        if: steps.profile.outputs.full == 'true'
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
         with:
           api-level: 35

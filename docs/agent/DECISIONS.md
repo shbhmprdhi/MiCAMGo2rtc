@@ -24,3 +24,6 @@ Historical anchors: [Alpha13 core baseline](https://github.com/shbhmprdhi/MiCAMG
 
 ## Phase 2 integration decision
 The maintainer-authorized Time Capsule exception permits a reviewed signed Archive Lab milestone on main only after exact-head candidate CI. Keep the exact Phase 2 source scope, private IPC, live priority, and the original signing identity. Calendar/timeline/automatic archive and Telegram require physical validation and later scope changes. Integrate signing isolation from PR #62 as a separate trusted-main sign and verification chain; PR CI remains unsigned.
+
+## D11 — Fast alpha feedback loop (14 December 2026 IST)
+Owner explicitly prefers one prompt, one scoped implementation, one signed update, physical testing. Remove redundant draft CI and duplicate debug emulator from routine trusted-main release only; preserve full reviewed PR path for security/IPC/lifecycle/gate/dependency/migration/build changes, and full manual dispatch option. Scope classifier compares previous signed release tag and exact changed paths plus version-only properties. No changes to signing isolation or signed upgrade checks. First reviewed tooling bootstrap must pass full CI before adoption. Faster turnaround is a target until measured.
