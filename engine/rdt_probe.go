@@ -11,6 +11,7 @@ import(
     "encoding/hex"
     "encoding/binary"
     "errors"
+    "image/jpeg"
     "net"
     "net/url"
     "sort"
@@ -912,4 +913,19 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
          switch typ{case 0:shape.Raw0++;case 1:shape.Raw1++;default:shape.UnknownType++}
          if !bytes.Equal(body[i+4:i+8],make([]byte,4))||!bytes.Equal(body[i+12:i+32],make([]byte,20)){shape.ReservedNonzero++}
      }
+ }
+
+ // Offline thumbnail payload validation for the exact observed 029b06
+ // 640x360 JPEG format. No RDT5 request/response contract is assumed.
+ // This helper takes an already delimited candidate, never a wire frame.
+ const homeCamThumbnailLimit=256<<10
+ type HomeCamRDTThumbnailShape struct{Bytes,Width,Height int}
+ func inspectHomeCamRDTThumbnail(body []byte)(HomeCamRDTThumbnailShape,error){
+     var shape HomeCamRDTThumbnailShape
+     if len(body)<4||len(body)>homeCamThumbnailLimit||body[0]!=0xff||body[1]!=0xd8||body[len(body)-2]!=0xff||body[len(body)-1]!=0xd9{return shape,errors.New("thumbnail boundary or size")}
+     config,err:=jpeg.DecodeConfig(bytes.NewReader(body))
+     if err!=nil||config.Width!=640||config.Height!=360{return shape,errors.New("thumbnail dimensions or header")}
+     decoded,err:=jpeg.Decode(bytes.NewReader(body))
+     if err!=nil||decoded.Bounds().Dx()!=640||decoded.Bounds().Dy()!=360{return shape,errors.New("thumbnail decode")}
+     return HomeCamRDTThumbnailShape{Bytes:len(body),Width:config.Width,Height:config.Height},nil
  }

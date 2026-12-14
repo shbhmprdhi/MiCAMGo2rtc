@@ -1,3 +1,3 @@
-• RDT11: recognize the exact four-byte response surplus seen on physical 029b06 tests, check zero prefix and bounded candidate layout counts. No raw bytes or event classifications published.
-• Archive admission reports the first categorized live dial/close/hook uncertainty for the current engine; no safety gate bypass or automatic retry.
-• Existing hour-first Recordings gallery and NAS preflight retained.
+• Retire NAS Lab entirely: remove runtime UI, bridge, local port check and related tests after physical Android preflight; preserve historical documentation only.
+• Prepare offline bounded JPEG validation for the observed 640×360 SD thumbnail format; synthetic regression tests, no RDT5 request until historical selector is established.
+• Preserve RDT11 diagnostics, existing gallery and archive safeguards. No automatic uploads or camera workloads.

@@ -9,19 +9,6 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class HardeningPolicyTest {
-    @Test fun nasPreflightOnlyReportsFixedLocalPortsAndCategories(){
-        val calls=mutableListOf<Pair<String,Int>>()
-        val report=NasPortPreflight.report(36,"test"){kind,port->calls.add(kind to port);"permission-denied"}
-        assertEquals(listOf("tcp" to 139,"tcp" to 445,"tcp" to 4450,"udp" to 137,"udp" to 138),calls)
-        val rows=report.getJSONArray("ports")
-        assertEquals(5,rows.length())
-        for(i in 0 until rows.length())assertEquals("permission-denied",rows.getJSONObject(i).getString("outcome"))
-        assertFalse(report.getBoolean("lanListener"))
-        assertFalse(report.getBoolean("cameraTraffic"))
-        assertEquals("available",NasPortPreflight.bind("tcp",0))
-        assertEquals("available",NasPortPreflight.bind("udp",0))
-    }
-
     @Test fun notificationPermissionDeclared() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         @Suppress("DEPRECATION")

@@ -1,5 +1,5 @@
 package miss
-import("encoding/json";"strings";"errors";"crypto/sha256";"encoding/hex";"encoding/binary";"testing";"time";"io";"context";"bytes";"os")
+import("encoding/json";"strings";"errors";"crypto/sha256";"encoding/hex";"encoding/binary";"testing";"time";"io";"context";"bytes";"os";"image";"image/jpeg")
 func TestHomeCamRDTIndex(t *testing.T){
     now:=time.Unix(1800000000,0)
     b:=make([]byte,4)
@@ -455,4 +455,18 @@ func TestHomeCamRDTGateBlockReason(t *testing.T){
     var g HomeCamArchiveGate
     g.BlockArchiveAt("private arbitrary value")
     if g.ArchiveBlockReason()!="unknown"{t.Fatal("unsafe reason")}
+}
+
+func TestHomeCamRDTThumbnailOffline(t *testing.T){
+    var out bytes.Buffer
+    if e:=jpeg.Encode(&out,image.NewRGBA(image.Rect(0,0,640,360)),nil);e!=nil{t.Fatal(e)}
+    b:=out.Bytes()
+    shape,e:=inspectHomeCamRDTThumbnail(b)
+    if e!=nil||shape.Bytes!=len(b)||shape.Width!=640||shape.Height!=360{t.Fatal(shape,e)}
+    for _,bad:=range [][]byte{nil,b[:len(b)-1],append([]byte{0},b...),append(append([]byte(nil),b...),0),make([]byte,homeCamThumbnailLimit+1),{0xff,0xd8,0xff,0xd9}}{
+        if _,e=inspectHomeCamRDTThumbnail(bad);e==nil{t.Fatal("invalid candidate accepted")}
+    }
+    out.Reset()
+    if e=jpeg.Encode(&out,image.NewRGBA(image.Rect(0,0,320,180)),nil);e!=nil{t.Fatal(e)}
+    if _,e=inspectHomeCamRDTThumbnail(out.Bytes());e==nil{t.Fatal("unexpected dimensions accepted")}
 }

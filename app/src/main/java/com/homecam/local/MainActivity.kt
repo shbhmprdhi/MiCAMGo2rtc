@@ -83,7 +83,6 @@ class MainActivity : ComponentActivity() {
     }
     private var nativeBenchmark: NativeVideoTest? = null
     private var archiveLab: ArchiveLab? = null
-    private var nasLabDialog: AlertDialog? = null
     private val playbackHints by lazy { PlaybackHints(this) }
     private var priorOrientation: Int? = null
     private var priorSystemUi: Int = 0
@@ -96,7 +95,6 @@ class MainActivity : ComponentActivity() {
         applySystemColors()
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                nasLabDialog?.let { it.dismiss(); return }
                 archiveLab?.let { it.close(); return }
                 nativeBenchmark?.let { it.close(); return }
                 if (full != null) { hideFull(); return }
@@ -139,7 +137,6 @@ class MainActivity : ComponentActivity() {
         updater.paused()
         bridge?.paused()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
-        nasLabDialog?.dismiss()
         archiveLab?.close()
         nativeBenchmark?.close()
         super.onPause()
@@ -203,7 +200,6 @@ class MainActivity : ComponentActivity() {
     private fun releaseWeb() {
         cancelUpdateSchedule()
         if (web != null) finishStartup()
-        nasLabDialog?.dismiss()
         archiveLab?.close()
         nativeBenchmark?.close()
         setPlaybackFullscreen(false)
@@ -343,8 +339,8 @@ class MainActivity : ComponentActivity() {
         val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::manageEngineNotification, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
             playbackHints::snapshot, { resumed }, { count -> onDashboardReady(player, count) },
             { onFirstCameraFrame(player) }, { ready, total -> onStartupFrames(player, ready, total) },
-            { nativeBenchmark?.cancelAutomated() }, { showNasLab(player) }, { timelineMode ->
-                if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || nasLabDialog != null || priorOrientation != null) false
+            { nativeBenchmark?.cancelAutomated() }, { timelineMode ->
+                if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || priorOrientation != null) false
                 else {
                     archiveLab = ArchiveLab(this,control,timelineMode,if(timelineMode)frame else null,{ destination ->
                         if(web===player&&resumed){
@@ -360,7 +356,7 @@ class MainActivity : ComponentActivity() {
                     } catch (_: Exception) { archiveLab?.close(); false }
                 }
             }) { source, camera, automated, sampleMs, done ->
-            if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || nasLabDialog != null || !NativeVideoTest.validSource(source) ||
+            if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || !NativeVideoTest.validSource(source) ||
                 (automated && priorOrientation != null) || (!automated && priorOrientation == null)) false
             else {
                 nativeBenchmark = NativeVideoTest(this, socket, base, source, camera, control, frame, automated, sampleMs) { result ->
@@ -550,7 +546,7 @@ class MainActivity : ComponentActivity() {
         scheduleUpdate(view)
     }
 
-    internal fun canShowUpdatePrompt():Boolean = !closed&&resumed&&nasLabDialog==null&&archiveLab==null&&nativeBenchmark==null&&priorOrientation==null&&full==null
+    internal fun canShowUpdatePrompt():Boolean = !closed&&resumed&&archiveLab==null&&nativeBenchmark==null&&priorOrientation==null&&full==null
 
     private fun cancelUpdateSchedule(){
         updateCheckTask?.let{window.decorView.removeCallbacks(it)};updateCheckTask=null
@@ -701,45 +697,6 @@ class MainActivity : ComponentActivity() {
         setPlaybackFullscreen(false)
         fullCallback?.onCustomViewHidden()
         fullCallback = null
-    }
-
-    // An explicit, foreground-only local capability check. No LAN listener,
-    // SMB implementation, camera requests, or changes to NAS configuration.
-    private fun showNasLab(player: WebView): Boolean {
-        if(closed||!resumed||web!==player||full!=null||nativeBenchmark!=null||archiveLab!=null||nasLabDialog!=null||priorOrientation!=null)return false
-        val prefs=getSharedPreferences("nas-lab",MODE_PRIVATE)
-        val output=TextView(this).apply{
-            setPadding(24,16,24,16)
-            setTextIsSelectable(true)
-            text=prefs.getString("report",null) ?: "No test yet. Tests loopback port binding only; no camera traffic or SMB share."
-        }
-        val dialog=AlertDialog.Builder(this).setTitle("NAS Lab · Android port preflight")
-            .setView(ScrollView(this).apply{addView(output)})
-            .setPositiveButton("Test ports",null).setNeutralButton("Copy report",null).setNegativeButton("Close",null).create()
-        nasLabDialog=dialog
-        dialog.setOnDismissListener{if(nasLabDialog===dialog)nasLabDialog=null}
-        dialog.show()
-        val run=dialog.getButton(AlertDialog.BUTTON_POSITIVE)
-        val copy=dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
-        copy.isEnabled=prefs.contains("report")
-        copy.setOnClickListener{
-            prefs.getString("report",null)?.let{report->
-                getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("NAS preflight report",report))
-            }
-        }
-        run.setOnClickListener{
-            run.isEnabled=false;copy.isEnabled=false;output.text="Checking local port binding…"
-            Thread({
-                val report=NasPortPreflight.report(Build.VERSION.SDK_INT,BuildConfig.VERSION_NAME).toString(2)
-                runOnUiThread{
-                    if(nasLabDialog===dialog&&resumed){
-                        prefs.edit().putString("report",report).apply()
-                        output.text=report;run.isEnabled=true;copy.isEnabled=true
-                    }
-                }
-            },"nas-preflight").start()
-        }
-        return true
     }
 
     override fun onDestroy() {

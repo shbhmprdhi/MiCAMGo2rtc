@@ -1258,7 +1258,6 @@ window.homecamArchiveNavigate=destination=>{if(destination==='settings')openSetu
 $('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};
-$('nasLab').onclick=()=>{if(cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='settings')return;nativeCall('nas-lab').catch(()=>{});};
 $('archiveLab').onclick=async()=>{if(cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='settings')return;await releaseWarm();nativeCall('archive-lab').catch(()=>{});};
 $('diagnostics').onclick=async()=>{await publishCameraOrder(true);nativeCall('diagnostics').catch(()=>{});};
 $('benchmark').onclick=runBenchmark;$('benchmarkStop').onclick=()=>cancelBenchmark('user');

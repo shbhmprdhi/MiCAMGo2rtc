@@ -1,4 +1,6 @@
-# NAS Lab — rootless Android feasibility (14 December 2026 IST)
+# Retired NAS Lab — rootless Android feasibility (14 December 2026 IST)
+
+**Retired at maintainer request.** Alpha60 physical Android API36 preflight: TCP 139/445 and UDP 137/138 permission denied; TCP 4450 loopback available. No camera traffic or LAN listener. Do not pursue NAS, SMB relays, root, or camera-push archiving. Runtime UI and port probe removed in Alpha62 candidate. Prior research below is historical only.
 
 Maintainer requests a separate research experiment, not replacement of selective RDT retrieval. Xiaomi [model-family FAQ](https://www.mi.com/in/product/xiaomi-360-home-security-camera-2k/faq/) and [NAS setup](https://www.mi.com/global/support/article/KA-10233/) describe camera-pushed video to SMB storage on same LAN with an SD card. No evidence that it pushes JPEG, event indexes or arbitrary files, accepts custom port, or which SMB dialect the exact firmware uses. Push is camera-controlled; receiver limits cannot guarantee camera workload or retry behavior.
 
@@ -6,4 +8,4 @@ Rootless Android SMB2/3 servers such as [anSMBserver](https://github.com/mycccc/
 
 Alpha59 candidate: Me > Performance & diagnostics > NAS Lab (experimental) > Test ports > Copy report. Explicit bounded loopback binds only, TCP 139/445/4450 and UDP 137/138, close each immediately; no accept/read, network peer, camera operation or file transfer. A loopback success is not proof of LAN reachability or SMB interoperability. An unavailable standard port is a rootless direct-receiver blocker unless camera allows custom port or user supplies a LAN-only relay. Report records Android API, version and fixed outcomes only; no IPs or secrets. No listener survives the test; closing the app does not configure NAS.
 
-Next gate: after reviewing report, verify camera custom-port UI/discovery and SMB dialect against an isolated user-controlled NAS with no public exposure, explicit credentials, short observation, one camera, disk/time caps, no camera-side changes by this app. Do not enable SMB1 globally or continuously accept files. Receiver rejection may trigger camera retries; disable NAS in official camera settings before ending an actual push experiment. Physical heat/continuity/recovery evidence required before expanding. Keep selective RDT5/11 as primary gallery path; NAS optional, not assumed to provide JPEG or metadata.
+No further NAS experiments authorized. Selective RDT retrieval is the primary path.
