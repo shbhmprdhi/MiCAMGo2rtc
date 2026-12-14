@@ -273,8 +273,11 @@ internal class ArchiveLab(
                     video.post{if(playing&&!closed&&playbackStart==attempt){stopPlayback();status.text="Selected time is outside the playable file."}}
                 }else{
                     seekStart=SystemClock.elapsedRealtime()
-                    try{player.seekTo(initialSeekMs,MediaPlayer.SEEK_CLOSEST)}catch(_:Exception){
-                        val attempt=playbackStart
+                    val attempt=playbackStart
+                    try{
+                        player.seekTo(initialSeekMs,MediaPlayer.SEEK_CLOSEST)
+                        video.postDelayed({if(playing&&!closed&&playbackStart==attempt&&initialSeekMs>0){stopPlayback();status.text="Seek timed out; recording retained."}},10000)
+                    }catch(_:Exception){
                         video.post{if(playing&&!closed&&playbackStart==attempt){stopPlayback();status.text="Could not seek to selected time; recording retained."}}
                     }
                 }
@@ -937,13 +940,6 @@ internal class ArchiveLab(
     private fun startPlayback(file:File?=selectedFile,fromSD:Boolean=false) {
         val f = file?.takeIf{it.isFile} ?: return
         if (busy || playing || closed) return
-        if(timelineMode){
-            val host=if(fromSD)sdVideoHost else localSection
-            (video.parent as? android.view.ViewGroup)?.removeView(video)
-            if(fromSD){host.addView(video,LinearLayout.LayoutParams(-1,dp(220)));host.visibility=View.VISIBLE;hourPreview.visibility=View.GONE}
-            else host.addView(video,host.indexOfChild(localPreview)+1,LinearLayout.LayoutParams(-1,dp(220)))
-            sdPlaying=fromSD
-        }
         initialSeekMs=0L
         if(fromSD){
             val m=metadata(f)
@@ -952,6 +948,13 @@ internal class ArchiveLab(
                     status.text="Selected time is outside this recording.";return
                 }
             }
+        }
+        if(timelineMode){
+            val host=if(fromSD)sdVideoHost else localSection
+            (video.parent as? android.view.ViewGroup)?.removeView(video)
+            if(fromSD){host.addView(video,LinearLayout.LayoutParams(-1,dp(220)));host.visibility=View.VISIBLE;hourPreview.visibility=View.GONE}
+            else host.addView(video,host.indexOfChild(localPreview)+1,LinearLayout.LayoutParams(-1,dp(220)))
+            sdPlaying=fromSD
         }
         playing = true
         playbackStart = SystemClock.elapsedRealtime()
