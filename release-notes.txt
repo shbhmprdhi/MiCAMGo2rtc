@@ -1,3 +1,3 @@
-• Hour playback starts at the earliest available clip and honors selected timestamps. Consecutive originals play in order; foreground SD continuation uses only the existing fresh five-attempt catalogue allowance, pauses on gaps, expiry, failure or storage limits, and never auto-refreshes.
-• Keep camera JPEG previews in a bounded private cache across visits; refresh SD retrieves up to three missing hour previews without downloading videos for previews.
-• Show clip progress and keep the selected-hour player visible. Existing live engine, credentials and signing unchanged.
+• Xiaomi Home-style recording gallery: select camera/date, open an hour folder, browse every completed clip in chronological order, tap one recording to play, return to the same folder when it ends. No automatic next-clip playback or synchronized playback UI.
+• Cache independent camera JPEG previews privately across visits; refresh in the hour view prioritizes individual clip thumbnails within the existing three-preview allowance. No video downloads solely for thumbnails.
+• Preserve exact clip identity, original downloads, existing live engine, credentials and signing. Event filters remain deferred until camera metadata is verified.
