@@ -314,7 +314,10 @@ internal class TelegramCloudLab(
     }
     fun cameraResult(file:Boolean,outcome:String,report:JSONObject?,bytes:Long,elapsed:Long){
         val bps=report?.optLong("BytesPerSecond",-1)?:-1
-        val result=if(file&&outcome=="ok")"RDT saved "+formatBytes(bytes)+(if(bps>0)" · camera avg "+formatBytes(bps)+"/s" else "")+" · total "+elapsed+"ms"
+        val timing=report?.optJSONObject("Stats")?.optJSONObject("Timing")
+        val handshake=timing?.optLong("HandshakeMS",-1)?:-1
+        val fileMs=timing?.optLong("FileMS",-1)?:-1
+        val result=if(file&&outcome=="ok")"RDT saved "+formatBytes(bytes)+(if(bps>0)" · camera avg "+formatBytes(bps)+"/s" else "")+(if(fileMs>=0)" · file "+fileMs+"ms" else "")+(if(handshake>=0)" · handshake "+handshake+"ms" else "")+" · total "+elapsed+"ms"
             else if(!file&&outcome=="ok")"Catalogue · "+(report?.optInt("CompletedCount")?:0)+" completed"
             else "Camera stopped · "+outcome
         finishStage(result)
@@ -342,7 +345,9 @@ internal class TelegramCloudLab(
     private fun fetchPilot(excluded:Set<String>){
         val camera=pilotCamera?:return
         val fetch=fetchOriginal?:return
-        if(closed||!capsuleHasInternet(context)||pilotCount>=(if(singleFresh)1 else 5)){pilotCamera=null;freshKey=null;status.text=if(singleFresh)"Fresh camera test finished." else "WLAN pilot stopped or batch finished.";refresh();return}
+        if(closed)return
+        if(!capsuleHasInternet(context)){pilotCamera=null;freshKey=null;status.text="Internet lost; backup stopped.";refresh();return}
+        if(pilotCount>=(if(singleFresh)1 else 5)){pilotCamera=null;freshKey=null;status.text=if(singleFresh)"Fresh camera test finished." else "WLAN pilot batch finished.";refresh();return}
         busy=true;status.text="Reading next original from camera…";refresh()
         fetch(camera,0L,excluded,pilotCount==0){ok,message,key->
             if(!closed){
@@ -465,6 +470,7 @@ internal class TelegramCloudLab(
                             ledger.approve(destination)
                         }
                         if(!ledger.approved(destination)){
+                            workerStage("Native playback approval");workerFinish("Waiting for your confirmation; original retained")
                             continuePilot=false
                             result="Verified test in "+names[original.camera]+". Open the video in Telegram, then return and confirm native playback. Phone copy retained until confirmation."
                             break
