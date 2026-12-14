@@ -50,6 +50,34 @@ class ArchiveFrameTest {
         assertNull(archiveOverlap(1000,1000,2000,1000))
         assertNull(archiveOverlap(Long.MAX_VALUE-10,20,0,2000))
     }
+    @Test fun chronologicalContinuationStopsAtGapsAndOverflow(){
+        assertTrue(archiveClipsTouch(100,60,160))
+        assertTrue(archiveClipsTouch(100,60,159))
+        assertFalse(archiveClipsTouch(100,60,161))
+        assertFalse(archiveClipsTouch(100,60,100))
+        assertFalse(archiveClipsTouch(100,0,101))
+        assertFalse(archiveClipsTouch(Long.MAX_VALUE-1,2,Long.MAX_VALUE))
+    }
+    @Test fun privatePreviewRoundTripAndExactIdentity(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val dir=File(context.cacheDir,"preview-test-"+java.util.UUID.randomUUID())
+        val key=archiveThumbnailKey("a".repeat(32),1799999000L,60L,3L)
+        val bitmap=android.graphics.Bitmap.createBitmap(640,360,android.graphics.Bitmap.Config.ARGB_8888)
+        try{
+            bitmap.eraseColor(android.graphics.Color.BLUE)
+            writeArchivePreview(dir,key,bitmap)
+            val restored=readArchivePreview(dir,key)
+            assertNotNull(restored)
+            assertEquals(320,restored!!.width)
+            assertEquals(180,restored.height)
+            restored.recycle()
+            assertNull(readArchivePreview(dir,archiveThumbnailKey("b".repeat(32),1799999000L,60L,3L)))
+            assertNull(readArchivePreview(dir,archiveThumbnailKey("a".repeat(32),1799999001L,60L,3L)))
+            assertNull(archivePreviewFile(dir,"../invalid"))
+            archivePreviewFile(dir,key)!!.writeText("not a JPEG")
+            assertNull(readArchivePreview(dir,key))
+        }finally{bitmap.recycle();dir.deleteRecursively()}
+    }
     @Test fun selectedRecordingTimeIsHalfOpenAndOverflowSafe(){
         assertEquals(0L,archivePlaybackOffsetMs(100,60,100000))
         assertEquals(23500L,archivePlaybackOffsetMs(100,60,123500))
