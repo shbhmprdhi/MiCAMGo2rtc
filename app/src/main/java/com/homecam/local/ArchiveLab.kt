@@ -340,10 +340,13 @@ internal class ArchiveLab(
             layout.addView(localSection)
             showGalleryTab(false)
         }
-        button("Time Capsule · Telegram setup") {
+        button("Time Capsule · Telegram backup") {
             browseGallery{
                 if(telegramLab==null&&!closed){
-                    val lab=TelegramCloudLab(context,cameras.map{it.id to it.name}){telegramLab=null}
+                    val lab=TelegramCloudLab(context,cameras.map{it.id to it.name},if(timelineMode)::fetchCapsuleOriginal else null){
+                        telegramLab=null
+                        if(!closed){if(busy)cancel();refreshFiles()}
+                    }
                     telegramLab=lab;lab.show()
                 }
             }
@@ -948,10 +951,29 @@ internal class ArchiveLab(
         history.put(event)
         prefs.edit().putString("history",history.toString()).apply()
     }
-    private fun run(file: Boolean,eventProbe: Boolean = false,thumbnailProbe: Boolean = false,previewEntry:Entry?=null,playKey:String?=null,loadPreviews:Boolean=false) {
+    private fun fetchCapsuleOriginal(cameraId:String,cutoff:Long,excluded:Set<String>,fresh:Boolean,done:(Boolean,String)->Unit){
+        if(closed||telegramLab==null||busy||playing||engineBlocked||!timelineMode||!capsuleOnWifi(context)){
+            done(false,"WLAN or camera operation unavailable.");return
+        }
+        val camera=cameras.firstOrNull{it.id==cameraId}?:run{done(false,"Camera unavailable.");return}
+        if(fresh){
+            run(false,capsuleCamera=camera,capsuleDone={ok->
+                if(ok)fetchCapsuleOriginal(cameraId,cutoff,excluded,false,done) else done(false,"Catalogue request stopped; no automatic retry.")
+            })
+            if(!busy)done(false,"Catalogue request not admitted.")
+            return
+        }
+        if((expiresAt[cameraId]?:0)<=SystemClock.elapsedRealtime()||(remaining[cameraId]?:0)<=0){done(false,"Current five-original catalogue batch finished.");return}
+        val existing=localFiles().mapNotNull(::localRecordKey).toSet()
+        val entry=catalogues[cameraId].orEmpty().filter{it.start>=cutoff&&it.token.isNotEmpty()&&thumbKey(cameraId,it) !in excluded&&thumbKey(cameraId,it) !in existing}.minByOrNull{it.start}
+        if(entry==null){done(false,"No additional eligible recordings in this catalogue.");return}
+        run(true,capsuleCamera=camera,capsuleEntry=entry,capsuleDone={ok->done(ok,if(ok)"Original saved." else "Camera download stopped; no automatic retry.")})
+        if(!busy)done(false,"Original download not admitted.")
+    }
+    private fun run(file: Boolean,eventProbe: Boolean = false,thumbnailProbe: Boolean = false,previewEntry:Entry?=null,playKey:String?=null,loadPreviews:Boolean=false,capsuleCamera:Camera?=null,capsuleEntry:Entry?=null,capsuleDone:((Boolean)->Unit)?=null) {
         if (closed || busy || playing || engineBlocked) return
-        val camera = cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
-        val token = if(eventProbe) eventToken(camera.id) ?: return else if(thumbnailProbe&&previewEntry!=null)previewEntry.token.takeIf{it.isNotEmpty()&&catalogues[camera.id].orEmpty().contains(previewEntry)} ?: return else if (file||thumbnailProbe) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
+        val camera = capsuleCamera ?: cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
+        val token = if(file&&capsuleEntry!=null) capsuleEntry.token.takeIf{it.isNotEmpty()&&catalogues[camera.id].orEmpty().contains(capsuleEntry)} ?: return else if(eventProbe) eventToken(camera.id) ?: return else if(thumbnailProbe&&previewEntry!=null)previewEntry.token.takeIf{it.isNotEmpty()&&catalogues[camera.id].orEmpty().contains(previewEntry)} ?: return else if (file||thumbnailProbe) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
         if(thumbnailProbe&&(!timelineMode||file||eventProbe||thumbnailProbed[camera.id].orEmpty().size>=THUMBNAIL_ATTEMPTS||(token!=null&&token in thumbnailProbed[camera.id].orEmpty())||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime())){previewQueue.clear();return}
         if(eventProbe&&(!timelineMode||file||camera.id in eventProbed||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()))return
         if(timelineMode&&file&&((expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||(remaining[camera.id] ?: 0)<=0)){status.text="Catalogue selection expired or exhausted. Refresh explicitly.";updateButtons();return}
@@ -1077,7 +1099,9 @@ internal class ArchiveLab(
                     }
                     if (saved != null) refreshFiles()
                     updateButtons()
-                    if(thumbnailProbe){
+                    if(capsuleDone!=null){
+                        capsuleDone(!flag.get()&&outcome=="ok"&&report?.optString("LocalTeardown")=="local-closed"&&(!file||saved!=null))
+                    }else if(thumbnailProbe){
                         val success=outcome=="jpeg-observed"&&!flag.get()&&entry!=null&&preview!=null&&report?.optString("LocalTeardown")=="local-closed"
                         if(success&&entry!=null&&preview!=null){
                             val bitmap=preview!!;cameraThumbs.put(thumbKey(camera.id,entry),bitmap);preview=null
