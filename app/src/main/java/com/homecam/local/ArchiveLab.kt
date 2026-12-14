@@ -89,6 +89,7 @@ internal class ArchiveLab(
     private val localThumbs=android.util.LruCache<String,android.graphics.Bitmap>(12)
     private val failedThumbs=linkedSetOf<String>()
     private var fallbackBusy=false
+    private lateinit var localPreview: ImageView
     private lateinit var detailsButton: Button
     private lateinit var details: LinearLayout
     private var detailsOpen=false
@@ -210,6 +211,7 @@ internal class ArchiveLab(
         val localStart=layout.childCount
         label(if(timelineMode)"Saved on this phone" else "Local original candidates (not a verified archive)")
         files = Spinner(ui); layout.addView(files)
+        if(timelineMode){localPreview=ImageView(ui).apply{adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER;visibility=View.GONE;contentDescription="Preview of saved recording"};layout.addView(localPreview,LinearLayout.LayoutParams(-1,dp(132)))}
         play = button(if(timelineMode)"Play original" else "Play local candidate") { startPlayback() }
         if(timelineMode){syncButton=button("Sync two cameras") { startSync() };compactRow(play,syncButton)}
         seek = button("Seek to middle") {
@@ -257,7 +259,7 @@ internal class ArchiveLab(
             val f = selectedFile ?: return@button
             AlertDialog.Builder(context).setMessage("Delete this phone copy only? Nothing on the camera is changed.")
                 .setNegativeButton("Keep",null).setPositiveButton("Delete") { _,_ ->
-                    if (!busy && !closed) { stopPlayback(); if (f.delete()) { localMeta.edit().remove(f.name).apply(); refreshFiles() } }
+                    if (!busy && !closed) { stopPlayback(); val key=localRecordKey(f); if (f.delete()) { if(key!=null){localThumbs.remove(key);failedThumbs.remove(key)};localMeta.edit().remove(f.name).apply(); refreshFiles() } }
                 }.show()
         }
         if(timelineMode){
@@ -370,6 +372,7 @@ internal class ArchiveLab(
         localSection.visibility=if(local)View.VISIBLE else View.GONE
         localTab.isSelected=local;sdTab.isSelected=!local
         updateDetails()
+        if(local)refreshLocalPreview() else refreshClips()
     }
     private fun refreshDates(){
         if(!timelineMode||!::dates.isInitialized)return
@@ -495,6 +498,15 @@ internal class ArchiveLab(
         if(!meta.optString("sha256").matches(Regex("[0-9a-f]{64}")))return null
         return archiveThumbnailKey(meta.optString("camera"),meta.optLong("start",-1),meta.optLong("duration",-1),meta.optLong("flags",-1)).takeIf{it.isNotEmpty()}
     }
+    private fun refreshLocalPreview(){
+        if(!timelineMode||!::localPreview.isInitialized||!::localSection.isInitialized)return
+        val f=selectedFile
+        val key=f?.let{localRecordKey(it)}
+        val bitmap=key?.let{cameraThumbs.get(it) ?: localThumbs.get(it)}
+        localPreview.setImageBitmap(bitmap)
+        localPreview.visibility=if(bitmap!=null&&!playing)View.VISIBLE else View.GONE
+        if(f!=null&&bitmap==null&&localSection.visibility==View.VISIBLE)requestLocalThumbnail(f)
+    }
     private fun requestLocalThumbnail(file:File){
         if(closed||busy||playing||fallbackBusy)return
         val key=localRecordKey(file) ?: return
@@ -505,10 +517,10 @@ internal class ArchiveLab(
             val bitmap=archiveOpeningFrame(file,hash)
             context.runOnUiThread{
                 fallbackBusy=false
-                if(closed){bitmap?.recycle();return@runOnUiThread}
+                if(closed||!file.isFile||localRecordKey(file)!=key){bitmap?.recycle();return@runOnUiThread}
                 if(bitmap!=null)localThumbs.put(key,bitmap)
                 else{if(failedThumbs.size>=48)failedThumbs.remove(failedThumbs.first());failedThumbs.add(key)}
-                if(!busy&&!playing&&sdSection.visibility==View.VISIBLE)refreshClips()
+                if(!busy&&!playing){refreshLocalPreview();if(sdSection.visibility==View.VISIBLE)refreshClips()}
             }
         }
     }
@@ -624,10 +636,10 @@ internal class ArchiveLab(
         files.onItemSelectedListener = object: android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) { selectedFile = null; updateButtons() }
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                selectedFile = list.getOrNull(position); updateButtons()
+                selectedFile = list.getOrNull(position); updateButtons();refreshLocalPreview()
             }
         }
-        updateButtons()
+        updateButtons();refreshLocalPreview()
     }
     private fun record(event: JSONObject) {
         val history = history()
@@ -803,6 +815,7 @@ internal class ArchiveLab(
         playbackId=try{JSONObject(localMeta.getString(f.name,"{}") ?: "{}").optString("operationId")}catch(_:Exception){""}
         seekStart = -1
         video.visibility = View.VISIBLE
+        if(::localPreview.isInitialized)localPreview.visibility=View.GONE
         video.setVideoPath(f.absolutePath)
         video.start()
         status.text = "Playing local candidate. Check video, audio and seek."
@@ -843,7 +856,7 @@ internal class ArchiveLab(
         playing = false; seekStart = -1
         video.stopPlayback(); video.visibility = View.GONE
         record(JSONObject().put("event","playback-stopped").put("elapsedMs",SystemClock.elapsedRealtime()-playbackStart))
-        updateButtons()
+        updateButtons();refreshLocalPreview()
     }
     private fun exportOriginal() {
         val f = selectedFile ?: return
