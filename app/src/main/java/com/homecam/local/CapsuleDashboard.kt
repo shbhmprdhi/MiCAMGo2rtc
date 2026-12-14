@@ -54,7 +54,7 @@ private fun uiMb(bytes:Long)=String.format(Locale.ROOT,"%.2f MB",bytes/1000000.0
 private fun uiSeconds(ms:Long)=String.format(Locale.ROOT,"%.1f s",ms/1000.0)
 
 /** Stateless Compose screen; callbacks are provided by the native transfer owner.
- * Draft: not yet routed from the existing app. No network or work starts during composition.
+ * Native host supplies measured state. No network or work starts during composition.
  */
 @Composable
 internal fun CapsuleDashboard(
@@ -69,49 +69,50 @@ internal fun CapsuleDashboard(
 ){
     MiCamComposeTheme {
         Surface(modifier=Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
-            LazyColumn(
-                modifier=Modifier.fillMaxSize(),
-                contentPadding=PaddingValues(20.dp),
-                verticalArrangement=Arrangement.spacedBy(16.dp)
-            ){
-                item {
-                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                        Column(Modifier.weight(1f)){
-                            Text("Time Capsule",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
-                            Text("${state.cameras.count{it.linked}}/${state.cameras.size} cameras linked",style=MaterialTheme.typography.bodyMedium)
-                        }
-                        TextButton(onClick=onSetup,enabled=!state.busy){Text("Setup")}
-                        TextButton(onClick=onClose){Text(if(state.busy)"Stop" else "Close")}
+            Column(Modifier.fillMaxSize().safeDrawingPadding()){
+                Row(Modifier.fillMaxWidth().padding(start=20.dp,end=12.dp,top=12.dp,bottom=8.dp),verticalAlignment=Alignment.CenterVertically){
+                    Column(Modifier.weight(1f)){
+                        Text("Time Capsule",style=MaterialTheme.typography.headlineMedium,fontWeight=FontWeight.Bold)
+                        Text("${state.cameras.count{it.linked}}/${state.cameras.size} cameras linked",style=MaterialTheme.typography.bodyMedium)
                     }
+                    TextButton(onClick=onSetup,enabled=!state.busy){Text("Setup")}
+                    TextButton(onClick=onClose){Text(if(state.busy)"Stop" else "Close")}
                 }
-                item {
-                    Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
-                        Text("Camera",style=MaterialTheme.typography.labelLarge)
-                        state.cameras.forEachIndexed{index,camera->
-                            FilterChip(selected=state.selected==index,onClick={onCamera(index)},enabled=!state.busy,
-                                label={Text(camera.name+if(camera.linked)" · Linked" else " · Not linked")})
-                        }
-                    }
-                }
-                item { CapsuleOperationCard(state.operation) }
-                item {
-                    Text("Transfer trace",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
-                }
-                if(state.stages.isEmpty()){
-                    item { Text("No transfers in this session. Run a fresh camera test to begin.",style=MaterialTheme.typography.bodyMedium) }
-                }else items(state.stages){stage-> CapsuleStageRow(stage) }
-                item {
-                    Card(Modifier.fillMaxWidth()){
-                        Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-                            Text(state.status,style=MaterialTheme.typography.bodyMedium)
-                            Button(onClick=onFresh,enabled=state.canFetch&&!state.busy,modifier=Modifier.fillMaxWidth()){Text("Test one fresh camera clip")}
-                            OutlinedButton(onClick=onWlan,enabled=state.canFetch&&!state.busy,modifier=Modifier.fillMaxWidth()){Text("Start WLAN backup")}
-                            OutlinedButton(onClick=onSaved,enabled=state.canUploadSaved&&!state.busy,modifier=Modifier.fillMaxWidth()){Text("Back up saved originals")}
-                            TextButton(onClick=onApprove,enabled=state.canApprovePlayback&&!state.busy,modifier=Modifier.fillMaxWidth()){Text("Confirm test video plays")}
-                            Text("Verified recordings are removed from the phone. Failed or uncertain uploads are retained.",
-                                style=MaterialTheme.typography.bodySmall)
+                HorizontalDivider()
+                LazyColumn(
+                    modifier=Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding=PaddingValues(20.dp),
+                    verticalArrangement=Arrangement.spacedBy(16.dp)
+                ){
+                    item {
+                        Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                            Text("Camera",style=MaterialTheme.typography.labelLarge)
+                            state.cameras.forEachIndexed{index,camera->
+                                FilterChip(selected=state.selected==index,onClick={onCamera(index)},enabled=!state.busy,
+                                    label={Text(camera.name+if(camera.linked)" · Linked" else " · Not linked")})
+                            }
                         }
                     }
+                    item { CapsuleOperationCard(state.operation) }
+                    item {
+                        Card(Modifier.fillMaxWidth()){
+                            Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                                Text(state.status,style=MaterialTheme.typography.bodyMedium)
+                                Button(onClick=onFresh,enabled=state.canFetch&&!state.busy,modifier=Modifier.fillMaxWidth()){Text("Test one fresh camera clip")}
+                                OutlinedButton(onClick=onWlan,enabled=state.canFetch&&!state.busy,modifier=Modifier.fillMaxWidth()){Text("Start WLAN backup")}
+                                OutlinedButton(onClick=onSaved,enabled=state.canUploadSaved&&!state.busy,modifier=Modifier.fillMaxWidth()){Text("Back up saved originals")}
+                                TextButton(onClick=onApprove,enabled=state.canApprovePlayback&&!state.busy,modifier=Modifier.fillMaxWidth()){Text("Confirm test video plays")}
+                                Text("Verified originals are removed after playback approval. Failed or uncertain uploads are retained. Keep this screen open during backup.",
+                                    style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                    item {
+                        Text("Transfer trace",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.SemiBold)
+                    }
+                    if(state.stages.isEmpty()){
+                        item { Text("No transfers in this session. Run a fresh camera test to begin.",style=MaterialTheme.typography.bodyMedium) }
+                    }else items(state.stages){stage-> CapsuleStageRow(stage) }
                 }
             }
         }
@@ -133,7 +134,7 @@ private fun CapsuleOperationCard(operation:CapsuleUiOperation){
                 else LinearProgressIndicator(modifier=Modifier.fillMaxWidth().height(8.dp))
             }
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-                Text(if(bytes!=null&&operation.total!=null)uiMb(bytes)+" / "+uiMb(operation.total) else if(bytes!=null)uiMb(bytes) else "Bytes not available",
+                Text(if(bytes!=null&&operation.total!=null)uiMb(bytes)+" / "+uiMb(operation.total) else if(bytes!=null)uiMb(bytes) else if(operation.running)"Waiting for measured bytes" else "No active transfer",
                     style=MaterialTheme.typography.bodySmall)
                 if(elapsed!=null)Text(uiSeconds(elapsed),style=MaterialTheme.typography.bodySmall)
             }
