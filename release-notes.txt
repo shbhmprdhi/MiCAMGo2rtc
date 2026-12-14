@@ -1,4 +1,3 @@
-• Timeline is now a native in-app page reached directly from the Timeline tab, not a pop-up diagnostic dialog. Compact dark controls, consistent navigation, calendar strip, empty-state handling and day/6-hour/1-hour coverage zoom.
-• Fullscreen landscape has no bottom navigation overlay; the existing live controls and orientation restore are retained.
-• Testing-channel update checks refresh on foreground readiness/resume and every five minutes while eligible, with no-cache metadata, explicit error messages and no interruption to fullscreen, Archive Lab or native playback.
-• Previous signed upgrade and identity/hash verification remain unchanged; no automatic installation, camera reads or SD writes. Local dual-camera playback and bounded manual downloads still require physical verification.
+• Manual SD recording test: up to five distinct completed recordings per camera per fresh catalogue, one explicit transfer at a time; no automatic retry or background archive.
+• Sanitized RDT command and index shape diagnostics, rejected-entry counts, native elapsed time and persisted byte count supplement existing transfer speed, SHA-256 and phone resource samples.
+• Keep live priority, original recording bytes, signed update compatibility and existing 16 MiB clip/128 MiB local staging limits. RDT 5/11 remain unverified and disabled; test three then five only while stable.

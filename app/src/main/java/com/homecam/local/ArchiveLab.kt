@@ -49,7 +49,10 @@ internal class ArchiveLab(
     private val worker = Executors.newSingleThreadExecutor()
     private val prefs = context.getSharedPreferences("archive-lab-report", Context.MODE_PRIVATE)
     private fun history(): JSONArray = try { JSONArray(prefs.getString("history", "[]")) } catch (_: Exception) { JSONArray() }
-    companion object { private val cameraOperation = AtomicBoolean(false) }
+    companion object {
+        private val cameraOperation = AtomicBoolean(false)
+        private const val CATALOGUE_ATTEMPTS = 5
+    }
     private data class Camera(val id: String, val name: String)
     private val cameras = mutableListOf<Camera>()
     private val cancelLock = Any()
@@ -468,6 +471,7 @@ internal class ArchiveLab(
         val flag = AtomicBoolean(false)
         synchronized(cancelLock) { socket = active; cancelled = flag }
         busy = true; status.text = if (file) "Downloading one completed clip…" else "Reading catalogue…"; updateButtons()
+        val requestStarted = SystemClock.elapsedRealtime()
         worker.execute {
             val telemetry = LabTelemetry(context,control)
             var report: JSONObject? = null
@@ -526,6 +530,8 @@ internal class ArchiveLab(
             val event = JSONObject().put("event",if(file)"download" else if(timelineMode)"catalogue" else "index").put("operationId",diagnosticId)
                 .put("nativeOutcome",outcome).put("cameraSlot",cameras.indexOf(camera)+1)
                 .put("engine",report ?: JSONObject.NULL).put("phone",metrics).put("persisted",saved!=null)
+                .put("nativeElapsedMs",SystemClock.elapsedRealtime()-requestStarted)
+                .put("persistedBytes",saved?.length() ?: 0L)
             context.runOnUiThread {
                 // Persist sanitized partial results even when the user closes the dialog.
                 record(event)
@@ -541,14 +547,14 @@ internal class ArchiveLab(
                                 if(activeIds.size>=2){val old=activeIds.minByOrNull{expiresAt[it] ?: 0}!!;expiresAt.remove(old);remaining.remove(old);catalogues[old]=catalogues[old].orEmpty().map{it.copy(token="")}}
                                 catalogues[camera.id]=entries.orEmpty();cachedAt[camera.id]=System.currentTimeMillis();expiresAt[camera.id]=SystemClock.elapsedRealtime()+15*60*1000
                             }else{expiresAt.remove(camera.id);catalogues[camera.id]=catalogues[camera.id].orEmpty().map{it.copy(token="")}}
-                            remaining[camera.id]=if(outcome=="ok")3 else 0
+                            remaining[camera.id]=if(outcome=="ok")CATALOGUE_ATTEMPTS else 0
                         }
                         if(file&&outcome!="ok"){catalogues[camera.id]=catalogues[camera.id].orEmpty().map{it.copy(token="")};expiresAt.remove(camera.id);remaining[camera.id]=0}
                         refreshDates()
                     }
                     status.text = when {
                         outcome == "ok" && file -> if(timelineMode)"Original saved. ${remaining[camera.id] ?: 0} distinct attempts left in this catalogue." else "Original candidate saved. Play and seek before export."
-                        outcome == "ok" && timelineMode -> "Catalogue: ${entries?.size ?: 0} selectable recordings. Up to three distinct attempts, valid 15 minutes; refresh explicitly when expired."
+                        outcome == "ok" && timelineMode -> "Catalogue: ${entries?.size ?: 0} selectable recordings. Up to $CATALOGUE_ATTEMPTS distinct manual attempts, valid 15 minutes; stop if unstable."
                         outcome == "ok" -> "Index read: ${report?.optInt("IndexCount")} entries, ${report?.optInt("CompletedCount")} completed. Selection expires in 5 minutes."
                         outcome == "busy" -> "Live or archive work still active. No camera request started; try explicitly after it stops."
                         outcome == "live-closure-unconfirmed" -> "Live teardown uncertain. Restart engine before archive testing."

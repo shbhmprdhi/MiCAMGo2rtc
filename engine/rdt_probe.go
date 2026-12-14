@@ -539,6 +539,7 @@ type homeCamRDTLabSelection struct {
     source [32]byte
 }
 const homeCamCatalogueLimit=20000
+const homeCamCatalogueAttempts=5
 const homeCamCatalogueLifetime=15*time.Minute
 // Catalogue metadata and capabilities are PRIVATE, never report fields.
 type HomeCamRDTCatalogueEntry struct {
@@ -590,7 +591,7 @@ func(l *HomeCamRDTLab) Download(ctx context.Context,camera,selection string)Home
     return l.run(ctx,camera,selection,true,false)
 }
 // Explicit index-only catalogue, no media read. Snapshots are bounded,
- // camera-bound, short-lived and allow at most three distinct attempts.
+ // camera-bound, short-lived and allow at most five distinct attempts.
 func(l *HomeCamRDTLab) Catalogue(ctx context.Context,camera string)HomeCamRDTLabResult{
     return l.run(ctx,camera,"",false,true)
 }
@@ -725,7 +726,7 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
             if c.Duration>0&&int64(c.Start)+int64(c.Duration)<=now.Add(-5*time.Minute).Unix(){report.CompletedCount++}
         }
         if catalogue{
-            proposedCatalogue=homeCamRDTCatalogue{source:source,clips:make(map[string]HomeCamRDTClip),remaining:3}
+            proposedCatalogue=homeCamRDTCatalogue{source:source,clips:make(map[string]HomeCamRDTClip),remaining:homeCamCatalogueAttempts}
             for i:=len(clips)-1;i>=0&&len(out.Catalogue)<homeCamCatalogueLimit;i--{
                 c:=clips[i]
                 if c.Duration==0||int64(c.Start)<1577836800||int64(c.Start)+int64(c.Duration)>now.Add(-5*time.Minute).Unix(){continue}
