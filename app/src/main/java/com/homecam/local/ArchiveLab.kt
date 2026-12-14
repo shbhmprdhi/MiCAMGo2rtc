@@ -486,7 +486,7 @@ internal class ArchiveLab(
             for(delta in -3L..3L){
                 val date=center.plusDays(delta);val key=date.toString()
                 val b=archiveButton(dateStrip.context,date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,java.util.Locale.getDefault())+"\n"+date.dayOfMonth){
-                    if(key in dateKeys)browseGallery{selectedDay=key;selectedHour=null;selectedStart=null;selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips();autoGalleryPreviews()}
+                    if(key in dateKeys)browseGallery{if(cameras.getOrNull(cameraPicker.selectedItemPosition)?.id==id){selectedDay=key;selectedHour=null;selectedStart=null;selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips();autoGalleryPreviews()}}
                 }.apply{isEnabled=key in dateKeys;isSelected=key==day}
                 dateStrip.addView(b,LinearLayout.LayoutParams(dp(44),dp(42)).apply{marginEnd=dp(3)})
             }
@@ -510,7 +510,7 @@ internal class ArchiveLab(
                     background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(0xffe9e9ef.toInt());setStroke(dp(if(hour==selectedHour)2 else 1).coerceAtLeast(1),if(hour==selectedHour)0xff007aff.toInt() else 0xffe5e5ea.toInt())}
                     setPadding(dp(3),dp(3),dp(3),dp(3))
                     contentDescription=label+if(bitmap!=null)", preview at "+timeFormat.format(java.util.Date(representative!!.start*1000)) else ", no preview"
-                    setOnClickListener{browseGallery{selectedHour=hour;selectedStart=candidates.minOfOrNull{it.start};selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=true;refreshClips();scrollGalleryTop();autoGalleryPreviews()}}
+                    setOnClickListener{browseGallery{if(cameras.getOrNull(cameraPicker.selectedItemPosition)?.id==id){selectedHour=hour;selectedStart=candidates.minOfOrNull{it.start};selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=true;refreshClips();scrollGalleryTop();autoGalleryPreviews()}}}
                 }
                 val image=ImageView(hourGrid.context).apply{
                     setBackgroundColor(0xfff2f2f7.toInt());scaleType=if(bitmap!=null)ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
@@ -761,29 +761,36 @@ internal class ArchiveLab(
         if(autoPreviewView==view||camera.id in previewFailed)return
         autoPreviewView=view
         // At most one catalogue request for this foreground navigation, never refresh from a failed queue.
-        if((expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||thumbnailProbed[camera.id].orEmpty().size>=THUMBNAIL_ATTEMPTS)
+        val missing=galleryPreviewCandidates(camera,false).size
+        val remainingPreviews=(THUMBNAIL_ATTEMPTS-thumbnailProbed[camera.id].orEmpty().size).coerceAtLeast(0)
+        if((expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||missing>remainingPreviews)
             run(false,loadPreviews=true)
         else queueGalleryPreviews(camera)
     }
     private fun queueGalleryPreviews(camera:Camera){
         previewQueue.clear()
         if(closed||busy||playing||engineBlocked||sdSection.visibility!=View.VISIBLE||camera.id in previewFailed)return
-        val entries=catalogues[camera.id].orEmpty().filter{it.day==selectedDay&&it.token.isNotEmpty()}
-        val zone=java.time.ZoneId.systemDefault()
-        val attempted=thumbnailProbed[camera.id].orEmpty()
-        val limit=(THUMBNAIL_ATTEMPTS-attempted.size).coerceAtLeast(0)
-        val grouped=entries.groupBy{archiveHour(it.start,zone)}
-        val orderedHours=grouped.keys.sortedWith(compareByDescending<Int>{hourDetailOpen&&it==selectedHour}.thenByDescending{it})
-        val candidates=if(hourDetailOpen){
-            grouped[selectedHour].orEmpty().filter{it.token !in attempted&&cameraThumbs.get(thumbKey(camera.id,it))==null&&localThumbs.get(thumbKey(camera.id,it))==null&&archivePreviewFile(previewDir,thumbKey(camera.id,it))?.isFile!=true}.sortedBy{it.start}.take(limit)
-        }else orderedHours.mapNotNull{grouped[it]}
-            .mapNotNull{hour->if(hour.any{cameraThumbs.get(thumbKey(camera.id,it))!=null||localThumbs.get(thumbKey(camera.id,it))!=null})null
-                else if(hour.any{archivePreviewFile(previewDir,thumbKey(camera.id,it))?.isFile==true})null
-                else hour.filter{it.token !in attempted}.maxByOrNull{it.start}}
-            .take(limit)
+        val limit=(THUMBNAIL_ATTEMPTS-thumbnailProbed[camera.id].orEmpty().size).coerceAtLeast(0)
+        val candidates=galleryPreviewCandidates(camera,true).take(limit)
         previewQueue.addAll(candidates)
         if(previewQueue.isEmpty()){status.text="No additional previews available in this catalogue.";return}
         nextGalleryPreview(camera)
+    }
+    private fun galleryPreviewCandidates(camera:Camera,requireToken:Boolean):List<Entry>{
+        val entries=catalogues[camera.id].orEmpty().filter{it.day==selectedDay}
+        val zone=java.time.ZoneId.systemDefault()
+        val attempted=thumbnailProbed[camera.id].orEmpty()
+        fun cached(entry:Entry):Boolean {
+            val key=thumbKey(camera.id,entry)
+            return cameraThumbs.get(key)!=null||localThumbs.get(key)!=null||archivePreviewFile(previewDir,key)?.isFile==true
+        }
+        fun eligible(entry:Entry)=!cached(entry)&&(!requireToken||(entry.token.isNotEmpty()&&entry.token !in attempted))
+        val grouped=entries.groupBy{archiveHour(it.start,zone)}
+        return if(hourDetailOpen)grouped[selectedHour].orEmpty().filter(::eligible).sortedBy{it.start}
+        else grouped.keys.sortedDescending().mapNotNull{hour->
+            val group=grouped[hour].orEmpty()
+            if(group.any(::cached))null else group.filter(::eligible).maxByOrNull{it.start}
+        }
     }
     private fun nextGalleryPreview(camera:Camera){
         if(closed||busy||playing||engineBlocked||sdSection.visibility!=View.VISIBLE||cameras.getOrNull(cameraPicker.selectedItemPosition)?.id!=camera.id){previewQueue.clear();return}
