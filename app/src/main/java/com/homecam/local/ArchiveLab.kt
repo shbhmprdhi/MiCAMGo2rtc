@@ -94,6 +94,9 @@ internal class ArchiveLab(
     private lateinit var details: LinearLayout
     private var detailsOpen=false
     private lateinit var hourGrid: LinearLayout
+    private lateinit var hourDetail: LinearLayout
+    private lateinit var hourPreview: ImageView
+    private var hourDetailOpen=false
     private lateinit var minuteButton: Button
     private lateinit var previousClip: Button
     private lateinit var nextClip: Button
@@ -141,14 +144,14 @@ internal class ArchiveLab(
         // Only abandoned partial candidates, never completed clips.
         if (!cameraOperation.get()) dir.listFiles()?.filter { it.isFile && it.name.matches(Regex("sample-[0-9a-f-]{36}\\.part")) }?.forEach { it.delete() }
         val font=archiveFont(context,500)
-        val ui=android.view.ContextThemeWrapper(context,android.R.style.Theme_Material)
+        val ui=android.view.ContextThemeWrapper(context,android.R.style.Theme_Material_Light)
         val layout = LinearLayout(ui).apply {
-            setBackgroundColor(android.graphics.Color.rgb(16,25,35))
+            setBackgroundColor(android.graphics.Color.rgb(242,242,247))
             orientation = LinearLayout.VERTICAL
             val pad = (16 * resources.displayMetrics.density).toInt()
             setPadding(pad, pad, pad, pad)
         }
-        fun label(text: String) = TextView(ui).apply { this.text = text; typeface=font; textSize=13f; setTextColor(0xffb8c5d3.toInt()); setPadding(0,dp(5),0,dp(5));layout.addView(this) }
+        fun label(text: String) = TextView(ui).apply { this.text = text; typeface=font; textSize=13f; setTextColor(0xff62626c.toInt()); setPadding(0,dp(5),0,dp(5));layout.addView(this) }
         fun button(text: String, action: () -> Unit) = archiveButton(ui,text,action).also{layout.addView(it,LinearLayout.LayoutParams(-1,dp(46)).apply{bottomMargin=dp(5)})}
         fun compactRow(vararg views:View){
             val at=layout.indexOfChild(views.first());views.forEach{layout.removeView(it)}
@@ -156,7 +159,7 @@ internal class ArchiveLab(
             for(v in views)row.addView(v,LinearLayout.LayoutParams(0,dp(44),1f).apply{marginEnd=dp(4)})
             layout.addView(row,at)
         }
-        label(if(timelineMode) "Recordings · local time" else "Read-only camera compatibility. No automatic archiving. One index, then one completed clip. Keep camera WAN disabled during physical testing.")
+        if(!timelineMode)label("Read-only camera compatibility. No automatic archiving. One index, then one completed clip. Keep camera WAN disabled during physical testing.")
         cameraPicker = Spinner(ui); layout.addView(cameraPicker)
         if(timelineMode){
             localTab=button("Local"){showGalleryTab(true)}
@@ -176,6 +179,9 @@ internal class ArchiveLab(
             cacheStatus=label("No cached catalogue. Refresh explicitly.")
             syncHost=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE};layout.addView(syncHost)
             hourGrid=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL};layout.addView(hourGrid)
+            val hourStart=layout.childCount
+            button("‹  All hours"){if(!busy&&!playing){hourDetailOpen=false;refreshClips()}}
+            hourPreview=ImageView(ui).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setBackgroundColor(0xffe5e5ea.toInt());visibility=View.GONE;contentDescription="Selected recording preview"};layout.addView(hourPreview,LinearLayout.LayoutParams(-1,dp(180)))
             previousClip=button("‹"){stepClip(-1)}
             minuteButton=button("Choose time"){chooseMinute()}
             nextClip=button("›"){stepClip(1)}
@@ -194,7 +200,9 @@ internal class ArchiveLab(
             },LinearLayout.LayoutParams(0,dp(38),1f).apply{marginEnd=dp(3)})
             zoomBar=zoom;layout.addView(zoom);zoom.visibility=View.GONE
             clips=Spinner(ui);layout.addView(clips);clips.visibility=View.GONE
-
+            hourDetail=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL}
+            while(layout.childCount>hourStart){val child=layout.getChildAt(hourStart);layout.removeView(child);hourDetail.addView(child)}
+            layout.addView(hourDetail);hourDetail.visibility=View.GONE
         }
         download = button(if(timelineMode)"Download selected original" else "2 · Download one completed clip") { run(true) }
         stop = button(if(timelineMode)"Cancel" else "Cancel camera operation") { cancel() }
@@ -202,6 +210,7 @@ internal class ArchiveLab(
             compactRow(download,stop)
             thumbnailProbeButton=button("Load thumbnail") { requestThumbnailTest() }
             eventProbeButton=button("Test events · selected hour (RDT 11)") { requestEventTest() }
+            for(v in listOf(download.parent as View,thumbnailProbeButton)){layout.removeView(v);hourDetail.addView(v)}
         }
         if(timelineMode){
             sdSection=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL}
@@ -286,17 +295,24 @@ internal class ArchiveLab(
         }
         val scroll = ScrollView(ui).apply { isFillViewport=true;addView(layout) }
         if(timelineMode && pageHost!=null){
-            val screen=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xff101923.toInt());isClickable=true;isFocusable=true;keepScreenOn=true}
-            val header=TextView(ui).apply{text="Recordings";textSize=20f;typeface=archiveFont(context,700);setTextColor(0xfff1f5f9.toInt());gravity=android.view.Gravity.CENTER;setPadding(dp(12),dp(10),dp(12),dp(10))}
-            screen.addView(header,LinearLayout.LayoutParams(-1,dp(51)))
+            val screen=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xfff2f2f7.toInt());isClickable=true;isFocusable=true;keepScreenOn=true}
+            val header=TextView(ui).apply{text="Recordings";textSize=28f;typeface=archiveFont(context,700);setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(8),dp(12),dp(6))}
+            screen.addView(header,LinearLayout.LayoutParams(-1,dp(55)))
             screen.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-            val nav=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(0xff192532.toInt());setPadding(dp(6),dp(5),dp(6),dp(5))}
+            val nav=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(0xffffffff.toInt());setPadding(dp(6),dp(5),dp(6),dp(5))}
             for((title,target) in listOf("Home" to "home","Recordings" to "timeline","Me" to "settings")){
-                nav.addView(archiveButton(ui,title){if(target!="timeline"){destination=target;close()}}.apply{isSelected=target=="timeline"},LinearLayout.LayoutParams(0,dp(50),1f).apply{marginEnd=dp(3)})
+                nav.addView(TextView(ui).apply{
+                    text=title;textSize=10f;gravity=android.view.Gravity.CENTER;typeface=archiveFont(context,if(target=="timeline")700 else 500)
+                    val color=if(target=="timeline")0xff007aff.toInt() else 0xff74747d.toInt()
+                    setTextColor(color);setCompoundDrawablesWithIntrinsicBounds(null,archiveNavIcon(context,target,color),null,null)
+                    compoundDrawablePadding=dp(2);setPadding(dp(6),dp(4),dp(6),dp(3))
+                    isSelected=target=="timeline";isClickable=true;isFocusable=true
+                    setOnClickListener{if(target!="timeline"){destination=target;close()}}
+                },LinearLayout.LayoutParams(0,dp(50),1f))
             }
             screen.addView(nav);pageView=screen;pageHost.addView(screen,FrameLayout.LayoutParams(-1,-1));screen.requestFocus()
         }else{
-            dialog = AlertDialog.Builder(context,android.R.style.Theme_Material_Dialog_Alert).setTitle(if(timelineMode)"Calendar & Timeline" else "Archive Lab").setView(scroll)
+            dialog = AlertDialog.Builder(context,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle(if(timelineMode)"Calendar & Timeline" else "Archive Lab").setView(scroll)
                 .setNegativeButton("Close") { _, _ -> close() }.create()
             dialog?.setOnDismissListener { close() };dialog?.show()
             dialog?.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -330,7 +346,7 @@ internal class ArchiveLab(
                     cameras.addAll(result)
                     cameraPicker.adapter = ArrayAdapter(cameraPicker.context,android.R.layout.simple_spinner_dropdown_item,cameras.map { it.name })
                     busy = false
-                    status.text = if (cameras.isEmpty()) "No supported registered camera." else if(timelineMode) "Choose a camera. Cached dates are available without a camera read; refresh explicitly to download." else "Choose a camera. Retrieve index explicitly."
+                    status.text = if (cameras.isEmpty()) "No supported registered camera." else if(timelineMode) "Select a camera and date." else "Choose a camera. Retrieve index explicitly."
                     if(timelineMode)refreshDates()
                     updateButtons()
                 }
@@ -377,7 +393,7 @@ internal class ArchiveLab(
     private fun refreshDates(){
         if(!timelineMode||!::dates.isInitialized)return
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
-        if(galleryCamera!=id){galleryCamera=id;selectedDay=null;selectedHour=null;selectedStart=null}
+        if(galleryCamera!=id){galleryCamera=id;selectedDay=null;selectedHour=null;selectedStart=null;hourDetailOpen=false}
         dateKeys=catalogues[id].orEmpty().map{it.day}.distinct().sortedDescending()
         if(selectedDay==null||dateKeys.none{it==selectedDay}){selectedDay=dateKeys.firstOrNull();selectedHour=null;selectedStart=null}
         dates.visibility=View.GONE
@@ -403,14 +419,14 @@ internal class ArchiveLab(
             for(delta in -3L..3L){
                 val date=center.plusDays(delta);val key=date.toString()
                 val b=archiveButton(dateStrip.context,date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,java.util.Locale.getDefault())+"\n"+date.dayOfMonth){
-                    if(!busy&&!playing&&key in dateKeys){selectedDay=key;selectedHour=null;selectedStart=null;refreshClips()}
+                    if(!busy&&!playing&&key in dateKeys){selectedDay=key;selectedHour=null;selectedStart=null;hourDetailOpen=false;refreshClips()}
                 }.apply{isEnabled=key in dateKeys;isSelected=key==day}
                 dateStrip.addView(b,LinearLayout.LayoutParams(dp(44),dp(42)).apply{marginEnd=dp(3)})
             }
         }
         hourGrid.removeAllViews()
         if(hours.isEmpty()){
-            hourGrid.addView(TextView(hourGrid.context).apply{text="No cached recordings. Refresh SD to browse.";setTextColor(0xffb8c5d3.toInt())})
+            hourGrid.addView(TextView(hourGrid.context).apply{text="No cached recordings. Refresh SD to browse.";setTextColor(0xff62626c.toInt())})
         }else for(group in hours.entries.chunked(3)){
             val row=LinearLayout(hourGrid.context).apply{orientation=LinearLayout.HORIZONTAL}
             for((hour,starts) in group){
@@ -423,29 +439,33 @@ internal class ArchiveLab(
                 val label=String.format(java.util.Locale.ROOT,"%02d:00 · %d clips",hour,starts.size)
                 val tile=LinearLayout(hourGrid.context).apply{
                     orientation=LinearLayout.VERTICAL;isClickable=true;isFocusable=true
-                    background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(0xff243344.toInt());setStroke(dp(if(hour==selectedHour)2 else 1).coerceAtLeast(1),if(hour==selectedHour)0xffff8c60.toInt() else 0xff304050.toInt())}
+                    background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(0xffe9e9ef.toInt());setStroke(dp(if(hour==selectedHour)2 else 1).coerceAtLeast(1),if(hour==selectedHour)0xff007aff.toInt() else 0xffe5e5ea.toInt())}
                     setPadding(dp(3),dp(3),dp(3),dp(3))
                     contentDescription=label+if(bitmap!=null)", preview at "+timeFormat.format(java.util.Date(representative!!.start*1000)) else ", no preview"
-                    setOnClickListener{if(!busy&&!playing){selectedHour=hour;selectedStart=representative?.start;refreshClips()}}
+                    setOnClickListener{if(!busy&&!playing){selectedHour=hour;selectedStart=representative?.start;hourDetailOpen=true;refreshClips()}}
                 }
                 tile.addView(ImageView(hourGrid.context).apply{
-                    setBackgroundColor(0xff101923.toInt());scaleType=if(bitmap!=null)ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
+                    setBackgroundColor(0xfff2f2f7.toInt());scaleType=if(bitmap!=null)ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
                     if(bitmap!=null)setImageBitmap(bitmap) else setImageResource(android.R.drawable.ic_media_play)
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 },LinearLayout.LayoutParams(-1,dp(64)))
-                tile.addView(TextView(hourGrid.context).apply{text=label;textSize=12f;setTextColor(0xfff1f5f9.toInt());gravity=android.view.Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(24)))
-                tile.addView(TextView(hourGrid.context).apply{text=if(bitmap!=null)timeFormat.format(java.util.Date(representative!!.start*1000)) else "No preview";textSize=10f;setTextColor(0xffb8c5d3.toInt());gravity=android.view.Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(18)))
+                tile.addView(TextView(hourGrid.context).apply{text=label;textSize=12f;setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(24)))
+                tile.addView(TextView(hourGrid.context).apply{text=if(bitmap!=null)timeFormat.format(java.util.Date(representative!!.start*1000)) else "No preview";textSize=10f;setTextColor(0xff62626c.toInt());gravity=android.view.Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(18)))
                 row.addView(tile,LinearLayout.LayoutParams(0,dp(116),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
             }
             repeat(3-group.size){row.addView(View(hourGrid.context),LinearLayout.LayoutParams(0,dp(116),1f))}
             hourGrid.addView(row)
         }
+        hourGrid.visibility=if(hourDetailOpen)View.GONE else View.VISIBLE
+        hourDetail.visibility=if(hourDetailOpen&&chosen!=null)View.VISIBLE else View.GONE
+        val detailBitmap=chosen?.let{cameraThumbs.get(thumbKey(id,it)) ?: localThumbs.get(thumbKey(id,it))}
+        hourPreview.setImageBitmap(detailBitmap);hourPreview.visibility=if(detailBitmap!=null)View.VISIBLE else View.GONE
         minuteButton.text=chosen?.let{"Time  "+timeFormat.format(java.util.Date(it.start*1000))+"  ·  "+it.duration+"s"} ?: "Choose time"
         cacheStatus.text=when{
             engineBlocked->"Engine recovery required. Stop the engine, reopen app, then Refresh SD."
-            cachedAt[id]==null->"No cached recordings"
+            cachedAt[id]==null->"No recordings loaded"
             (expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()&&(remaining[id] ?: 0)>0->"SD recordings available"
-            else->"Saved catalogue · refresh to access SD files"
+            else->"Saved dates · refresh to access SD"
         }
         val date=day?.let{java.time.LocalDate.parse(it)}
         if(date!=null&&selectedHour!=null){
@@ -562,7 +582,7 @@ internal class ArchiveLab(
         val picker=android.app.DatePickerDialog(context,{_,y,m,d ->
             val key=java.time.LocalDate.of(y,m+1,d).toString()
             val i=dateKeys.indexOf(key)
-            if(i>=0){selectedDay=key;selectedHour=null;selectedStart=null;refreshClips()} else status.text="No completed catalogue recording on this date."
+            if(i>=0){selectedDay=key;selectedHour=null;selectedStart=null;hourDetailOpen=false;refreshClips()} else status.text="No completed catalogue recording on this date."
         },date.year,date.monthValue-1,date.dayOfMonth)
         val zone=java.time.ZoneId.systemDefault()
         picker.datePicker.minDate=java.time.LocalDate.parse(dateKeys.minOrNull()!!).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -1032,9 +1052,9 @@ private class ArchiveLocalSync(
         }
     }
     fun show(){
-        val layout=LinearLayout(host.context).apply{orientation=LinearLayout.VERTICAL;setPadding(8,8,8,8);setBackgroundColor(0xff192532.toInt())}
+        val layout=LinearLayout(host.context).apply{orientation=LinearLayout.VERTICAL;setPadding(8,8,8,8);setBackgroundColor(0xffffffff.toInt())}
         val font=try{Typeface.createFromAsset(context.assets,"player/sn-pro.ttf")}catch(_:Exception){Typeface.DEFAULT}
-        fun label(s:String)=TextView(host.context).apply{text=s;typeface=font;setTextColor(0xfff1f5f9.toInt());layout.addView(this)}
+        fun label(s:String)=TextView(host.context).apply{text=s;typeface=font;setTextColor(0xff1c1c1e.toInt());layout.addView(this)}
         for(i in sources.indices){
             label("Camera "+sources[i].slot+" · saved original")
             val texture=TextureView(context)
@@ -1136,7 +1156,7 @@ private class ArchiveTimelineStrip(context:Context,private val choose:(Long)->Un
         if(end<=start||trackRight<=trackLeft)return
         paint.typeface=font;paint.textSize=10*d
         val x:(Long)->Float={t->trackLeft+(trackRight-trackLeft)*((t-start).toDouble()/(end-start)).coerceIn(0.0,1.0).toFloat()}
-        paint.color=0xffa6b3c3.toInt()
+        paint.color=0xff62626c.toInt()
         val format=java.text.SimpleDateFormat("HH:mm",java.util.Locale.getDefault())
         for(i in 0..4){
             val at=start+(end-start)*i/4
@@ -1145,12 +1165,12 @@ private class ArchiveTimelineStrip(context:Context,private val choose:(Long)->Un
         }
         rows.take(2).forEachIndexed{i,row->
             val y=(24+i*33)*d
-            paint.color=0xffa6b3c3.toInt();canvas.drawText(row.label,3*d,y+16*d,paint)
-            paint.color=0xff243344.toInt();canvas.drawRoundRect(trackLeft,y,trackRight,y+22*d,4*d,4*d,paint)
-            paint.color=if(row.selected)0xffff8c60.toInt() else 0xff66b4cf.toInt()
+            paint.color=0xff62626c.toInt();canvas.drawText(row.label,3*d,y+16*d,paint)
+            paint.color=0xffe9e9ef.toInt();canvas.drawRoundRect(trackLeft,y,trackRight,y+22*d,4*d,4*d,paint)
+            paint.color=if(row.selected)0xff007aff.toInt() else 0xff9dc9ff.toInt()
             row.ranges.filter{(a,b)->a<end&&b>start}.forEach{(a,b)->canvas.drawRect(x(a),y,maxOf(x(a)+1f,x(b)).coerceAtMost(trackRight),y+22*d,paint)}
         }
-        if(marker in start..end){paint.color=0xffffd2b5.toInt();paint.strokeWidth=2*d;canvas.drawLine(x(marker),18*d,x(marker),height.toFloat()-6*d,paint)}
+        if(marker in start..end){paint.color=0xff007aff.toInt();paint.strokeWidth=2*d;canvas.drawLine(x(marker),18*d,x(marker),height.toFloat()-6*d,paint)}
     }
     override fun onTouchEvent(event:android.view.MotionEvent):Boolean{
         if(!isEnabled||end<=start||trackRight<=trackLeft)return false
@@ -1172,9 +1192,9 @@ internal fun archiveCatalogueCache(entries:List<Triple<Long,Long,Long>>,captured
     return JSONObject().put("schema",1).put("capturedAt",capturedAt).put("entries",rows)
 }
 
-// Shared compact dark controls for the normal Timeline and separate Lab.
+// Shared light controls for the normal Timeline and separate Lab.
 private fun archiveFont(context:Context,weight:Int):Typeface{
-    val base=try{Typeface.createFromAsset(context.assets,"player/sn-pro.ttf")}catch(_:Exception){Typeface.DEFAULT}
+    val base=Typeface.create("sans-serif",Typeface.NORMAL)
     return if(Build.VERSION.SDK_INT>=28)Typeface.create(base,weight,false) else Typeface.create(base,if(weight>=700)Typeface.BOLD else Typeface.NORMAL)
 }
 private fun archiveButton(context:Context,title:String,action:()->Unit):Button=Button(context).apply{
@@ -1182,9 +1202,10 @@ private fun archiveButton(context:Context,title:String,action:()->Unit):Button=B
     minHeight=0;minimumHeight=0;minWidth=0;minimumWidth=0
     val d=resources.displayMetrics.density
     setPadding((8*d).toInt(),(4*d).toInt(),(8*d).toInt(),(4*d).toInt())
-    background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=9*d;setColor(0xff243344.toInt());setStroke(d.toInt().coerceAtLeast(1),0xff304050.toInt())}
+    fun bg(color:Int)=android.graphics.drawable.GradientDrawable().apply{cornerRadius=10*d;setColor(color)}
+    background=android.graphics.drawable.StateListDrawable().apply{addState(intArrayOf(android.R.attr.state_selected),bg(0xff007aff.toInt()));addState(intArrayOf(),bg(0xffffffff.toInt()))}
     val states=arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf(android.R.attr.state_selected),intArrayOf())
-    setTextColor(android.content.res.ColorStateList(states,intArrayOf(0xff68798a.toInt(),0xffff8c60.toInt(),0xfff1f5f9.toInt())))
+    setTextColor(android.content.res.ColorStateList(states,intArrayOf(0xff9b9ba5.toInt(),0xffffffff.toInt(),0xff1c1c1e.toInt())))
     setOnClickListener{action()}
 }
 internal fun archiveCoverageWindow(dayStart:Long,dayEnd:Long,marker:Long,hours:Int):Pair<Long,Long>{
@@ -1229,4 +1250,20 @@ internal fun archiveOpeningFrame(file:File,expectedHash:String):android.graphics
             }
         }finally{reader.release()}
     }catch(_:Exception){null}
+}
+
+/** Matches the web navigation without a bundled icon library. */
+private fun archiveNavIcon(context:Context,target:String,color:Int):android.graphics.drawable.Drawable{
+    val size=(23*context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+    val bitmap=android.graphics.Bitmap.createBitmap(size,size,android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas=android.graphics.Canvas(bitmap)
+    canvas.scale(size/24f,size/24f)
+    val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{this.color=color;style=android.graphics.Paint.Style.STROKE;strokeWidth=1.8f;strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND}
+    val path=android.graphics.Path()
+    when(target){
+        "home"->{path.moveTo(3f,10f);path.lineTo(12f,3f);path.lineTo(21f,10f);path.lineTo(21f,21f);path.lineTo(15f,21f);path.lineTo(15f,14f);path.lineTo(9f,14f);path.lineTo(9f,21f);path.lineTo(3f,21f);path.close();canvas.drawPath(path,paint)}
+        "timeline"->{canvas.drawRoundRect(3f,5f,21f,21f,3f,3f,paint);canvas.drawLine(7f,3f,7f,8f,paint);canvas.drawLine(17f,3f,17f,8f,paint);canvas.drawLine(3f,10f,21f,10f,paint);for(y in listOf(14f,18f))for(x in listOf(7f,13f))canvas.drawLine(x,y,x+3f,y,paint)}
+        else->{canvas.drawCircle(12f,7f,4f,paint);canvas.drawArc(4f,13f,20f,27f,180f,180f,false,paint)}
+    }
+    return android.graphics.drawable.BitmapDrawable(context.resources,bitmap).apply{setBounds(0,0,size,size)}
 }

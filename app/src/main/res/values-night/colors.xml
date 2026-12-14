@@ -1,9 +1,9 @@
 <resources>
 <color name="icon_background">#102F39</color>
-<color name="app_background">#0C141C</color>
-<color name="app_panel">#15212C</color>
-<color name="app_text">#EDF4F8</color>
-<color name="app_muted">#A1B2C0</color>
-<color name="app_accent">#74E2D2</color>
-<color name="app_soft">#1E2E39</color>
+<color name="app_background">#F2F2F7</color>
+<color name="app_panel">#FFFFFF</color>
+<color name="app_text">#1C1C1E</color>
+<color name="app_muted">#62626C</color>
+<color name="app_accent">#007AFF</color>
+<color name="app_soft">#E9E9EF</color>
 </resources>

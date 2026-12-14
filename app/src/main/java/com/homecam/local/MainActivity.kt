@@ -217,12 +217,9 @@ class MainActivity : ComponentActivity() {
 
     private fun applySystemColors() {
         window.statusBarColor = getColor(R.color.app_background)
-        window.navigationBarColor = getColor(R.color.app_background)
-        // The bundled player is consistently dark, independent of the phone theme.
-        window.statusBarColor = Color.rgb(16,25,35)
-        window.navigationBarColor = Color.rgb(16,25,35)
+        window.navigationBarColor = Color.WHITE
         val flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        window.decorView.systemUiVisibility = window.decorView.systemUiVisibility and flags.inv()
+        window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or flags
     }
 
     private fun loading(message: String) {
@@ -316,7 +313,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showWeb(control: EngineControl, mediaTicket: String, socket: String, base: String) {
-        frame = FrameLayout(this).apply{setBackgroundColor(Color.rgb(16,25,35))}
+        frame = FrameLayout(this).apply{setBackgroundColor(getColor(R.color.app_background))}
         val warmed = preparedWeb
         preparedWeb = null
         val player = try { warmed ?: newWebView() } catch (_: RuntimeException) {

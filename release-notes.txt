@@ -1,3 +1,3 @@
-• Visual three-column recording hour cards with manually confirmed camera thumbnails for the current session.
-• Opening-frame fallback from verified local MP4 using Android's built-in decoder; no new dependency or camera download.
-• Collapse protocol diagnostics and event testing, keeping manual SD retrieval and existing safeguards unchanged.
+• Light iOS-inspired interface across Home, Recordings and Me: white cards, blue accents, matching icon navigation and light system bars.
+• Compact grouped Me settings; developer tests collapsed; update check remains visible.
+• Tap an hour to open its focused recording controls and preview, with All hours to return. Existing local playback and safeguards unchanged.

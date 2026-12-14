@@ -1227,6 +1227,7 @@ async function refreshAccounts(){
         $('accounts').replaceChildren(...ids.map((id,i)=>new Option('Saved account '+(i+1),id)));
         $('login').hidden=ids.length>0;$('signedIn').hidden=ids.length===0;$('discover').hidden=ids.length===0;$('sync').hidden=ids.length===0;accountsLoaded=true;
         firstLogin=ids.length===0;
+        if(firstLogin)$('accountGroup').open=true;
         return ids;
     }catch(e){setupStatus(e.message);return [];}
     finally{loadingAccounts=false;}
@@ -1236,6 +1237,7 @@ async function openSetup(){
     if(!accountsLoaded)await refreshAccounts();
     try{await getPrefs();$('region').value=prefs.region;$('auto').checked=firstLogin||prefs.auto;}catch{}
     $('intro').hidden=!firstLogin;
+    if(firstLogin)$('accountGroup').open=true;
 }
 async function resumeOnboarding(){
     if(onboardingAttempted)return;onboardingAttempted=true;
