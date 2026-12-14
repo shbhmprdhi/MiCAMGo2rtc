@@ -182,7 +182,7 @@ internal class ArchiveLab(
         status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
         if(timelineMode){galleryCancel=button("Cancel camera request"){cancel()};galleryCancel.visibility=View.GONE}
         val sdStart=layout.childCount
-        index = button(if(timelineMode)"Refresh SD" else "1 · Retrieve index") { run(false,loadPreviews=timelineMode) }
+        index = button(if(timelineMode)"Refresh SD + previews" else "1 · Retrieve index") { run(false,loadPreviews=timelineMode) }
         if(timelineMode){
             dates=Spinner(ui);layout.addView(dates);dates.visibility=View.GONE
             dateStrip=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL}
@@ -260,7 +260,7 @@ internal class ArchiveLab(
             if (!playing || closed) return@setOnPreparedListener
             player.setOnSeekCompleteListener {
                 if(playing&&!closed&&initialSeekMs>0){
-                    initialSeekMs=0L;video.start();status.text="Playing recording"
+                    initialSeekMs=0L;video.start();status.text=if(sdPlaying)"Playing clip ${visibleEntries.sortedBy{it.start}.indexOfFirst{it.start==selectedStart}+1} of ${visibleEntries.size}" else "Playing recording"
                 }
                 if (seekStart >= 0 && playing && !closed) {
                     record(JSONObject().put("event","seek-complete").put("elapsedMs",SystemClock.elapsedRealtime()-seekStart))
@@ -507,12 +507,13 @@ internal class ArchiveLab(
         val detailBitmap=chosen?.let{cameraThumbs.get(thumbKey(id,it)) ?: localThumbs.get(thumbKey(id,it))}
         hourPreview.setImageBitmap(detailBitmap);hourPreview.visibility=if(detailBitmap!=null&&!playing)View.VISIBLE else View.GONE
         minuteButton.text=chosen?.let{"Time  "+timeFormat.format(java.util.Date(selectedPlaybackTime?.second ?: it.start*1000))+"  ·  "+it.duration+"s"} ?: "Choose time"
+        val previewHours=dayEntries.groupBy{archiveHour(it.start,zone)}.values.count{hour->hour.any{cameraThumbs.get(thumbKey(id,it))!=null||localThumbs.get(thumbKey(id,it))!=null}}
         cacheStatus.text=when{
             engineBlocked->"Engine recovery required. Stop the engine, reopen app, then Refresh SD."
             cachedAt[id]==null->"No recordings loaded"
             (expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()&&(remaining[id] ?: 0)>0->"SD recordings available"
             else->"Saved dates · refresh to access SD"
-        }
+        }+if(hours.isNotEmpty())" · $previewHours/${hours.size} previews" else ""
         val date=day?.let{java.time.LocalDate.parse(it)}
         if(date!=null&&selectedHour!=null){
             val start=date.atTime(selectedHour!!,0).atZone(zone).toInstant().toEpochMilli()
@@ -624,8 +625,13 @@ internal class ArchiveLab(
         selectedStart=next.start;selectedPlaybackTime=null;hourDetailOpen=true;refreshClips()
         val saved=localFiles().firstOrNull{localRecordKey(it)==thumbKey(id,next)}
         if(!archiveClipsTouch(current.start,current.duration,next.start)){status.text="Recording gap. Tap Continue hour to play the next recording.";return}
-        if(saved==null){status.text="Next clip is on SD. Tap Continue hour to retrieve it within the current camera limits.";return}
-        playingHour=true;startPlayback(saved,true)
+        if(saved!=null){playingHour=true;startPlayback(saved,true);return}
+        // Explicit foreground Play hour may continue only within the current snapshot.
+        // Never refresh, retry or renew credentials automatically at a clip boundary.
+        if(!engineBlocked&&selectionCamera==id&&!selection.isNullOrEmpty()&&(remaining[id] ?: 0)>0&&(expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()){
+            playingHour=true;run(true,playKey=thumbKey(id,next));return
+        }
+        status.text="Hour paused at SD-only clip. Current camera batch exhausted or expired."
     }
     private fun playSelectedSD(){
         if(closed||busy||playing||!timelineMode)return
@@ -1421,11 +1427,12 @@ internal fun archivePreviewFile(dir:File,key:String):File?{
 }
 internal fun readArchivePreview(dir:File,key:String):android.graphics.Bitmap?{
     val file=archivePreviewFile(dir,key) ?: return null
-    if(!file.isFile||file.length() !in 1L..524288L)return null
+    if(!file.isFile)return null
+    if(file.length() !in 1L..524288L){file.delete();return null}
     return try{
         val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
         android.graphics.BitmapFactory.decodeFile(file.absolutePath,bounds)
-        if(bounds.outWidth!=320||bounds.outHeight!=180)null else android.graphics.BitmapFactory.decodeFile(file.absolutePath)
+        if(bounds.outWidth!=320||bounds.outHeight!=180){file.delete();null} else android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.also{} ?: run{file.delete();null}
     }catch(_:Exception){null}
 }
 internal fun writeArchivePreview(dir:File,key:String,bitmap:android.graphics.Bitmap){
