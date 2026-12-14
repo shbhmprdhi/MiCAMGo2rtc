@@ -114,6 +114,8 @@ internal class ArchiveLab(
     private var selectedHour:Int?=null
     private var selectedDay:String?=null
     private var selectedStart:Long?=null
+    private var selectedPlaybackTime:Pair<String,Long>?=null
+    private var initialSeekMs=0L
     private var galleryCamera=""
     private var engineBlocked=false
     private var sync: ArchiveLocalSync? = null
@@ -203,7 +205,10 @@ internal class ArchiveLab(
             label("Selected hour coverage").visibility=View.GONE
             track=ArchiveTimelineStrip(context){at ->
                 val chosen=visibleEntries.firstOrNull{at>=it.start*1000&&at<(it.start+it.duration)*1000}
-                if(chosen!=null){selectedStart=chosen.start;refreshClips()} else status.text="No completed recording at that time."
+                if(chosen!=null){
+                    val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return@ArchiveTimelineStrip
+                    selectedStart=chosen.start;selectedPlaybackTime=thumbKey(id,chosen) to at;refreshClips()
+                } else status.text="No completed recording at that time."
             };layout.addView(track,LinearLayout.LayoutParams(-1,dp(86)));track.visibility=View.GONE
             val zoom=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL}
             for(hours in listOf(24,6,1))zoom.addView(archiveButton(ui,if(hours==24)"Day" else "${hours}h"){
@@ -251,6 +256,9 @@ internal class ArchiveLab(
         video.setOnPreparedListener { player ->
             if (!playing || closed) return@setOnPreparedListener
             player.setOnSeekCompleteListener {
+                if(playing&&!closed&&initialSeekMs>0){
+                    initialSeekMs=0L;video.start();status.text="Playing recording"
+                }
                 if (seekStart >= 0 && playing && !closed) {
                     record(JSONObject().put("event","seek-complete").put("elapsedMs",SystemClock.elapsedRealtime()-seekStart))
                     seekStart = -1
@@ -259,6 +267,18 @@ internal class ArchiveLab(
             record(JSONObject().put("event","playback-prepared").put("prepareMs",SystemClock.elapsedRealtime()-playbackStart)
                 .put("durationMs",video.duration).put("width",player.videoWidth).put("height",player.videoHeight))
             seek.isEnabled = video.duration > 0
+            if(initialSeekMs>0){
+                if(initialSeekMs>=video.duration.toLong()){
+                    val attempt=playbackStart
+                    video.post{if(playing&&!closed&&playbackStart==attempt){stopPlayback();status.text="Selected time is outside the playable file."}}
+                }else{
+                    seekStart=SystemClock.elapsedRealtime()
+                    try{player.seekTo(initialSeekMs,MediaPlayer.SEEK_CLOSEST)}catch(_:Exception){
+                        val attempt=playbackStart
+                        video.post{if(playing&&!closed&&playbackStart==attempt){stopPlayback();status.text="Could not seek to selected time; recording retained."}}
+                    }
+                }
+            }
         }
         video.setOnInfoListener { _, what, _ ->
             if (playing && !closed && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START)
@@ -407,7 +427,7 @@ internal class ArchiveLab(
     private fun refreshDates(){
         if(!timelineMode||!::dates.isInitialized)return
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
-        if(galleryCamera!=id){galleryCamera=id;selectedDay=null;selectedHour=null;selectedStart=null;hourDetailOpen=false}
+        if(galleryCamera!=id){galleryCamera=id;selectedDay=null;selectedHour=null;selectedStart=null;selectedPlaybackTime=null;hourDetailOpen=false}
         dateKeys=catalogues[id].orEmpty().map{it.day}.distinct().sortedDescending()
         if(selectedDay==null||dateKeys.none{it==selectedDay}){selectedDay=dateKeys.firstOrNull();selectedHour=null;selectedStart=null;hourDetailOpen=false}
         dates.visibility=View.GONE
@@ -424,6 +444,7 @@ internal class ArchiveLab(
         visibleEntries=dayEntries.filter{archiveHour(it.start,zone)==selectedHour}.sortedByDescending{it.start}
         if(visibleEntries.none{it.start==selectedStart})selectedStart=visibleEntries.firstOrNull()?.start
         val chosen=visibleEntries.firstOrNull{it.start==selectedStart}
+        if(chosen==null||selectedPlaybackTime?.first!=thumbKey(id,chosen))selectedPlaybackTime=null
         selection=chosen?.token?.takeIf{it.isNotEmpty()}
         selectionCamera=id
         clips.visibility=View.GONE
@@ -433,7 +454,7 @@ internal class ArchiveLab(
             for(delta in -3L..3L){
                 val date=center.plusDays(delta);val key=date.toString()
                 val b=archiveButton(dateStrip.context,date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,java.util.Locale.getDefault())+"\n"+date.dayOfMonth){
-                    if(!busy&&!playing&&key in dateKeys){selectedDay=key;selectedHour=null;selectedStart=null;hourDetailOpen=false;refreshClips()}
+                    if(!busy&&!playing&&key in dateKeys){selectedDay=key;selectedHour=null;selectedStart=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips()}
                 }.apply{isEnabled=key in dateKeys;isSelected=key==day}
                 dateStrip.addView(b,LinearLayout.LayoutParams(dp(44),dp(42)).apply{marginEnd=dp(3)})
             }
@@ -456,7 +477,7 @@ internal class ArchiveLab(
                     background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(0xffe9e9ef.toInt());setStroke(dp(if(hour==selectedHour)2 else 1).coerceAtLeast(1),if(hour==selectedHour)0xff007aff.toInt() else 0xffe5e5ea.toInt())}
                     setPadding(dp(3),dp(3),dp(3),dp(3))
                     contentDescription=label+if(bitmap!=null)", preview at "+timeFormat.format(java.util.Date(representative!!.start*1000)) else ", no preview"
-                    setOnClickListener{if(!busy&&!playing){selectedHour=hour;selectedStart=representative?.start;hourDetailOpen=true;refreshClips()}}
+                    setOnClickListener{if(!busy&&!playing){selectedHour=hour;selectedStart=representative?.start;selectedPlaybackTime=null;hourDetailOpen=true;refreshClips()}}
                 }
                 tile.addView(ImageView(hourGrid.context).apply{
                     setBackgroundColor(0xfff2f2f7.toInt());scaleType=if(bitmap!=null)ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
@@ -475,7 +496,7 @@ internal class ArchiveLab(
         hourDetail.visibility=if(hourDetailOpen&&chosen!=null)View.VISIBLE else View.GONE
         val detailBitmap=chosen?.let{cameraThumbs.get(thumbKey(id,it)) ?: localThumbs.get(thumbKey(id,it))}
         hourPreview.setImageBitmap(detailBitmap);hourPreview.visibility=if(detailBitmap!=null&&!playing)View.VISIBLE else View.GONE
-        minuteButton.text=chosen?.let{"Time  "+timeFormat.format(java.util.Date(it.start*1000))+"  ·  "+it.duration+"s"} ?: "Choose time"
+        minuteButton.text=chosen?.let{"Time  "+timeFormat.format(java.util.Date(selectedPlaybackTime?.second ?: it.start*1000))+"  ·  "+it.duration+"s"} ?: "Choose time"
         cacheStatus.text=when{
             engineBlocked->"Engine recovery required. Stop the engine, reopen app, then Refresh SD."
             cachedAt[id]==null->"No recordings loaded"
@@ -488,7 +509,7 @@ internal class ArchiveLab(
             dayStartMs=start;dayEndMs=start+3600000L
             dayRows=listOf(ArchiveTimelineRow("Selected",true,visibleEntries.map{it.start*1000 to (it.start+it.duration)*1000}))
             rangeHours=1
-            renderCoverage(chosen?.start?.times(1000) ?: -1L)
+            renderCoverage(selectedPlaybackTime?.second ?: chosen?.start?.times(1000) ?: -1L)
         }else{dayStartMs=0;dayEndMs=0;dayRows=emptyList();renderCoverage(-1)}
         updateButtons()
         if(chosen!=null && ::sdSection.isInitialized && sdSection.visibility==View.VISIBLE && !busy && !playing && cameraThumbs.get(thumbKey(id,chosen))==null && localThumbs.get(thumbKey(id,chosen))==null){
@@ -500,20 +521,23 @@ internal class ArchiveLab(
         val ordered=visibleEntries.sortedBy{it.start}
         val at=ordered.indexOfFirst{it.start==selectedStart}
         val next=ordered.getOrNull(at+direction) ?: return
-        selectedStart=next.start;refreshClips()
+        selectedStart=next.start;selectedPlaybackTime=null;refreshClips()
     }
     private fun chooseMinute(){
         if(busy||playing||visibleEntries.isEmpty())return
         val zone=java.time.ZoneId.systemDefault()
-        val current=java.time.Instant.ofEpochSecond(selectedStart ?: visibleEntries.first().start).atZone(zone)
+        val current=java.time.Instant.ofEpochMilli(selectedPlaybackTime?.second ?: (selectedStart ?: visibleEntries.first().start)*1000).atZone(zone)
         android.app.TimePickerDialog(context,{_,hour,minute->
             val date=selectedDay?.let{java.time.LocalDate.parse(it)}
             val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id
             if(date!=null&&id!=null){
                 val target=date.atTime(hour,minute).atZone(zone).toEpochSecond()
-                val candidates=catalogues[id].orEmpty().filter{it.day==selectedDay&&archiveHour(it.start,zone)==hour}
-                val chosen=candidates.firstOrNull{target>=it.start&&target<it.start+it.duration} ?: candidates.minByOrNull{kotlin.math.abs(it.start-target)}
-                if(chosen==null)status.text="No recording in that hour." else{selectedHour=hour;selectedStart=chosen.start;refreshClips()}
+                val candidates=catalogues[id].orEmpty().filter{it.day==selectedDay}
+                val chosen=candidates.filter{archivePlaybackOffsetMs(it.start,it.duration,target*1000)!=null}.maxByOrNull{it.start}
+                if(chosen==null)status.text="No completed recording at that time." else{
+                    selectedHour=archiveHour(chosen.start,zone);selectedStart=chosen.start
+                    selectedPlaybackTime=thumbKey(id,chosen) to (target*1000);refreshClips()
+                }
             }
         },current.hour,current.minute,true).show()
     }
@@ -631,7 +655,7 @@ internal class ArchiveLab(
         val picker=android.app.DatePickerDialog(context,{_,y,m,d ->
             val key=java.time.LocalDate.of(y,m+1,d).toString()
             val i=dateKeys.indexOf(key)
-            if(i>=0){selectedDay=key;selectedHour=null;selectedStart=null;hourDetailOpen=false;refreshClips()} else status.text="No completed catalogue recording on this date."
+            if(i>=0){selectedDay=key;selectedHour=null;selectedStart=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips()} else status.text="No completed catalogue recording on this date."
         },date.year,date.monthValue-1,date.dayOfMonth)
         val zone=java.time.ZoneId.systemDefault()
         picker.datePicker.minDate=java.time.LocalDate.parse(dateKeys.minOrNull()!!).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -920,6 +944,15 @@ internal class ArchiveLab(
             else host.addView(video,host.indexOfChild(localPreview)+1,LinearLayout.LayoutParams(-1,dp(220)))
             sdPlaying=fromSD
         }
+        initialSeekMs=0L
+        if(fromSD){
+            val m=metadata(f)
+            selectedPlaybackTime?.takeIf{it.first==localRecordKey(f)}?.let{target->
+                initialSeekMs=archivePlaybackOffsetMs(m.optLong("start",-1),m.optLong("duration",-1),target.second) ?: run{
+                    status.text="Selected time is outside this recording.";return
+                }
+            }
+        }
         playing = true
         playbackStart = SystemClock.elapsedRealtime()
         playbackId=try{JSONObject(localMeta.getString(f.name,"{}") ?: "{}").optString("operationId")}catch(_:Exception){""}
@@ -927,8 +960,9 @@ internal class ArchiveLab(
         video.visibility = View.VISIBLE
         if(::localPreview.isInitialized)localPreview.visibility=View.GONE
         video.setVideoPath(f.absolutePath)
-        video.start()
-        status.text = if(timelineMode)"Playing recording" else "Playing local candidate. Check video, audio and seek."
+        if(initialSeekMs==0L)video.start()
+        status.text = if(initialSeekMs>0)"Preparing selected time…" else if(timelineMode)"Playing recording" else "Playing local candidate. Check video, audio and seek."
+        if(timelineMode)video.post{if(playing&&!closed&&video.isShown)video.requestRectangleOnScreen(android.graphics.Rect(0,0,video.width,video.height),true)}
         updateButtons()
         worker.execute {
             val data = JSONObject().put("event","media-metadata")
@@ -963,7 +997,7 @@ internal class ArchiveLab(
     private fun stopPlayback() {
         sync?.let{it.close();return}
         if (!playing) return
-        playing = false; seekStart = -1
+        playing = false; seekStart = -1;initialSeekMs=0L
         video.stopPlayback(); video.visibility = View.GONE
         if(timelineMode&&sdPlaying){sdPlaying=false;sdVideoHost.visibility=View.GONE;if(!closed)refreshClips()}
         record(JSONObject().put("event","playback-stopped").put("elapsedMs",SystemClock.elapsedRealtime()-playbackStart))
@@ -1310,6 +1344,14 @@ internal fun archiveCoverageWindow(dayStart:Long,dayEnd:Long,marker:Long,hours:I
 
 internal fun archiveHour(start:Long,zone:java.time.ZoneId):Int=java.time.Instant.ofEpochSecond(start).atZone(zone).hour
 internal fun archiveHourGroups(starts:List<Long>,zone:java.time.ZoneId):Map<Int,List<Long>> = starts.groupBy{archiveHour(it,zone)}.toSortedMap(compareByDescending{it})
+
+/** Half-open recorded interval; no nearest-clip substitution for a gap. */
+internal fun archivePlaybackOffsetMs(startSeconds:Long,durationSeconds:Long,targetMs:Long):Long?{
+    if(startSeconds<0||durationSeconds<=0||startSeconds>Long.MAX_VALUE/1000||durationSeconds>Long.MAX_VALUE/1000)return null
+    val start=startSeconds*1000;val duration=durationSeconds*1000
+    if(start>Long.MAX_VALUE-duration||targetMs<start||targetMs>=start+duration)return null
+    return targetMs-start
+}
 
 /** No network or new dependency. Never match across cameras, times, durations or flags. */
 internal fun archiveThumbnailKey(camera:String,start:Long,duration:Long,flags:Long):String{
