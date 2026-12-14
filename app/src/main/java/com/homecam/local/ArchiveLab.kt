@@ -91,7 +91,7 @@ internal class ArchiveLab(
     private var sdPlaying=false
     private lateinit var thumbnailProbeButton: Button
     private lateinit var eventProbeButton: Button
-    // Session-only bounded thumbnails; foreground explicit refresh can load at most three distinct previews.
+    // Bounded private preview cache; foreground explicit refresh can load at most three distinct previews.
     private val cameraThumbs=android.util.LruCache<String,android.graphics.Bitmap>(32)
     private val previewDir=File(context.noBackupFilesDir,"archive-previews")
     private var previewDayRequest=""
@@ -598,12 +598,14 @@ internal class ArchiveLab(
         val request="$id:$day"
         if(previewDayRequest==request)return
         previewDayRequest=request
-        val keys=entries.groupBy{archiveHour(it.start,java.time.ZoneId.systemDefault())}.values.mapNotNull{hour->
-            hour.sortedByDescending{it.start}.firstOrNull{archivePreviewFile(previewDir,thumbKey(id,it))?.isFile==true}?.let{thumbKey(id,it)}
-        }.take(24)
-        if(keys.isEmpty())return
         worker.execute{
-            val decoded=keys.mapNotNull{key->readArchivePreview(previewDir,key)?.let{key to it}}
+            val zone=java.time.ZoneId.systemDefault()
+            val decoded=entries.groupBy{archiveHour(it.start,zone)}.values.take(24).mapNotNull{hour->
+                hour.sortedByDescending{it.start}.firstNotNullOfOrNull{entry->
+                    val key=thumbKey(id,entry)
+                    readArchivePreview(previewDir,key)?.let{key to it}
+                }
+            }
             context.runOnUiThread{
                 if(closed||previewDayRequest!=request){decoded.forEach{it.second.recycle()};return@runOnUiThread}
                 decoded.forEach{(key,bitmap)->cameraThumbs.put(key,bitmap)}
@@ -621,8 +623,8 @@ internal class ArchiveLab(
         if(current==null||next==null){status.text="End of selected hour.";return}
         selectedStart=next.start;selectedPlaybackTime=null;hourDetailOpen=true;refreshClips()
         val saved=localFiles().firstOrNull{localRecordKey(it)==thumbKey(id,next)}
-        if(next.start>current.start+current.duration){status.text="Recording gap. Tap Continue hour to play the next recording.";return}
-        if(saved==null){status.text="Next clip is on SD. Tap Continue hour to retrieve it.";return}
+        if(!archiveClipsTouch(current.start,current.duration,next.start)){status.text="Recording gap. Tap Continue hour to play the next recording.";return}
+        if(saved==null){status.text="Next clip is on SD. Tap Continue hour to retrieve it within the current camera limits.";return}
         playingHour=true;startPlayback(saved,true)
     }
     private fun playSelectedSD(){
@@ -841,7 +843,7 @@ internal class ArchiveLab(
                     control.archive(it,camera.id,token,part,flag,requestId,timelineMode&&!file&&!eventProbe&&!thumbnailProbe,eventProbe,thumbnailProbe,if(thumbnailProbe) { original ->
                         val bitmap=android.graphics.BitmapFactory.decodeByteArray(original,0,original.size) ?: throw IOException("Thumbnail decode")
                         if(bitmap.width!=640||bitmap.height!=360){bitmap.recycle();throw IOException("Thumbnail dimensions")}
-                        preview=bitmap
+                        preview=android.graphics.Bitmap.createScaledBitmap(bitmap,320,180,true).also{if(it!==bitmap)bitmap.recycle()}
                     } else null)
                 }
                 val engineReport = response.getJSONObject("report")
@@ -1408,6 +1410,10 @@ internal fun archiveThumbnailKey(camera:String,start:Long,duration:Long,flags:Lo
     if(!camera.matches(Regex("[0-9a-f]{32}"))||start !in 1577836800L..4294967295L||duration !in 1L..4294967295L||flags !in 0L..4294967295L)return ""
     return "$camera:$start:$duration:$flags"
 }
+/** Only adjacent/overlapping catalogue clips can continue without a gap prompt. */
+internal fun archiveClipsTouch(start:Long,duration:Long,next:Long):Boolean =
+    start>=0&&duration>0&&start<=Long.MAX_VALUE-duration&&next>start&&next<=start+duration
+
 /** Private derived preview cache; no video bytes or reusable capabilities. */
 internal fun archivePreviewFile(dir:File,key:String):File?{
     if(!key.matches(Regex("[0-9a-f]{32}:[0-9]{1,10}:[0-9]{1,10}:[0-9]{1,10}")))return null
