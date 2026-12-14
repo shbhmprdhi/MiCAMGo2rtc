@@ -187,3 +187,20 @@ func TestHomeCamRegistryArchiveEventProbe(t *testing.T){
     }
     if calls!=1{t.Fatal("unexpected probe calls")}
 }
+
+func TestHomeCamRegistryThumbnailProbe(t *testing.T){
+    id:=strings.Repeat("a",32);token:=strings.Repeat("b",32);req:=strings.Repeat("c",32)
+    calls:=0
+    thumb:=func(_ context.Context,c,s string)miss.HomeCamRDTLabResult{
+        calls++;if c!=id||s!=token{t.Fatal("selection")}
+        return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Schema:1,Operation:"thumbnail-probe",Outcome:"jpeg-observed"}}
+    }
+    for _,extra:=range []string{"&path=foo.jpeg",""}{
+        r:=httptest.NewRequest("POST","/archive",strings.NewReader("op=thumbnail-probe&camera="+id+"&selection="+token+"&request="+req+extra))
+        r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+        w:=httptest.NewRecorder();serveHomeCamArchiveLabWithProbes(w,r,nil,nil,nil,thumb)
+        want:=200;if extra!=""{want=400}
+        if w.Code!=want{t.Fatal(w.Code,want)}
+    }
+    if calls!=1{t.Fatal("unexpected probe calls")}
+}

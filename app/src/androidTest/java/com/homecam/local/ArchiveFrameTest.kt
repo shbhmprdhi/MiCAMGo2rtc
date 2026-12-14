@@ -86,6 +86,18 @@ class ArchiveFrameTest {
         assertEquals(listOf(a),hours[9])
         assertTrue(archiveHourGroups(emptyList(),zone).isEmpty())
     }
+    @Test fun thumbnailProbeReportOnly(){
+        fun frame(op:String):ByteArray {
+            val report=JSONObject().put("Schema",1).put("Operation",op).put("Outcome","jpeg-observed")
+                .put("Candidate",JSONObject().put("Bytes",0).put("SHA256",""))
+            val meta=JSONObject().put("report",report).put("selection","").toString().toByteArray()
+            return ByteArrayOutputStream().also{stream->DataOutputStream(stream).use{it.writeInt(meta.size);it.write(meta)}}.toByteArray()
+        }
+        val good=frame("thumbnail-probe")
+        assertEquals("jpeg-observed",control.decodeArchiveFrame(ByteArrayInputStream(good),good.size,null,AtomicBoolean(false),thumbnailProbe=true).getJSONObject("report").getString("Outcome"))
+        val wrong=frame("event-probe")
+        rejected{control.decodeArchiveFrame(ByteArrayInputStream(wrong),wrong.size,null,AtomicBoolean(false),thumbnailProbe=true)}
+    }
     @Test fun boundedOriginalBytesAndHash(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val file=File.createTempFile("archive-test",".part",context.cacheDir)

@@ -239,6 +239,9 @@ func(f *homeCamRDTLabFake) File(ctx context.Context,_ HomeCamRDTClip)([]byte,str
     if f.file!=nil{return f.file(ctx)}
     return f.body,f.mode,nil
 }
+func(f *homeCamRDTLabFake) ThumbnailProbe(context.Context,HomeCamRDTClip)(HomeCamRDTThumbnailProbe,error){
+    return HomeCamRDTThumbnailProbe{Format:"jpeg-observed",JPEG:HomeCamRDTThumbnailShape{Bytes:123,Width:640,Height:360}},nil
+}
 func(f *homeCamRDTLabFake) EventProbe(context.Context,HomeCamRDTClip)(HomeCamRDTEventShape,error){
     f.eventCalls++
     return HomeCamRDTEventShape{Format:"disk-shape-observed",Records:2,Raw0:1,Raw1:1},nil
@@ -469,4 +472,35 @@ func TestHomeCamRDTThumbnailOffline(t *testing.T){
     out.Reset()
     if e=jpeg.Encode(&out,image.NewRGBA(image.Rect(0,0,320,180)),nil);e!=nil{t.Fatal(e)}
     if _,e=inspectHomeCamRDTThumbnail(out.Bytes());e==nil{t.Fatal("unexpected dimensions accepted")}
+}
+
+func TestHomeCamRDTThumbnailWire(t *testing.T){
+    var out bytes.Buffer
+    if e:=jpeg.Encode(&out,image.NewRGBA(image.Rect(0,0,640,360)),nil);e!=nil{t.Fatal(e)}
+    jpg:=out.Bytes()
+    header:=binary.LittleEndian.AppendUint32(nil,rdtThumbnailCommand)
+    header=binary.LittleEndian.AppendUint32(header,uint32(len(jpg)))
+    frame:=append(append(header,0,0,0,0),jpg...)
+    chunks:=[][]byte{frame[:24],frame[24:]}
+    shape,e:=readHomeCamRDTThumbnail(func()([]byte,error){if len(chunks)==0{return nil,io.EOF};c:=chunks[0];chunks=chunks[1:];return c,nil},time.Now())
+    sum:=sha256.Sum256(jpg)
+    if e!=nil||shape.Format!="jpeg-observed"||shape.Received!=len(jpg)+4||shape.JPEG.Width!=640||shape.SHA256!=hex.EncodeToString(sum[:]){t.Fatal(shape,e)}
+    for _,bad:=range [][]byte{append(append([]byte(nil),frame...),0),append(append([]byte(nil),frame[:8]...),append([]byte{1,0,0,0},jpg...)...)}{
+        shape,e=readHomeCamRDTThumbnail(func()([]byte,error){return bad,nil},time.Now())
+        if e!=nil||shape.SHA256!=""||shape.Format=="jpeg-observed"{t.Fatal("invalid reply",shape,e)}
+    }
+    chunks=[][]byte{frame[:len(frame)-1]}
+    shape,e=readHomeCamRDTThumbnail(func()([]byte,error){if len(chunks)==0{return nil,io.EOF};c:=chunks[0];chunks=chunks[1:];return c,nil},time.Now())
+    if e==nil||shape.Format!="incomplete-response"||shape.SHA256!=""{t.Fatal(shape,e)}
+}
+func TestHomeCamRDTThumbnailAdmission(t *testing.T){
+    l,f,resolves,_:=homeCamRDTLabFixture()
+    ctx:=context.Background()
+    cat:=l.Catalogue(ctx,"a");token:=cat.Catalogue[0].Token
+    if l.ThumbnailProbe(ctx,"b",token).Report.Outcome!="invalid-selection"||*resolves!=1{t.Fatal("cross camera")}
+    got:=l.ThumbnailProbe(ctx,"a",token)
+    if got.Report.Outcome!="jpeg-observed"||got.Report.ThumbnailShape.JPEG.Width!=640||len(got.Body)!=0||got.Selection!=""{t.Fatal(got.Report)}
+    if l.ThumbnailProbe(ctx,"a",token).Report.Outcome!="invalid-selection"{t.Fatal("replay")}
+    if l.EventProbe(ctx,"a",token).Report.Outcome!="disk-shape-observed"{t.Fatal("event allowance consumed")}
+    if l.Download(ctx,"a",token).Report.Outcome!="ok"||f.fileCalls!=1{t.Fatal("download allowance consumed")}
 }

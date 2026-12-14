@@ -1,3 +1,2 @@
-• Retire NAS Lab entirely: remove runtime UI, bridge, local port check and related tests after physical Android preflight; preserve historical documentation only.
-• Prepare offline bounded JPEG validation for the observed 640×360 SD thumbnail format; synthetic regression tests, no RDT5 request until historical selector is established.
-• Preserve RDT11 diagnostics, existing gallery and archive safeguards. No automatic uploads or camera workloads.
+• Experimental historical RDT5 thumbnail probe based on C400 firmware evidence: one explicitly selected completed recording, same timestamp selector as RDT1, bounded JPEG reply and report-only verification.
+• No JPEG persistence or gallery labels until physical historical identity is verified. No automatic requests, retries or gate bypass. NAS remains retired.
