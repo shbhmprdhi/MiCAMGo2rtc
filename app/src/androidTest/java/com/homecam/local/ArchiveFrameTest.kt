@@ -50,6 +50,13 @@ class ArchiveFrameTest {
         assertNull(archiveOverlap(1000,1000,2000,1000))
         assertNull(archiveOverlap(Long.MAX_VALUE-10,20,0,2000))
     }
+    @Test fun continuationNeverRefreshesExhaustedOrExpiredSnapshot(){
+        assertTrue(archiveCanContinueSD(false,true,1,100,99))
+        assertFalse(archiveCanContinueSD(false,true,0,100,99))
+        assertFalse(archiveCanContinueSD(false,true,1,100,100))
+        assertFalse(archiveCanContinueSD(false,false,1,100,99))
+        assertFalse(archiveCanContinueSD(true,true,1,100,99))
+    }
     @Test fun chronologicalContinuationStopsAtGapsAndOverflow(){
         assertTrue(archiveClipsTouch(100,60,160))
         assertTrue(archiveClipsTouch(100,60,159))
