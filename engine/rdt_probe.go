@@ -557,7 +557,8 @@ type homeCamRDTLabSelection struct {
 }
 const homeCamCatalogueLimit=20000
 const homeCamCatalogueAttempts=5
-const homeCamThumbnailAttempts=3
+// Foreground gallery: up to one normal hour plus day cover images; independent of video quota.
+const homeCamThumbnailAttempts=96
 const homeCamCatalogueLifetime=15*time.Minute
 // Catalogue metadata and capabilities are PRIVATE, never report fields.
 type HomeCamRDTCatalogueEntry struct {
