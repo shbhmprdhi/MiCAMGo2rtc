@@ -391,7 +391,7 @@ internal class TelegramCloudLab(
                     var removed=0
                     var result="No eligible saved originals."
                     if(exactFresh!=null&&originals.size!=1){continuePilot=false;result="Fresh original unavailable or ambiguous; stopped."}
-                    for(original in originals){
+                    for(original in if(continuePilot)originals else emptyList()){
                         if(closed||Thread.currentThread().isInterrupted||capsuleInternetNetwork(context)!=uplink)throw IOException("cancelled")
                         val thread=topics.getLong(original.camera)
                         val destination="$bot:$chat:$thread:${original.camera}:video"
