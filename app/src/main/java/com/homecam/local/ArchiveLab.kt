@@ -119,6 +119,8 @@ internal class ArchiveLab(
     private var selectedHour:Int?=null
     private var selectedDay:String?=null
     private var selectedStart:Long?=null
+    private var selectedClipKey:String?=null
+    private lateinit var galleryScroll:ScrollView
     private var selectedPlaybackTime:Pair<String,Long>?=null
     private var initialSeekMs=0L
     private var galleryCamera=""
@@ -195,7 +197,7 @@ internal class ArchiveLab(
             syncHost=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE};layout.addView(syncHost)
             hourGrid=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL};layout.addView(hourGrid)
             val hourStart=layout.childCount
-            folderBack=button("‹  All hours"){if(!busy){if(playing)stopPlayback();hourDetailOpen=false;refreshClips()}}
+            folderBack=button("‹  All hours"){if(!busy){if(playing)stopPlayback();hourDetailOpen=false;refreshClips();scrollGalleryTop()}}
             folderTitle=label("")
             folderTitle.textSize=18f
             clipGrid=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL};layout.addView(clipGrid)
@@ -216,7 +218,7 @@ internal class ArchiveLab(
                 val chosen=visibleEntries.firstOrNull{at>=it.start*1000&&at<(it.start+it.duration)*1000}
                 if(chosen!=null){
                     val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return@ArchiveTimelineStrip
-                    selectedStart=chosen.start;selectedPlaybackTime=thumbKey(id,chosen) to at;refreshClips()
+                    selectedStart=chosen.start;selectedClipKey=thumbKey(id,chosen);selectedPlaybackTime=thumbKey(id,chosen) to at;refreshClips()
                 } else status.text="No completed recording at that time."
             };layout.addView(track,LinearLayout.LayoutParams(-1,dp(86)));track.visibility=View.GONE
             val zoom=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL}
@@ -343,6 +345,7 @@ internal class ArchiveLab(
             updateDetails()
         }
         val scroll = ScrollView(ui).apply { isFillViewport=true;addView(layout) }
+        galleryScroll=scroll
         if(timelineMode && pageHost!=null){
             val screen=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xfff2f2f7.toInt());isClickable=true;isFocusable=true;keepScreenOn=true}
             val header=TextView(ui).apply{text="Recordings";textSize=28f;typeface=archiveFont(context,700);setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(8),dp(12),dp(6))}
@@ -442,9 +445,9 @@ internal class ArchiveLab(
     private fun refreshDates(){
         if(!timelineMode||!::dates.isInitialized)return
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
-        if(galleryCamera!=id){galleryCamera=id;selectedDay=null;selectedHour=null;selectedStart=null;selectedPlaybackTime=null;hourDetailOpen=false}
+        if(galleryCamera!=id){galleryCamera=id;selectedDay=null;selectedHour=null;selectedStart=null;selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=false}
         dateKeys=catalogues[id].orEmpty().map{it.day}.distinct().sortedDescending()
-        if(selectedDay==null||dateKeys.none{it==selectedDay}){selectedDay=dateKeys.firstOrNull();selectedHour=null;selectedStart=null;hourDetailOpen=false}
+        if(selectedDay==null||dateKeys.none{it==selectedDay}){selectedDay=dateKeys.firstOrNull();selectedHour=null;selectedStart=null;selectedClipKey=null;hourDetailOpen=false}
         dates.visibility=View.GONE
         refreshClips()
     }
@@ -455,10 +458,12 @@ internal class ArchiveLab(
         val zone=java.time.ZoneId.systemDefault()
         val dayEntries=catalogues[id].orEmpty().filter{it.day==day}
         val hours=archiveHourGroups(dayEntries.map{it.start},zone)
-        if(selectedHour==null||hours.keys.none{it==selectedHour}){selectedHour=hours.keys.firstOrNull();selectedStart=null}
+        if(selectedHour==null||hours.keys.none{it==selectedHour}){selectedHour=hours.keys.firstOrNull();selectedStart=null;selectedClipKey=null}
         visibleEntries=dayEntries.filter{archiveHour(it.start,zone)==selectedHour}.sortedByDescending{it.start}
-        if(visibleEntries.none{it.start==selectedStart})selectedStart=visibleEntries.minOfOrNull{it.start}
-        val chosen=visibleEntries.firstOrNull{it.start==selectedStart}
+        val chosen=visibleEntries.firstOrNull{thumbKey(id,it)==selectedClipKey}
+            ?:visibleEntries.firstOrNull{it.start==selectedStart}
+            ?:visibleEntries.minByOrNull{it.start}
+        selectedStart=chosen?.start;selectedClipKey=chosen?.let{thumbKey(id,it)}
         if(chosen==null||selectedPlaybackTime?.first!=thumbKey(id,chosen))selectedPlaybackTime=null
         selection=chosen?.token?.takeIf{it.isNotEmpty()}
         selectionCamera=id
@@ -469,7 +474,7 @@ internal class ArchiveLab(
             for(delta in -3L..3L){
                 val date=center.plusDays(delta);val key=date.toString()
                 val b=archiveButton(dateStrip.context,date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,java.util.Locale.getDefault())+"\n"+date.dayOfMonth){
-                    if(!busy&&!playing&&key in dateKeys){selectedDay=key;selectedHour=null;selectedStart=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips()}
+                    if(!busy&&!playing&&key in dateKeys){selectedDay=key;selectedHour=null;selectedStart=null;selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips()}
                 }.apply{isEnabled=key in dateKeys;isSelected=key==day}
                 dateStrip.addView(b,LinearLayout.LayoutParams(dp(44),dp(42)).apply{marginEnd=dp(3)})
             }
@@ -493,7 +498,7 @@ internal class ArchiveLab(
                     background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(0xffe9e9ef.toInt());setStroke(dp(if(hour==selectedHour)2 else 1).coerceAtLeast(1),if(hour==selectedHour)0xff007aff.toInt() else 0xffe5e5ea.toInt())}
                     setPadding(dp(3),dp(3),dp(3),dp(3))
                     contentDescription=label+if(bitmap!=null)", preview at "+timeFormat.format(java.util.Date(representative!!.start*1000)) else ", no preview"
-                    setOnClickListener{if(!busy&&!playing){selectedHour=hour;selectedStart=candidates.minOfOrNull{it.start};selectedPlaybackTime=null;hourDetailOpen=true;refreshClips()}}
+                    setOnClickListener{if(!busy&&!playing){selectedHour=hour;selectedStart=candidates.minOfOrNull{it.start};selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=true;refreshClips();scrollGalleryTop()}}
                 }
                 tile.addView(ImageView(hourGrid.context).apply{
                     setBackgroundColor(0xfff2f2f7.toInt());scaleType=if(bitmap!=null)ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
@@ -511,7 +516,9 @@ internal class ArchiveLab(
         hourGrid.visibility=if(hourDetailOpen)View.GONE else View.VISIBLE
         hourDetail.visibility=if(hourDetailOpen&&chosen!=null)View.VISIBLE else View.GONE
         hourPreview.visibility=View.GONE
-        folderTitle.text=String.format(java.util.Locale.ROOT,"%02d:00 · %d recordings",selectedHour ?: 0,visibleEntries.size)
+        folderTitle.text=String.format(java.util.Locale.ROOT,"%s · %02d:00 · %d clips",day ?: "",selectedHour ?: 0,visibleEntries.size)
+        calendarButton.visibility=if(hourDetailOpen)View.GONE else View.VISIBLE
+        (dateStrip.parent as View).visibility=if(hourDetailOpen)View.GONE else View.VISIBLE
         renderMinuteGrid(id)
         clipGrid.visibility=if(hourDetailOpen&&!sdPlaying)View.VISIBLE else View.GONE
         folderBack.visibility=if(sdPlaying)View.GONE else View.VISIBLE
@@ -522,7 +529,7 @@ internal class ArchiveLab(
             cachedAt[id]==null->"No recordings loaded"
             (expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()&&(remaining[id] ?: 0)>0->"SD recordings available"
             else->"Saved dates · refresh to access SD"
-        }+if(hours.isNotEmpty())" · $previewHours/${hours.size} previews" else ""
+        }+if(hourDetailOpen) " · ${visibleEntries.count{cameraThumbs.get(thumbKey(id,it))!=null||localThumbs.get(thumbKey(id,it))!=null}}/${visibleEntries.size} clip previews" else if(hours.isNotEmpty())" · $previewHours/${hours.size} hour previews" else ""
         val date=day?.let{java.time.LocalDate.parse(it)}
         if(date!=null&&selectedHour!=null){
             val start=date.atTime(selectedHour!!,0).atZone(zone).toInstant().toEpochMilli()
@@ -536,9 +543,10 @@ internal class ArchiveLab(
             localFiles().firstOrNull{localRecordKey(it)==thumbKey(id,chosen)}?.let{requestLocalThumbnail(it)}
         }
     }
+    private fun scrollGalleryTop(){if(::galleryScroll.isInitialized)galleryScroll.post{if(!closed)galleryScroll.scrollTo(0,0)}}
     private fun renderMinuteGrid(id:String){
         clipGrid.removeAllViews()
-        if(!hourDetailOpen)return
+        if(!hourDetailOpen||sdPlaying)return
         val saved=localFiles().mapNotNull(::localRecordKey).toSet()
         val zone=java.time.ZoneId.systemDefault()
         for(group in visibleEntries.sortedBy{it.start}.chunked(3)){
@@ -554,9 +562,9 @@ internal class ArchiveLab(
                     contentDescription=label+if(key in saved)", saved locally" else ", SD recording"
                     setOnClickListener{
                         if(!closed&&!busy&&!playing&&hourDetailOpen&&cameras.getOrNull(cameraPicker.selectedItemPosition)?.id==id){
-                            selectedStart=entry.start;selectedPlaybackTime=null
+                            selectedStart=entry.start;selectedClipKey=key;selectedPlaybackTime=null
                             refreshClips()
-                            if(visibleEntries.firstOrNull{it.start==selectedStart}?.let{thumbKey(id,it)}==key)playSelectedSD()
+                            if(selectedClipKey==key)playSelectedSD()
                             else status.text="Recording changed. Select it again."
                         }
                     }
@@ -568,7 +576,7 @@ internal class ArchiveLab(
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 },LinearLayout.LayoutParams(-1,dp(70)))
                 tile.addView(TextView(clipGrid.context).apply{
-                    text=label;textSize=11f;setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER
+                    text=label;textSize=11f;setMaxLines(2);setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER
                 },LinearLayout.LayoutParams(-1,dp(25)))
                 tile.addView(TextView(clipGrid.context).apply{
                     text=if(key in saved)"Saved" else if(bitmap!=null)"SD card" else "No preview"
@@ -585,7 +593,7 @@ internal class ArchiveLab(
         val ordered=visibleEntries.sortedBy{it.start}
         val at=ordered.indexOfFirst{it.start==selectedStart}
         val next=ordered.getOrNull(at+direction) ?: return
-        selectedStart=next.start;selectedPlaybackTime=null;refreshClips()
+        selectedStart=next.start;selectedClipKey=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id?.let{thumbKey(it,next)};selectedPlaybackTime=null;refreshClips()
     }
     private fun chooseMinute(){
         if(busy||playing||visibleEntries.isEmpty())return
@@ -599,7 +607,7 @@ internal class ArchiveLab(
                 val candidates=catalogues[id].orEmpty().filter{it.day==selectedDay}
                 val chosen=candidates.filter{archivePlaybackOffsetMs(it.start,it.duration,target*1000)!=null}.maxByOrNull{it.start}
                 if(chosen==null)status.text="No completed recording at that time." else{
-                    selectedHour=archiveHour(chosen.start,zone);selectedStart=chosen.start
+                    selectedHour=archiveHour(chosen.start,zone);selectedStart=chosen.start;selectedClipKey=thumbKey(id,chosen)
                     selectedPlaybackTime=thumbKey(id,chosen) to (target*1000);refreshClips()
                 }
             }
@@ -656,10 +664,10 @@ internal class ArchiveLab(
         worker.execute{
             val zone=java.time.ZoneId.systemDefault()
             val decoded=if(hour!=null){
-                entries.filter{archiveHour(it.start,zone)==hour}.sortedBy{it.start}.mapNotNull{entry->
+                entries.filter{archiveHour(it.start,zone)==hour}.sortedBy{it.start}.asSequence().mapNotNull{entry->
                     val key=thumbKey(id,entry)
                     readArchivePreview(previewDir,key)?.let{key to it}
-                }.take(72)
+                }.take(72).toList()
             }else entries.groupBy{archiveHour(it.start,zone)}.values.take(24).mapNotNull{group->
                 group.sortedByDescending{it.start}.firstNotNullOfOrNull{entry->
                     val key=thumbKey(id,entry)
@@ -676,7 +684,7 @@ internal class ArchiveLab(
     private fun playSelectedSD(){
         if(closed||busy||playing||!timelineMode)return
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return
-        val entry=visibleEntries.firstOrNull{it.start==selectedStart} ?: return
+        val entry=visibleEntries.firstOrNull{thumbKey(id,it)==selectedClipKey} ?: return
         val key=thumbKey(id,entry)
         if(key.isEmpty())return
         hourDetailOpen=true
@@ -714,7 +722,7 @@ internal class ArchiveLab(
     }
     private fun requestThumbnailTest(){
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return
-        val entry=visibleEntries.firstOrNull{it.start==selectedStart} ?: return
+        val entry=visibleEntries.firstOrNull{thumbKey(id,it)==selectedClipKey} ?: return
         if(cameraThumbs.get(thumbKey(id,entry))!=null){status.text="Camera preview available.";return}
         if(engineBlocked){status.text="Engine recovery required. Copy report.";return}
         val attempted=thumbnailProbed[id].orEmpty()
@@ -749,7 +757,7 @@ internal class ArchiveLab(
         val picker=android.app.DatePickerDialog(context,{_,y,m,d ->
             val key=java.time.LocalDate.of(y,m+1,d).toString()
             val i=dateKeys.indexOf(key)
-            if(i>=0){selectedDay=key;selectedHour=null;selectedStart=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips()} else status.text="No completed catalogue recording on this date."
+            if(i>=0){selectedDay=key;selectedHour=null;selectedStart=null;selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips()} else status.text="No completed catalogue recording on this date."
         },date.year,date.monthValue-1,date.dayOfMonth)
         val zone=java.time.ZoneId.systemDefault()
         picker.datePicker.minDate=java.time.LocalDate.parse(dateKeys.minOrNull()!!).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -992,7 +1000,7 @@ internal class ArchiveLab(
                             if(exact!=null&&localRecordKey(exact)==playKey)startPlayback(exact,true)
                             else status.text="Recording could not be saved safely."
                         }else{
-                            val chosen=visibleEntries.firstOrNull{it.start==selectedStart}
+                            val chosen=visibleEntries.firstOrNull{thumbKey(camera.id,it)==selectedClipKey}
                             if(chosen!=null&&thumbKey(camera.id,chosen)==playKey&&chosen.token.isNotEmpty())run(true,playKey=playKey)
                             else status.text="Selected recording no longer available."
                         }
@@ -1098,7 +1106,7 @@ internal class ArchiveLab(
         if (!playing) return
         playing = false; seekStart = -1;initialSeekMs=0L
         video.stopPlayback(); video.visibility = View.GONE
-        if(timelineMode&&sdPlaying){sdPlaying=false;sdVideoHost.visibility=View.GONE;if(!closed)refreshClips()}
+        if(timelineMode&&sdPlaying){sdPlaying=false;sdVideoHost.visibility=View.GONE;if(!closed){refreshClips();scrollGalleryTop()}}
         record(JSONObject().put("event","playback-stopped").put("elapsedMs",SystemClock.elapsedRealtime()-playbackStart))
         updateButtons();refreshLocalPreview()
     }
