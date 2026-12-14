@@ -69,9 +69,22 @@ internal fun capsuleMayPurge(receipt:JSONObject,original:CapsuleOriginal,approve
 /** Separate from camera operations: one native Telegram transfer across dialog lifetimes. */
 internal object CapsuleTransferGate{val active=AtomicBoolean(false)}
 
-internal fun capsuleWifiNetwork(context:Context):android.net.Network? = try{
+/** The phone can be the camera LAN access point while using cellular internet.
+ * This is only Telegram uplink admission, never proof of camera LAN reachability.
+ */
+internal fun capsuleInternetAllowed(internet:Boolean,validated:Boolean,wifi:Boolean,cellular:Boolean):Boolean =
+    internet&&validated&&(wifi||cellular)
+
+internal fun capsuleInternetNetwork(context:Context):android.net.Network? = try{
     val manager=context.getSystemService(android.net.ConnectivityManager::class.java)
     val network=manager?.activeNetwork
-    network?.takeIf{manager?.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true}
+    network?.takeIf{
+        val c=manager?.getNetworkCapabilities(it)
+        c!=null&&capsuleInternetAllowed(
+            c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED),
+            c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI),
+            c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR))
+    }
 }catch(_:Exception){null}
-internal fun capsuleOnWifi(context:Context):Boolean = capsuleWifiNetwork(context)!=null
+internal fun capsuleHasInternet(context:Context):Boolean = capsuleInternetNetwork(context)!=null
