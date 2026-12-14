@@ -1,5 +1,3 @@
-• Time Capsule live transfer testbench: distinguish saved phone originals and fresh SD downloads, show camera catalogue/download stages and measured RDT completion metrics, actual Telegram upload/sample verification bytes and average speed, metadata and cleanup stages.
-• Explicit test of one fresh camera clip uses the exact newly saved original, never a pre-existing phone copy. Existing pending upload or playback confirmation must be resolved first. No background work or increased camera batch limits.
-• Telegram searchable rich captions: local recording date/time/UTC offset, day/hour/minute hashtags, hidden local SHA-256 and derived clip identity, deterministic UTC filename. Existing archived messages unchanged.
-• Hide completed setup fields. Preserve linked topics, token vault, smart verification, immediate cleanup and phone hotspot support.
-• Explicit measured MP4 duration, dimensions and optional small JPEG thumbnail in Telegram sendVideo; new originals retained if returned duration/dimensions disagree. No transcoding. Captions use Indian-readable 12-hour AM/PM time (IST when applicable).
+• Time Capsule opens as a full-screen native Jetpack Compose and Material 3 dashboard, with light/dark colors, camera selection, live transfer card and a structured transfer trace.
+• Start fresh test, WLAN backup, saved-original backup and playback confirmation from the dashboard. Keep Stop/Close accessible while scrolling; existing secure Telegram setup stays separate.
+• Existing camera protocol, original MP4 upload, smart verification, immediate verified cleanup, topic mappings and credential vault unchanged. No background scheduling or invented transfer metrics.
