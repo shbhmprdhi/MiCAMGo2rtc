@@ -952,8 +952,8 @@ internal class ArchiveLab(
         prefs.edit().putString("history",history.toString()).apply()
     }
     private fun fetchCapsuleOriginal(cameraId:String,cutoff:Long,excluded:Set<String>,fresh:Boolean,done:(Boolean,String)->Unit){
-        if(closed||telegramLab==null||busy||playing||engineBlocked||!timelineMode||!capsuleOnWifi(context)){
-            done(false,"WLAN or camera operation unavailable.");return
+        if(closed||telegramLab==null||busy||playing||engineBlocked||!timelineMode||!capsuleHasInternet(context)){
+            done(false,"Internet or camera operation unavailable.");return
         }
         val camera=cameras.firstOrNull{it.id==cameraId}?:run{done(false,"Camera unavailable.");return}
         if(fresh){
