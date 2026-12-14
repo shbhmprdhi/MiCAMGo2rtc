@@ -21,7 +21,7 @@ import javax.net.ssl.HttpsURLConnection
 import java.util.UUID
 import java.util.concurrent.Executors
 
-/** Native-only, explicitly initiated setup. No uploads, listeners, webhooks or WebView bridge. */
+/** Native-only, explicit setup and foreground backup. No listeners, webhooks or WebView bridge. */
 internal class TelegramCloudLab(
     private val context:Context,
     private val cameras:List<Pair<String,String>>,
@@ -49,6 +49,9 @@ internal class TelegramCloudLab(
     private lateinit var confirm:Button
     private lateinit var copy:Button
     private lateinit var command:TextView
+    private lateinit var backup:Button
+    private lateinit var playbackConfirmed:Button
+    private var awaitingPlayback=false
     private data class Challenge(val camera:String,val text:String,val expiry:Long,var offset:Long=0)
     private data class Candidate(val camera:String,val chat:Long,val thread:Long,val title:String)
 
@@ -66,6 +69,10 @@ internal class TelegramCloudLab(
         connect=button("Validate and save bot"){connectBot()}
         summary=text("Reading secure setup…")
         selector=Spinner(context).apply{adapter=ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,cameras.map{it.second});panel.addView(this)}
+        selector.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
+            override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
+            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long){if(::backup.isInitialized)refresh()}
+        }
         pair=button("Generate topic pairing command"){newChallenge()}
         command=text("")
         copy=button("Copy pairing command"){
@@ -77,7 +84,10 @@ internal class TelegramCloudLab(
         check=button("Find pairing message"){findPair()}
         confirm=button("Confirm camera topic"){confirmPair()}
         status=text("")
-        text("Automatic backup is off. Original video upload and remote verification are the next milestone.")
+        text("Rolling storage: verified originals are removed from the phone after native playback is approved for that camera. Failed or uncertain uploads are retained.")
+        backup=button("Back up saved originals"){startBackup(false)}
+        playbackConfirmed=button("Confirm Telegram video plays"){startBackup(true)}
+        text("Foreground backup of existing phone copies only. Keep this screen open while transferring.")
         val scroll=ScrollView(context).apply{addView(panel)}
         val d=AlertDialog.Builder(context).setTitle("Time Capsule · Telegram").setView(scroll).setNegativeButton("Close",null).create()
         dialog=d;d.setOnDismissListener{close()}
@@ -86,7 +96,7 @@ internal class TelegramCloudLab(
         task("Reading encrypted setup…",{
             val raw=vault.read()
             if(raw==null)null else try{JSONObject(String(raw,Charsets.UTF_8)).also{validateConfig(it)}}finally{raw.fill(0)}
-        }){loaded=true;config=it;status.text=if(it==null)"Enter your dedicated bot token." else "Saved setup loaded locally."}
+        }){loaded=true;config=it;restoreChallenge();status.text=if(it==null)"Enter your dedicated bot token." else if(challenge!=null)"Pairing command restored. Find the message you sent." else "Saved setup loaded locally."}
     }
     private fun refresh(){
         if(closed)return
@@ -96,7 +106,9 @@ internal class TelegramCloudLab(
         token.isEnabled=!busy&&loaded&&c==null
         connect.isEnabled=!busy&&loaded&&c==null
         selector.isEnabled=!busy
-        pair.isEnabled=!busy&&c!=null&&cameras.isNotEmpty()
+        pair.isEnabled=!busy&&c!=null&&cameras.isNotEmpty()&&cameras.getOrNull(selector.selectedItemPosition)?.let{!topics.has(it.first)}==true
+        backup.isEnabled=!busy&&c!=null&&topics.length()>0
+        playbackConfirmed.isEnabled=!busy&&c!=null&&topics.length()>0
         val valid=challenge?.let{SystemClock.elapsedRealtime()<it.expiry}==true
         copy.isEnabled=!busy&&valid
         check.isEnabled=!busy&&valid
@@ -149,11 +161,24 @@ internal class TelegramCloudLab(
         if(busy)return
         val c=config?:return
         val camera=cameras.getOrNull(selector.selectedItemPosition)?:return
+        if(c.getJSONObject("topics").has(camera.first))return
         val code=UUID.randomUUID().toString().replace("-","").take(24)
         val text="/pair_"+code+"@"+c.getString("username")
-        candidate=null;challenge=Challenge(camera.first,text,SystemClock.elapsedRealtime()+5*60*1000)
-        command.text="Send this command in the "+camera.second+" topic within 5 minutes:\n"+text
-        status.text="Send the command, then tap Find pairing message.";refresh()
+        val updated=JSONObject(c.toString()).put("pairing",JSONObject().put("camera",camera.first).put("text",text).put("expires",System.currentTimeMillis()+300000L).put("elapsed",SystemClock.elapsedRealtime()+300000L))
+        task("Saving expiring pairing command…",{save(updated);updated}){
+            config=it;candidate=null;restoreChallenge();status.text="Send the command, then return here and tap Find pairing message."
+        }
+    }
+    private fun restoreChallenge(){
+        challenge=null;command.text=""
+        val c=config?:return;val p=c.optJSONObject("pairing")?:return
+        val remaining=p.optLong("expires")-System.currentTimeMillis()
+        val elapsed=p.optLong("elapsed")-SystemClock.elapsedRealtime()
+        val camera=cameras.firstOrNull{it.first==p.optString("camera")}?:return
+        val text=p.optString("text")
+        if(remaining !in 1L..300000L||elapsed !in 1L..300000L||c.getJSONObject("topics").has(camera.first)||!text.matches(Regex("/pair_[0-9a-f]{24}@[A-Za-z0-9_]{5,32}"))||!text.endsWith("@"+c.getString("username")))return
+        challenge=Challenge(camera.first,text,SystemClock.elapsedRealtime()+minOf(remaining,elapsed))
+        command.text="Send this command in "+camera.second+" before it expires:\n"+text
     }
     private fun findPair(){
         val c=config?:return;val p=challenge?:return
@@ -196,14 +221,14 @@ internal class TelegramCloudLab(
         if(SystemClock.elapsedRealtime()>=p.expiry||p.camera!=m.camera){status.text="Pairing expired.";refresh();return}
         if(busy)return
         val updated=JSONObject(c.toString())
-        updated.put("chat",m.chat);updated.getJSONObject("topics").put(m.camera,m.thread)
+        updated.put("chat",m.chat);updated.getJSONObject("topics").put(m.camera,m.thread);updated.remove("pairing")
         task("Saving topic mapping…",{save(updated);updated}){
             config=it;candidate=null;challenge=null;command.text="";status.text="Topic linked. No media has been sent."
         }
     }
     private fun call(secret:String,method:String,args:JSONObject):Any{
         require(telegramTokenValid(secret))
-        require(method in setOf("getMe","getWebhookInfo","getUpdates","getChat","getChatMember"))
+        require(method in setOf("getMe","getWebhookInfo","getUpdates","getChat","getChatMember","getFile"))
         val conn=URL("https://api.telegram.org/bot"+secret+"/"+method).openConnection(Proxy.NO_PROXY) as HttpsURLConnection
         synchronized(lock){if(closed){conn.disconnect();throw IOException("closed")};active=conn}
         try{
@@ -222,6 +247,155 @@ internal class TelegramCloudLab(
             val reply=JSONObject(String(data,Charsets.UTF_8));require(reply.optBoolean("ok"))
             return reply.get("result")
         }finally{synchronized(lock){if(active===conn)active=null};conn.disconnect()}
+    }
+    private fun startBackup(approvePlayback:Boolean){
+        val c=config?:return
+        if(busy)return
+        // A dedicated bot may upload only to the saved private forum and camera topic.
+        val topics=c.getJSONObject("topics")
+        val cameraNames=cameras.toMap()
+        if(approvePlayback){
+            AlertDialog.Builder(context).setTitle("Confirm native Telegram playback")
+                .setMessage("Only confirm after opening the test video in the correct Telegram topic and checking picture, audio and seeking. The verified phone copy will then be deleted automatically.")
+                .setNegativeButton("Cancel",null).setPositiveButton("I checked playback"){_,_->backupTask(c,topics,cameraNames,true)}.show()
+        }else{
+            AlertDialog.Builder(context).setTitle("Back up saved originals")
+                .setMessage("Send existing verified phone recordings one at a time to their linked private topics. After native playback is approved and the remote SHA-256 matches, delete the local copy automatically. Unverified recordings are retained.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Start"){_,_->backupTask(c,topics,cameraNames,false)}.show()
+        }
+    }
+    private fun backupTask(c:JSONObject,topics:JSONObject,names:Map<String,String>,approvePlayback:Boolean){
+        task("Checking saved originals…",{
+            if(!CapsuleTransferGate.active.compareAndSet(false,true))throw IOException("Another transfer closing")
+            try{
+                TimeCapsuleLedger(context).use{ledger->
+                    val secret=c.getString("token");val chat=c.getLong("chat");val bot=c.getLong("bot")
+                    val originals=capsuleOriginals(context).filter{topics.has(it.camera)&&names.containsKey(it.camera)}
+                    var removed=0
+                    var result="No eligible saved originals."
+                    for(original in originals){
+                        if(closed||Thread.currentThread().isInterrupted)throw IOException("cancelled")
+                        val thread=topics.getLong(original.camera)
+                        val destination="$bot:$chat:$thread:${original.camera}:video"
+                        val previous=ledger.read(original.identity)
+                        if(approvePlayback&&(previous?.optString("state")!="verified"||ledger.approved(destination)))continue
+                        val length=original.file.length()
+                        val local=original.file.inputStream().use{capsuleDigest(it,16L*1024*1024)}
+                        require(local.first==length&&local.second==original.hash)
+                        val info=call(secret,"getChat",JSONObject().put("chat_id",chat)) as JSONObject
+                        require(telegramPrivateForum(info,chat))
+                        val member=call(secret,"getChatMember",JSONObject().put("chat_id",chat).put("user_id",bot)) as JSONObject
+                        require(telegramCanPost(member,info))
+                        val receipt=previous ?: JSONObject().put("identity",original.identity).put("camera",original.camera)
+                            .put("start",original.start).put("duration",original.duration).put("flags",original.flags)
+                            .put("sha256",original.hash).put("bytes",length).put("chat",chat).put("thread",thread).put("bot",bot)
+                            .put("media","video").put("state","uploading")
+                        require(receipt.getString("sha256")==original.hash&&receipt.getLong("bytes")==length&&receipt.getLong("chat")==chat&&receipt.getLong("thread")==thread&&receipt.getLong("bot")==bot)
+                        if(previous==null){
+                            if(approvePlayback)continue
+                            // Persist intent before POST. A lost response must not trigger duplicate media.
+                            ledger.write(original.identity,receipt)
+                            main.post{if(!closed)status.text="Uploading original · "+names[original.camera]}
+                            val message=uploadVideo(secret,chat,thread,original,names[original.camera]?:"Camera")
+                            require(message.getJSONObject("chat").getLong("id")==chat&&message.optLong("message_thread_id")==thread)
+                            val video=message.getJSONObject("video")
+                            receipt.put("message",message.getLong("message_id")).put("file_id",video.getString("file_id"))
+                                .put("file_unique_id",video.optString("file_unique_id")).put("state","remote")
+                            ledger.write(original.identity,receipt)
+                        }
+                        when(receipt.getString("state")){
+                            "uploading"->{result="An earlier upload has an uncertain result. Phone original retained; no duplicate sent.";break}
+                            "remote"->{
+                                main.post{if(!closed)status.text="Verifying Telegram bytes…"}
+                                val remote=remoteDigest(secret,receipt.getString("file_id"),length)
+                                if(remote.first!=length||remote.second!=original.hash){result="Remote file differs. Original retained; no automatic duplicate or conversion.";break}
+                                receipt.put("state","verified").put("verified_at",System.currentTimeMillis())
+                                ledger.write(original.identity,receipt)
+                            }
+                            "verified","purged"->{}
+                            else->throw IOException("Unknown receipt state")
+                        }
+                        if(approvePlayback){
+                            // Only approve the verified test found in the selected camera's topic.
+                            ledger.approve(destination)
+                        }
+                        if(!ledger.approved(destination)){
+                            result="Verified test in "+names[original.camera]+". Open the video in Telegram, then return and confirm native playback. Phone copy retained until confirmation."
+                            break
+                        }
+                        if(!capsuleMayPurge(receipt,original,true))throw IOException("Deletion admission")
+                        // Re-check actual local bytes and persist the receipt before deletion.
+                        val finalHash=original.file.inputStream().use{capsuleDigest(it,length)}
+                        require(finalHash.first==length&&finalHash.second==original.hash)
+                        synchronized(lock){
+                            if(closed)throw IOException("closed")
+                            ledger.write(original.identity,receipt)
+                            if(!original.file.delete())throw IOException("Phone deletion failed")
+                            receipt.put("state","purged")
+                            ledger.write(original.identity,receipt)
+                            context.getSharedPreferences("archive-local-metadata",Context.MODE_PRIVATE).edit().remove(original.file.name).commit()
+                        }
+                        removed++;result="Backed up and automatically removed $removed phone copies."
+                        if(approvePlayback)break
+                        // Stay below the documented group message-rate limit.
+                        Thread.sleep(4000)
+                    }
+                    result
+                }
+            }finally{CapsuleTransferGate.active.set(false)}
+        }){status.text=it;awaitingPlayback=it.startsWith("Verified test")}
+    }
+    private fun <T> connected(url:URL,work:(HttpsURLConnection)->T):T{
+        require(url.protocol=="https"&&url.host=="api.telegram.org"&&url.port==-1&&url.userInfo==null)
+        val conn=url.openConnection(Proxy.NO_PROXY) as HttpsURLConnection
+        synchronized(lock){if(closed){conn.disconnect();throw IOException("closed")};active=conn}
+        try{
+            conn.instanceFollowRedirects=false;conn.connectTimeout=15000;conn.readTimeout=60000
+            conn.useCaches=false
+            return work(conn)
+        }finally{synchronized(lock){if(active===conn)active=null};conn.disconnect()}
+    }
+    private fun uploadVideo(secret:String,chat:Long,thread:Long,original:CapsuleOriginal,name:String):JSONObject{
+        require(telegramTokenValid(secret)&&chat<0&&thread>1)
+        val boundary="Capsule"+UUID.randomUUID().toString().replace("-","")
+        val time=java.time.Instant.ofEpochSecond(original.start).atZone(java.time.ZoneId.systemDefault())
+        val caption=name.take(80)+" · "+time.toString()+" · "+original.duration+"s"
+        val fields=linkedMapOf("chat_id" to chat.toString(),"message_thread_id" to thread.toString(),"caption" to caption,"disable_notification" to "true","supports_streaming" to "true")
+        val prefix=buildString{
+            for((k,v) in fields){append("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+k+"\"\r\n\r\n"+v+"\r\n")}
+            append("--"+boundary+"\r\nContent-Disposition: form-data; name=\"video\"; filename=\"recording.mp4\"\r\nContent-Type: video/mp4\r\n\r\n")
+        }.toByteArray(Charsets.UTF_8)
+        val suffix=("\r\n--"+boundary+"--\r\n").toByteArray(Charsets.UTF_8)
+        return connected(URL("https://api.telegram.org/bot"+secret+"/sendVideo")){conn->
+            conn.requestMethod="POST";conn.doOutput=true
+            conn.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary)
+            conn.setFixedLengthStreamingMode(prefix.size.toLong()+original.file.length()+suffix.size)
+            conn.outputStream.use{out->
+                out.write(prefix)
+                original.file.inputStream().use{input->
+                    val buffer=ByteArray(64*1024)
+                    while(true){if(closed||Thread.currentThread().isInterrupted)throw IOException("cancelled");val n=input.read(buffer);if(n<0)break;out.write(buffer,0,n)}
+                }
+                out.write(suffix)
+            }
+            if(conn.responseCode!=200)throw IOException("Upload not confirmed")
+            val reply=conn.inputStream.use{input->
+                val bytes=java.io.ByteArrayOutputStream();val buffer=ByteArray(8192)
+                while(true){val n=input.read(buffer);if(n<0)break;if(bytes.size()+n>2*1024*1024)throw IOException("response too large");bytes.write(buffer,0,n)}
+                JSONObject(String(bytes.toByteArray(),Charsets.UTF_8))
+            }
+            require(reply.optBoolean("ok"));reply.getJSONObject("result")
+        }
+    }
+    private fun remoteDigest(secret:String,fileId:String,size:Long):Pair<Long,String>{
+        require(size in 1L..16L*1024*1024)
+        val file=call(secret,"getFile",JSONObject().put("file_id",fileId)) as JSONObject
+        val path=file.getString("file_path")
+        require(path.length in 1..512&&path.split('/').all{it.matches(Regex("[A-Za-z0-9_-][A-Za-z0-9_.-]*"))&&it!="."&&it!=".."})
+        return connected(URL("https://api.telegram.org/file/bot"+secret+"/"+path)){conn->
+            if(conn.responseCode!=200)throw IOException("Verification failed")
+            conn.inputStream.use{capsuleDigest(it,size)}
+        }
     }
     fun close(){
         synchronized(lock){if(closed)return;closed=true;active?.disconnect();active=null}
