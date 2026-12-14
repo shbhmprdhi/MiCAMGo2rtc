@@ -52,7 +52,7 @@ internal class ArchiveLab(
     companion object {
         private val cameraOperation = AtomicBoolean(false)
         private const val CATALOGUE_ATTEMPTS = 5
-        private const val THUMBNAIL_ATTEMPTS = 3
+        private const val THUMBNAIL_ATTEMPTS = 96
     }
     private data class Camera(val id: String, val name: String)
     private val cameras = mutableListOf<Camera>()
@@ -84,6 +84,10 @@ internal class ArchiveLab(
     private val eventProbed = mutableSetOf<String>()
     private val thumbnailProbed=mutableMapOf<String,MutableSet<String>>()
     private val previewQueue=java.util.ArrayDeque<Entry>()
+    private var previewBusy=false
+    private var pendingGalleryAction:(()->Unit)?=null
+    private var autoPreviewView=""
+    private val previewFailed=mutableSetOf<String>()
     private lateinit var galleryCancel: Button
     private lateinit var sdPlay: Button
     private lateinit var sdStopPlayback: Button
@@ -91,7 +95,7 @@ internal class ArchiveLab(
     private var sdPlaying=false
     private lateinit var thumbnailProbeButton: Button
     private lateinit var eventProbeButton: Button
-    // Bounded private preview cache; foreground explicit refresh can load at most three distinct previews.
+    // Foreground gallery only; independent bounded read-only thumbnail allowance.
     private val cameraThumbs=android.util.LruCache<String,android.graphics.Bitmap>(72)
     private val previewDir=File(context.noBackupFilesDir,"archive-previews")
     private var previewDayRequest=""
@@ -186,18 +190,20 @@ internal class ArchiveLab(
         status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
         if(timelineMode){galleryCancel=button("Cancel camera request"){cancel()};galleryCancel.visibility=View.GONE}
         val sdStart=layout.childCount
-        index = button(if(timelineMode)"Refresh SD + previews" else "1 · Retrieve index") { run(false,loadPreviews=timelineMode) }
+        index = button(if(timelineMode)"Refresh SD" else "1 · Retrieve index") {
+            if(timelineMode)browseGallery{cameras.getOrNull(cameraPicker.selectedItemPosition)?.let{previewFailed.remove(it.id)};run(false,loadPreviews=true)} else run(false)
+        }
         if(timelineMode){
             dates=Spinner(ui);layout.addView(dates);dates.visibility=View.GONE
             dateStrip=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL}
             layout.addView(HorizontalScrollView(ui).apply{isHorizontalScrollBarEnabled=false;addView(dateStrip)})
-            calendarButton=button("Calendar") { showCalendar() }
+            calendarButton=button("Calendar") { browseGallery{showCalendar()} }
             compactRow(index,calendarButton)
-            cacheStatus=label("No cached catalogue. Refresh explicitly.")
+            cacheStatus=label("Loading camera recordings…")
             syncHost=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE};layout.addView(syncHost)
             hourGrid=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL};layout.addView(hourGrid)
             val hourStart=layout.childCount
-            folderBack=button("‹  All hours"){if(!busy){if(playing)stopPlayback();hourDetailOpen=false;refreshClips();scrollGalleryTop()}}
+            folderBack=button("‹  All hours"){browseGallery{hourDetailOpen=false;refreshClips();scrollGalleryTop();autoGalleryPreviews()}}
             folderTitle=label("")
             folderTitle.textSize=18f
             clipGrid=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL};layout.addView(clipGrid)
@@ -373,9 +379,8 @@ internal class ArchiveLab(
         cameraPicker.onItemSelectedListener = object: android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if (cameras.getOrNull(position)?.id != selectionCamera) selection = null
-                if(timelineMode)refreshDates()
-                updateButtons()
+                if(timelineMode){browseGallery{refreshDates();updateButtons();autoGalleryPreviews()}}
+                else{if(cameras.getOrNull(position)?.id!=selectionCamera)selection=null;updateButtons()}
             }
         }
         busy = true; updateButtons()
@@ -401,6 +406,7 @@ internal class ArchiveLab(
                     status.text = if (cameras.isEmpty()) "No supported registered camera." else if(timelineMode) "Select a camera and date." else "Choose a camera. Retrieve index explicitly."
                     if(timelineMode)refreshDates()
                     updateButtons()
+                    if(timelineMode)autoGalleryPreviews()
                 }
             }
         }
@@ -435,12 +441,14 @@ internal class ArchiveLab(
         try{stream.write(data);file.finishWrite(stream)}catch(e:Exception){file.failWrite(stream);throw e}
     }
     private fun showGalleryTab(local:Boolean){
-        if(!timelineMode||!::sdSection.isInitialized||!::localSection.isInitialized||busy||playing)return
-        sdSection.visibility=if(local)View.GONE else View.VISIBLE
-        localSection.visibility=if(local)View.VISIBLE else View.GONE
-        localTab.isSelected=local;sdTab.isSelected=!local
-        updateDetails()
-        if(local)refreshLocalPreview() else refreshClips()
+        if(!timelineMode||!::sdSection.isInitialized||!::localSection.isInitialized)return
+        browseGallery{
+            sdSection.visibility=if(local)View.GONE else View.VISIBLE
+            localSection.visibility=if(local)View.VISIBLE else View.GONE
+            localTab.isSelected=local;sdTab.isSelected=!local
+            updateDetails()
+            if(local){autoPreviewView="";refreshLocalPreview()} else{refreshClips();autoGalleryPreviews()}
+        }
     }
     private fun refreshDates(){
         if(!timelineMode||!::dates.isInitialized)return
@@ -474,7 +482,7 @@ internal class ArchiveLab(
             for(delta in -3L..3L){
                 val date=center.plusDays(delta);val key=date.toString()
                 val b=archiveButton(dateStrip.context,date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,java.util.Locale.getDefault())+"\n"+date.dayOfMonth){
-                    if(!busy&&!playing&&key in dateKeys){selectedDay=key;selectedHour=null;selectedStart=null;selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips()}
+                    if(key in dateKeys)browseGallery{selectedDay=key;selectedHour=null;selectedStart=null;selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips();autoGalleryPreviews()}
                 }.apply{isEnabled=key in dateKeys;isSelected=key==day}
                 dateStrip.addView(b,LinearLayout.LayoutParams(dp(44),dp(42)).apply{marginEnd=dp(3)})
             }
@@ -482,7 +490,7 @@ internal class ArchiveLab(
         loadDayPreviews(id,day,dayEntries)
         hourGrid.removeAllViews()
         if(hours.isEmpty()){
-            hourGrid.addView(TextView(hourGrid.context).apply{text="No cached recordings. Refresh SD to browse.";setTextColor(0xff62626c.toInt())})
+            hourGrid.addView(TextView(hourGrid.context).apply{text="Loading recordings or unavailable. Refresh SD if needed.";setTextColor(0xff62626c.toInt())})
         }else for(group in hours.entries.chunked(3)){
             val row=LinearLayout(hourGrid.context).apply{orientation=LinearLayout.HORIZONTAL}
             for((hour,starts) in group){
@@ -498,7 +506,7 @@ internal class ArchiveLab(
                     background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(0xffe9e9ef.toInt());setStroke(dp(if(hour==selectedHour)2 else 1).coerceAtLeast(1),if(hour==selectedHour)0xff007aff.toInt() else 0xffe5e5ea.toInt())}
                     setPadding(dp(3),dp(3),dp(3),dp(3))
                     contentDescription=label+if(bitmap!=null)", preview at "+timeFormat.format(java.util.Date(representative!!.start*1000)) else ", no preview"
-                    setOnClickListener{if(!busy&&!playing){selectedHour=hour;selectedStart=candidates.minOfOrNull{it.start};selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=true;refreshClips();scrollGalleryTop()}}
+                    setOnClickListener{browseGallery{selectedHour=hour;selectedStart=candidates.minOfOrNull{it.start};selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=true;refreshClips();scrollGalleryTop();autoGalleryPreviews()}}
                 }
                 tile.addView(ImageView(hourGrid.context).apply{
                     setBackgroundColor(0xfff2f2f7.toInt());scaleType=if(bitmap!=null)ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
@@ -561,11 +569,13 @@ internal class ArchiveLab(
                     setPadding(dp(3),dp(3),dp(3),dp(3))
                     contentDescription=label+if(key in saved)", saved locally" else ", SD recording"
                     setOnClickListener{
-                        if(!closed&&!busy&&!playing&&hourDetailOpen&&cameras.getOrNull(cameraPicker.selectedItemPosition)?.id==id){
-                            selectedStart=entry.start;selectedClipKey=key;selectedPlaybackTime=null
-                            refreshClips()
-                            if(selectedClipKey==key)playSelectedSD()
-                            else status.text="Recording changed. Select it again."
+                        browseGallery{
+                            if(hourDetailOpen&&cameras.getOrNull(cameraPicker.selectedItemPosition)?.id==id){
+                                selectedStart=entry.start;selectedClipKey=key;selectedPlaybackTime=null
+                                refreshClips()
+                                if(selectedClipKey==key)playSelectedSD()
+                                else status.text="Recording changed. Select it again."
+                            }
                         }
                     }
                 }
@@ -695,9 +705,28 @@ internal class ArchiveLab(
             run(false,playKey=key)
         }else run(true,playKey=key)
     }
+    /** User navigation takes precedence at the next confirmed operation boundary. */
+    private fun browseGallery(action:()->Unit){
+        if(closed||playing)return
+        if(previewBusy){
+            previewQueue.clear();pendingGalleryAction=action
+            status.text="Finishing current preview…"
+        }else if(!busy)action()
+    }
+    private fun autoGalleryPreviews(){
+        if(closed||busy||playing||engineBlocked||!timelineMode||sdSection.visibility!=View.VISIBLE)return
+        val camera=cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
+        val view="${camera.id}:${selectedDay ?: ""}:${if(hourDetailOpen)selectedHour else -1}"
+        if(autoPreviewView==view||camera.id in previewFailed)return
+        autoPreviewView=view
+        // At most one catalogue request for this foreground navigation, never refresh from a failed queue.
+        if((expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||thumbnailProbed[camera.id].orEmpty().size>=THUMBNAIL_ATTEMPTS)
+            run(false,loadPreviews=true)
+        else queueGalleryPreviews(camera)
+    }
     private fun queueGalleryPreviews(camera:Camera){
         previewQueue.clear()
-        if(closed||busy||playing||engineBlocked||sdSection.visibility!=View.VISIBLE)return
+        if(closed||busy||playing||engineBlocked||sdSection.visibility!=View.VISIBLE||camera.id in previewFailed)return
         val entries=catalogues[camera.id].orEmpty().filter{it.day==selectedDay&&it.token.isNotEmpty()}
         val zone=java.time.ZoneId.systemDefault()
         val attempted=thumbnailProbed[camera.id].orEmpty()
@@ -712,12 +741,13 @@ internal class ArchiveLab(
                 else hour.filter{it.token !in attempted}.maxByOrNull{it.start}}
             .take(limit)
         previewQueue.addAll(candidates)
+        if(previewQueue.isEmpty()){status.text="Previews up to date for this view.";return}
         nextGalleryPreview(camera)
     }
     private fun nextGalleryPreview(camera:Camera){
         if(closed||busy||playing||engineBlocked||sdSection.visibility!=View.VISIBLE||cameras.getOrNull(cameraPicker.selectedItemPosition)?.id!=camera.id){previewQueue.clear();return}
-        val entry=previewQueue.pollFirst() ?: return
-        if(entry.token.isEmpty()||!catalogues[camera.id].orEmpty().contains(entry)||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()){previewQueue.clear();return}
+        val entry=previewQueue.pollFirst() ?: run{status.text="Available previews loaded.";return}
+        if(entry.token.isEmpty()||!catalogues[camera.id].orEmpty().contains(entry)||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()){previewQueue.clear();status.text="Preview catalogue expired. Refresh SD to continue.";return}
         run(false,thumbnailProbe=true,previewEntry=entry)
     }
     private fun requestThumbnailTest(){
@@ -757,7 +787,7 @@ internal class ArchiveLab(
         val picker=android.app.DatePickerDialog(context,{_,y,m,d ->
             val key=java.time.LocalDate.of(y,m+1,d).toString()
             val i=dateKeys.indexOf(key)
-            if(i>=0){selectedDay=key;selectedHour=null;selectedStart=null;selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips()} else status.text="No completed catalogue recording on this date."
+            if(i>=0){selectedDay=key;selectedHour=null;selectedStart=null;selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=false;refreshClips();autoGalleryPreviews()} else status.text="No completed catalogue recording on this date."
         },date.year,date.monthValue-1,date.dayOfMonth)
         val zone=java.time.ZoneId.systemDefault()
         picker.datePicker.minDate=java.time.LocalDate.parse(dateKeys.minOrNull()!!).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -793,18 +823,18 @@ internal class ArchiveLab(
     private fun updateButtons() {
         if (closed || !::index.isInitialized) return
         val camera = cameras.getOrNull(cameraPicker.selectedItemPosition)
-        cameraPicker.isEnabled = !busy && !playing
+        cameraPicker.isEnabled = (!busy||previewBusy) && !playing
         files.isEnabled = !busy && !playing
         if(timelineMode && ::dates.isInitialized){dates.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty();clips.isEnabled=!busy&&!playing&&visibleEntries.isNotEmpty();track.isEnabled=!busy&&!playing}
         index.isEnabled = !busy && !playing && camera != null && !engineBlocked
-        if(timelineMode)index.text=if(hourDetailOpen)"Refresh clip previews" else "Refresh SD + previews"
+        if(timelineMode)index.text="Refresh SD"
         if(timelineMode&&::minuteButton.isInitialized){
             minuteButton.isEnabled=!busy&&!playing&&visibleEntries.isNotEmpty()
             val ordered=visibleEntries.sortedBy{it.start};val at=ordered.indexOfFirst{it.start==selectedStart}
             previousClip.isEnabled=!busy&&!playing&&at>0
             nextClip.isEnabled=!busy&&!playing&&at>=0&&at<ordered.lastIndex
         }
-        if(timelineMode&&::localTab.isInitialized){localTab.isEnabled=!busy&&!playing;sdTab.isEnabled=!busy&&!playing}
+        if(timelineMode&&::localTab.isInitialized){localTab.isEnabled=(!busy||previewBusy)&&!playing;sdTab.isEnabled=(!busy||previewBusy)&&!playing}
         download.isEnabled = !busy && !playing && !engineBlocked && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || ((remaining[camera.id] ?: 0)>0&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()))
         if(timelineMode&&::sdPlay.isInitialized){
             val entry=visibleEntries.firstOrNull{it.start==selectedStart}
@@ -824,9 +854,9 @@ internal class ArchiveLab(
             thumbnailProbeButton.visibility=View.GONE
         }
         if(timelineMode&&::eventProbeButton.isInitialized){eventProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedHour!=null;eventProbeButton.text=when{engineBlocked->"Events · engine recovery required";camera==null->"Test events";camera.id in eventProbed->"Events tested · copy report";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||eventToken(camera.id)==null->"Events · refresh SD first";else->"Test events · selected hour (RDT 11)"}}
-        if(timelineMode&&::calendarButton.isInitialized)calendarButton.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty()
+        if(timelineMode&&::calendarButton.isInitialized)calendarButton.isEnabled=(!busy||previewBusy)&&!playing&&dateKeys.isNotEmpty()
         if(timelineMode&&::zoomBar.isInitialized)for(i in 0 until zoomBar.childCount)zoomBar.getChildAt(i).isEnabled=!busy&&!playing
-        if(timelineMode&&::dateStrip.isInitialized)for(i in 0 until dateStrip.childCount)dateStrip.getChildAt(i).isClickable=!busy&&!playing
+        if(timelineMode&&::dateStrip.isInitialized)for(i in 0 until dateStrip.childCount)dateStrip.getChildAt(i).isClickable=(!busy||previewBusy)&&!playing
         if(timelineMode&&::syncButton.isInitialized)syncButton.isEnabled=!busy&&!playing&&selectedFile?.let(::syncSource)?.let(::peer)!=null
         stop.isEnabled = busy && socket != null
         if(timelineMode&&::galleryCancel.isInitialized){galleryCancel.isEnabled=stop.isEnabled;galleryCancel.visibility=if(busy)View.VISIBLE else View.GONE}
@@ -883,7 +913,8 @@ internal class ArchiveLab(
         val active = LocalSocket()
         val flag = AtomicBoolean(false)
         synchronized(cancelLock) { socket = active; cancelled = flag }
-        busy = true; status.text = if(thumbnailProbe) "Loading camera preview…" else if(eventProbe) "Testing one RDT 11 hour…" else if (file) "Downloading one completed clip…" else "Reading catalogue…"; updateButtons()
+        previewBusy=thumbnailProbe
+        busy = true; status.text = if(thumbnailProbe) "Loading camera previews · ${previewQueue.size+1} remaining…" else if(eventProbe) "Testing one RDT 11 hour…" else if (file) "Downloading one completed clip…" else "Reading catalogue…"; updateButtons()
         val requestStarted = SystemClock.elapsedRealtime()
         worker.execute {
             val telemetry = LabTelemetry(context,control)
@@ -958,7 +989,7 @@ internal class ArchiveLab(
                 record(event)
                 synchronized(cancelLock) { if (socket === active) socket = null }
                 if (!closed) {
-                    busy = false
+                    busy = false;previewBusy=false
                     if(outcome=="live-closure-unconfirmed")engineBlocked=true
                     if (outcome == "ok" && !file&&!eventProbe&&!thumbnailProbe) { selection = next; selectionCamera = camera.id }
                     if(timelineMode&&!eventProbe&&!thumbnailProbe){
@@ -988,12 +1019,12 @@ internal class ArchiveLab(
                     if (saved != null) refreshFiles()
                     updateButtons()
                     if(thumbnailProbe){
-                        if(outcome=="jpeg-observed"&&!flag.get()&&entry!=null&&preview!=null&&report?.optString("LocalTeardown")=="local-closed"){
-                            cameraThumbs.put(thumbKey(camera.id,entry),preview!!)
-                            preview=null
-                            refreshClips()
-                            nextGalleryPreview(camera)
-                        }else previewQueue.clear()
+                        val success=outcome=="jpeg-observed"&&!flag.get()&&entry!=null&&preview!=null&&report?.optString("LocalTeardown")=="local-closed"
+                        if(success&&entry!=null&&preview!=null){cameraThumbs.put(thumbKey(camera.id,entry),preview!!);preview=null}
+                        else{previewQueue.clear();previewFailed.add(camera.id)}
+                        val pending=pendingGalleryAction;pendingGalleryAction=null
+                        if(pending!=null)pending()
+                        else if(success){refreshClips();nextGalleryPreview(camera)}
                     }else if(playKey!=null&&!flag.get()&&outcome=="ok"&&report?.optString("LocalTeardown")=="local-closed"){
                         if(file){
                             val exact=saved
@@ -1005,8 +1036,9 @@ internal class ArchiveLab(
                             else status.text="Selected recording no longer available."
                         }
                     }else if(loadPreviews&&!file&&!eventProbe&&!flag.get()&&outcome=="ok"&&report?.optString("LocalTeardown")=="local-closed"){
+                        autoPreviewView="${camera.id}:${selectedDay ?: ""}:${if(hourDetailOpen)selectedHour else -1}"
                         queueGalleryPreviews(camera)
-                    }
+                    }else if(loadPreviews&&!file&&!eventProbe){previewFailed.add(camera.id)}
                 }
                 preview?.recycle()
             }
@@ -1033,7 +1065,7 @@ internal class ArchiveLab(
         try{d.show()}catch(_:Exception){view.setImageDrawable(null);if(!bitmap.isRecycled)bitmap.recycle();thumbnailDialog=null}
     }
     private fun cancel() {
-        previewQueue.clear()
+        previewQueue.clear();pendingGalleryAction=null
         synchronized(cancelLock) {
             cancelled.set(true)
             try { socket?.close() } catch (_: Exception) {}
@@ -1494,13 +1526,13 @@ internal fun writeArchivePreview(dir:File,key:String,bitmap:android.graphics.Bit
         if(!dir.isDirectory&&!dir.mkdirs())return
         val scaled=android.graphics.Bitmap.createScaledBitmap(bitmap,320,180,true)
         val bytes=java.io.ByteArrayOutputStream()
-        try{if(!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG,82,bytes))return}finally{if(scaled!==bitmap)scaled.recycle()}
-        if(bytes.size() !in 1..524288)return
+        try{if(!scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG,70,bytes))return}finally{if(scaled!==bitmap)scaled.recycle()}
+        if(bytes.size() !in 1..131072)return
         val atomic=android.util.AtomicFile(target)
         val output=atomic.startWrite()
         try{output.write(bytes.toByteArray());atomic.finishWrite(output)}catch(e:Exception){atomic.failWrite(output);throw e}
         val cached=dir.listFiles()?.filter{it.isFile&&archivePreviewFile(dir,it.name.removeSuffix(".jpg"))?.name==it.name}?.sortedByDescending{it.lastModified()}.orEmpty()
-        cached.drop(96).forEach{it.delete()}
+        cached.drop(384).forEach{it.delete()}
     }catch(_:Exception){/* Preview cache failure must not affect original playback. */}
 }
 
