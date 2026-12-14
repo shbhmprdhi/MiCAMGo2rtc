@@ -72,6 +72,6 @@ internal object CapsuleTransferGate{val active=AtomicBoolean(false)}
 internal fun capsuleWifiNetwork(context:Context):android.net.Network? = try{
     val manager=context.getSystemService(android.net.ConnectivityManager::class.java)
     val network=manager?.activeNetwork
-    network?.takeIf{manager.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true}
+    network?.takeIf{manager?.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true}
 }catch(_:Exception){null}
 internal fun capsuleOnWifi(context:Context):Boolean = capsuleWifiNetwork(context)!=null
