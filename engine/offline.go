@@ -237,17 +237,17 @@ func homeCamLiveDialAdmitted(gate *miss.HomeCamArchiveGate,release func(),source
     if err!=nil||producer==nil{
         // Current upstream failed dial paths discard close errors. Do not
         // treat a transport/auth/probe failure as proof of local closure.
-        if !errors.Is(err,miss.ErrHomeCamKeyMaterial){gate.BlockArchive()}
+        if !errors.Is(err,miss.ErrHomeCamKeyMaterial){stage,_:=sessionFailure(err);gate.BlockArchiveAt("failed-dial-"+stage)}
         release()
         return producer,err
     }
     if observed,ok:=producer.(interface{HomeCamSetLocalCloseHook(func(error))});ok{
         observed.HomeCamSetLocalCloseHook(func(err error){
-            if err!=nil{gate.BlockArchive()}
+            if err!=nil{gate.BlockArchiveAt("live-close-error")}
             release()
         })
     }else{
-        gate.BlockArchive()
+        gate.BlockArchiveAt("missing-close-hook")
         release()
     }
     return producer,nil

@@ -422,3 +422,37 @@ func TestHomeCamRDTEventAdmission(t *testing.T){
     if l.EventProbe(ctx,"a",token).Report.Outcome!="invalid-selection"||f.eventCalls!=1{t.Fatal("probe replay")}
     if l.Download(ctx,"a",token).Report.Outcome!="ok"||f.fileCalls!=1{t.Fatal("probe consumed download")}
 }
+
+func TestHomeCamRDTEventFourByteEnvelope(t *testing.T){
+    hour:=homeCamRDTEventLocalHour(HomeCamRDTClip{Start:1800000000})
+    for _,size:=range []int{1900,2380}{
+        // Synthetic 12+N*32 hypothesis, not captured camera contents.
+        payload:=make([]byte,size)
+        for i:=12;i<size;i+=32{binary.LittleEndian.PutUint32(payload[i:],uint32(hour.Unix()+60));binary.LittleEndian.PutUint32(payload[i+8:],1)}
+        header:=binary.LittleEndian.AppendUint32(nil,rdtEventCommand)
+        header=binary.LittleEndian.AppendUint32(header,uint32(size))
+        makeBody:=func(prefix byte)[]byte{return append([]byte{prefix,0,0,0},payload...)}
+        for _,prefix:=range []byte{0,7}{
+            body:=makeBody(prefix)
+            chunks:=[][]byte{append(append([]byte(nil),header...),body[:50]...),body[50:]}
+            shape,e:=readHomeCamRDTEvent(func()([]byte,error){if len(chunks)==0{return nil,io.EOF};c:=chunks[0];chunks=chunks[1:];return c,nil},hour,time.Now())
+            if e!=nil||shape.Received!=size+4||shape.Declared!=size||shape.Records!=0{t.Fatal(shape,e)}
+            if prefix==0{
+                if shape.Envelope!="extra-four-zero-prefix"||shape.Format!="candidate-layout-observed"||len(shape.Layouts)!=2||shape.Layouts[1].InHour!=shape.Layouts[1].Records||shape.Layouts[1].Raw1!=shape.Layouts[1].Records{t.Fatal(shape)}
+            }else if shape.Format!="unrecognized-envelope"||len(shape.Layouts)!=0{t.Fatal("nonzero prefix accepted",shape)}
+        }
+        excess:=append(append(append([]byte(nil),header...),makeBody(0)...),0)
+        shape,e:=readHomeCamRDTEvent(func()([]byte,error){return excess,nil},hour,time.Now())
+        if e!=nil||shape.Format!="length-mismatch"{t.Fatal(shape,e)}
+    }
+}
+func TestHomeCamRDTGateBlockReason(t *testing.T){
+    l,_,resolves,_:=homeCamRDTLabFixture()
+    l.gate.BlockArchiveAt("failed-dial-media-probe")
+    l.gate.BlockArchiveAt("live-close-error")
+    got:=l.Catalogue(context.Background(),"a").Report
+    if got.Outcome!="live-closure-unconfirmed"||got.AdmissionBlockReason!="failed-dial-media-probe"||*resolves!=0{t.Fatal(got)}
+    var g HomeCamArchiveGate
+    g.BlockArchiveAt("private arbitrary value")
+    if g.ArchiveBlockReason()!="unknown"{t.Fatal("unsafe reason")}
+}

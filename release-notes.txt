@@ -1,3 +1,3 @@
-• Recordings: three-column hourly selection, date/calendar and direct time picker, Local/SD tabs; no all-day minute dropdown. Existing local playback/export retained.
-• RDT11 selects the hour independently of minute clip; stale cache and uncertain live teardown show actionable guidance. Explicit refresh retains selected hour where available; no gate bypass or automatic retry.
-• Thumbnail placeholders only until historical JPEG retrieval is established. NAS Lab retained.
+• RDT11: recognize the exact four-byte response surplus seen on physical 029b06 tests, check zero prefix and bounded candidate layout counts. No raw bytes or event classifications published.
+• Archive admission reports the first categorized live dial/close/hook uncertainty for the current engine; no safety gate bypass or automatic retry.
+• Existing hour-first Recordings gallery and NAS preflight retained.

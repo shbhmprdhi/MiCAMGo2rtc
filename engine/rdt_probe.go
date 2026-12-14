@@ -417,6 +417,7 @@ type HomeCamArchiveGate struct {
     archive *homeCamArchiveLease
     live int
     uncertain bool
+    uncertaintyReason string
 }
 
 type homeCamArchiveLease struct {
@@ -429,7 +430,19 @@ var errHomeCamArchiveUnsafe = errors.New("live closure unconfirmed")
 
 // Unknown live teardown blocks archive for this engine generation, never
 // ordinary live viewing. Only engine restart can clear this uncertainty.
-func(g *HomeCamArchiveGate) BlockArchive(){g.mu.Lock();g.uncertain=true;g.mu.Unlock()}
+func(g *HomeCamArchiveGate) BlockArchive(){g.BlockArchiveAt("unknown")}
+func(g *HomeCamArchiveGate) BlockArchiveAt(reason string){
+    switch reason{
+    case "failed-dial-auth-rejected","failed-dial-auth-unknown","failed-dial-auth-write","failed-dial-auth-read","failed-dial-transport","failed-dial-media-start","failed-dial-media-probe","failed-dial-other","failed-dial-none","live-close-error","missing-close-hook":
+    default:reason="unknown"
+    }
+    g.mu.Lock()
+    defer g.mu.Unlock()
+    if !g.uncertain{g.uncertaintyReason=reason}
+    g.uncertain=true
+}
+// The first cause is retained for this generation; no raw errors or identity.
+func(g *HomeCamArchiveGate) ArchiveBlockReason()string{g.mu.Lock();defer g.mu.Unlock();return g.uncertaintyReason}
 
 // TryArchive never queues or retries. The caller must release only after
 // confirmed socket teardown and all camera work has returned. Cancellation
@@ -566,6 +579,7 @@ type HomeCamRDTLabReport struct {
     Stats HomeCamRDTStats
     Candidate HomeCamRDTCandidate
     EventShape HomeCamRDTEventShape
+    AdmissionBlockReason string
 }
 // Private result fields are never serialized into a diagnostic report.
 // Body is an original candidate, not yet persisted or playback-verified.
@@ -631,7 +645,7 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
     limit,cancel:=context.WithTimeout(parent,60*time.Second)
     defer cancel()
     ctx,release,err:=l.gate.TryArchive(limit)
-    if err!=nil{report.Outcome=homeCamRDTLabOutcome(limit,err);return}
+    if err!=nil{report.Outcome=homeCamRDTLabOutcome(limit,err);if errors.Is(err,errHomeCamArchiveUnsafe){report.AdmissionBlockReason=l.gate.ArchiveBlockReason()};return}
     defer release()
     var proposed homeCamRDTLabSelection
     var proposedCatalogue homeCamRDTCatalogue
@@ -786,6 +800,14 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
      Declared, Received, Frames, Skipped int
      ElapsedMS, FirstMS int64
      Records, Raw0, Raw1, UnknownType, OutsideHour, ReservedNonzero int
+     Envelope string
+     PrefixZero, TrailerZero bool
+     Layouts []HomeCamRDTEventLayout
+ }
+ // Two size-compatible hypotheses from Alpha60. These are observations,
+ // not a wire decoder: timestamp offset 0 and candidate type offset 8.
+ type HomeCamRDTEventLayout struct {
+     HeaderBytes, RecordBytes, Records, InHour, PlausibleTime, Raw0, Raw1, Other int
  }
  // The owner-provided directory sample corroborates IST local hour naming.
  // Explicit reference-device test only; no UTC/offset guessing or fallback.
@@ -830,17 +852,51 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
              b=b[8:]
          }
          shape.Received+=len(b)
-         if shape.Received>shape.Declared{shape.Format="length-mismatch";return shape,nil}
+         // Two physical replies had exactly four surplus bytes, like RDT1/6.
+         // Keep the entire bounded response; never discard unknown status.
+         if shape.Received>shape.Declared+4{shape.Format="length-mismatch";return shape,nil}
          body=append(body,b...)
-         if shape.Received==shape.Declared{
-             if len(body)==0{shape.Format="empty-envelope";return shape,nil}
-             shape.Format="unrecognized-response"
-             observeHomeCamEventDiskShape(body,hour,&shape)
+         if shape.Received==shape.Declared||shape.Received==shape.Declared+4{
+             observeHomeCamEventEnvelope(body,hour,&shape)
              return shape,nil
          }
      }
      shape.Format="frame-limit"
      return shape,nil
+ }
+ func observeHomeCamEventEnvelope(body []byte,hour time.Time,shape *HomeCamRDTEventShape){
+     payload:=body
+     shape.Envelope="exact"
+     if len(body)==shape.Declared+4{
+         shape.PrefixZero=zeroBytes(body[:4])
+         shape.TrailerZero=zeroBytes(body[len(body)-4:])
+         if !shape.PrefixZero{
+             shape.Envelope="extra-four-prefix-nonzero"
+             shape.Format="unrecognized-envelope"
+             return
+         }
+         shape.Envelope="extra-four-zero-prefix"
+         payload=body[4:]
+     }
+     if len(payload)==0{shape.Format="empty-envelope";return}
+     shape.Format="unrecognized-response"
+     observeHomeCamEventDiskShape(payload,hour,shape)
+     if shape.Format=="disk-shape-observed"{return}
+     // Counts only, never label or export individual candidate events.
+     // 1900 and 2380 are divisible by 20 and both equal 12 + N*32.
+     for _,layout:=range [][2]int{{0,20},{12,32}}{
+         head,stride:=layout[0],layout[1]
+         if len(payload)<=head||(len(payload)-head)%stride!=0{continue}
+         observed:=HomeCamRDTEventLayout{HeaderBytes:head,RecordBytes:stride,Records:(len(payload)-head)/stride}
+         for i:=head;i<len(payload);i+=stride{
+             stamp:=int64(binary.LittleEndian.Uint32(payload[i:]))
+             if stamp>=1577836800&&stamp<=hour.Add(24*time.Hour).Unix(){observed.PlausibleTime++}
+             if stamp>=hour.Unix()&&stamp<hour.Add(time.Hour).Unix(){observed.InHour++}
+             switch binary.LittleEndian.Uint32(payload[i+8:]){case 0:observed.Raw0++;case 1:observed.Raw1++;default:observed.Other++}
+         }
+         shape.Layouts=append(shape.Layouts,observed)
+     }
+     if len(shape.Layouts)>0{shape.Format="candidate-layout-observed"}
  }
  // A disk signature match is evidence only, not a verified RDT decoder.
  // No raw bytes, event timestamps or images leave this function.

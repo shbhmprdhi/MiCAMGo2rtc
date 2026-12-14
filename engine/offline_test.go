@@ -246,6 +246,7 @@ func TestHomeCamOfflineArchiveLiveLifetime(t *testing.T){
     p,err=homeCamLiveDial(&gate,"synthetic",func(string)(core.Producer,error){return bad,nil})
     if err!=nil||p.Stop()==nil{t.Fatal("close result changed")}
     if _,release,e:=gate.TryArchive(ctx);e==nil{release();t.Fatal("unknown close admitted archive")}
+    if gate.ArchiveBlockReason()!="live-close-error"{t.Fatal("missing close reason")}
     p,err=homeCamLiveDial(&gate,"synthetic",func(string)(core.Producer,error){return f,nil})
     if err!=nil||p==nil{t.Fatal("unknown close blocked live")}
     _=p.Stop()
@@ -259,4 +260,5 @@ func TestHomeCamOfflineArchiveFailedDial(t *testing.T){
     _,err=homeCamLiveDial(&gate,"synthetic",func(string)(core.Producer,error){return nil,miss.ErrHomeCamAuthUnknown})
     if !errors.Is(err,miss.ErrHomeCamAuthUnknown){t.Fatal("auth error changed")}
     if _,release,e:=gate.TryArchive(ctx);e==nil{release();t.Fatal("unproven failed dial admitted archive")}
+    if gate.ArchiveBlockReason()!="failed-dial-auth-unknown"{t.Fatal("missing failed dial reason")}
 }
