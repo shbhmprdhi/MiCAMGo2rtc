@@ -34,6 +34,7 @@ internal class TelegramCloudLab(
     @Volatile private var closed=false
     private var active:HttpsURLConnection?=null
     private var busy=false
+    private var loaded=false
     private var config:JSONObject?=null
     private var challenge:Challenge?=null
     private var candidate:Candidate?=null
@@ -85,15 +86,15 @@ internal class TelegramCloudLab(
         task("Reading encrypted setup…",{
             val raw=vault.read()
             if(raw==null)null else try{JSONObject(String(raw,Charsets.UTF_8)).also{validateConfig(it)}}finally{raw.fill(0)}
-        }){config=it;status.text=if(it==null)"Enter your dedicated bot token." else "Saved setup loaded locally."}
+        }){loaded=true;config=it;status.text=if(it==null)"Enter your dedicated bot token." else "Saved setup loaded locally."}
     }
     private fun refresh(){
         if(closed)return
         val c=config;val topics=c?.optJSONObject("topics")?:JSONObject()
         summary.text=if(c==null)"Bot not connected" else "@"+c.getString("username")+" · "+cameras.count{topics.has(it.first)}+"/"+cameras.size+" topics linked\n"+
             cameras.joinToString("\n"){it.second+": "+if(topics.has(it.first))"Linked" else "Not linked"}
-        token.isEnabled=!busy&&c==null
-        connect.isEnabled=!busy&&c==null
+        token.isEnabled=!busy&&loaded&&c==null
+        connect.isEnabled=!busy&&loaded&&c==null
         selector.isEnabled=!busy
         pair.isEnabled=!busy&&c!=null&&cameras.isNotEmpty()
         val valid=challenge?.let{SystemClock.elapsedRealtime()<it.expiry}==true
@@ -131,7 +132,7 @@ internal class TelegramCloudLab(
         try{synchronized(lock){if(closed)throw IOException("closed");vault.write(bytes)}}finally{bytes.fill(0)}
     }
     private fun connectBot(){
-        if(config!=null)return
+        if(!loaded||config!=null)return
         val value=token.text.toString().trim()
         token.text.clear()
         if(!telegramTokenValid(value)){status.text="Invalid bot token format.";return}
@@ -145,6 +146,7 @@ internal class TelegramCloudLab(
         }){config=it;status.text="Bot verified and saved securely. Select a camera to link its topic."}
     }
     private fun newChallenge(){
+        if(busy)return
         val c=config?:return
         val camera=cameras.getOrNull(selector.selectedItemPosition)?:return
         val code=UUID.randomUUID().toString().replace("-","").take(24)
@@ -192,6 +194,7 @@ internal class TelegramCloudLab(
     private fun confirmPair(){
         val c=config?:return;val p=challenge?:return;val m=candidate?:return
         if(SystemClock.elapsedRealtime()>=p.expiry||p.camera!=m.camera){status.text="Pairing expired.";refresh();return}
+        if(busy)return
         val updated=JSONObject(c.toString())
         updated.put("chat",m.chat);updated.getJSONObject("topics").put(m.camera,m.thread)
         task("Saving topic mapping…",{save(updated);updated}){
