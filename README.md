@@ -23,6 +23,8 @@ Open Settings → Archive Lab (read-only). Supported registered CS2 camera, reta
 
 Reference device: Xiaomi Mi 11 Lite NE 5G (Snapdragon 778G, ARM64), Android 16/PixelOS API 36, two Xiaomi 360° Home Security Camera 2K MJSXJ18CM (`chuangmi.camera.029b06`, observed firmware 5.1.6_0500, CS2 TCP private LAN, H.265 2304×1296). Default mobile-data label does not prove remote streaming. Hardware-backed Keystore status not attested.
 
+Exact camera model reference: [029b06 MIoT service specification](https://home.miot-spec.com/en/spec/chuangmi.camera.029b06) (camera controls, SD-card properties and AI detection events). See [RDT protocol evidence and limitations](docs/agent/RDT_EVENT_EVIDENCE.md) before using these definitions in local recording features.
+
 | Historical observation | Result |
 | --- | --- |
 | Alpha46/47 | Maintainer confirmed quick seamless fullscreen/SD return; Alpha47 ten benchmark playback passes, four handoffs, 18 local idle observations |
