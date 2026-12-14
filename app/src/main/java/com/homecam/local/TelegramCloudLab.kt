@@ -1,6 +1,11 @@
 package com.homecam.local
 
 import android.app.AlertDialog
+import androidx.activity.ComponentDialog
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.platform.ComposeView
+import androidx.compose.ui.platform.ViewCompositionStrategy
+import androidx.core.widget.doAfterTextChanged
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -39,7 +44,11 @@ internal class TelegramCloudLab(
     private var config:JSONObject?=null
     private var challenge:Challenge?=null
     private var candidate:Candidate?=null
-    private var dialog:AlertDialog?=null
+    private var dialog:ComponentDialog?=null
+    private lateinit var dashboardView:ComposeView
+    private lateinit var setupScroll:ScrollView
+    private val dashboardState=mutableStateOf(CapsuleDashboardState())
+    private val uiStages=java.util.ArrayDeque<CapsuleUiStage>()
     private lateinit var token:EditText
     private lateinit var status:TextView
     private lateinit var summary:TextView
@@ -50,22 +59,17 @@ internal class TelegramCloudLab(
     private lateinit var confirm:Button
     private lateinit var copy:Button
     private lateinit var command:TextView
-    private lateinit var backup:Button
-    private lateinit var playbackConfirmed:Button
-    private lateinit var wlanBackup:Button
+    private var canUploadSaved=false
+    private var canApprovePlayback=false
+    private var canFetch=false
     private var pilotCamera:String?=null
     private var pilotCount=0
     private var freshKey:String?=null
     private var singleFresh=false
-    private lateinit var freshTest:Button
-    private lateinit var monitor:TextView
-    private lateinit var meter:ProgressBar
-    private lateinit var trace:TextView
     private var stageLabel=""
     private var stageStarted=0L
     private var stageBytes=0L
     private var stageTotal=0L
-    private val stages=java.util.ArrayDeque<String>()
     private val ticker=object:Runnable{override fun run(){if(!closed&&stageStarted>0){renderStage();main.postDelayed(this,250)}}}
     @Volatile private var transferNetwork:android.net.Network?=null
     private data class Challenge(val camera:String,val text:String,val expiry:Long,var offset:Long=0)
@@ -75,6 +79,9 @@ internal class TelegramCloudLab(
         val panel=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL;setPadding(28,12,28,12)}
         fun text(value:String)=TextView(context).apply{text=value;setPadding(0,8,0,8);panel.addView(this)}
         fun button(value:String,action:()->Unit)=Button(context).apply{text=value;setOnClickListener{action()};panel.addView(this)}
+        text("Telegram setup").apply{textSize=24f;setTypeface(null,android.graphics.Typeface.BOLD)}
+        button("Back to Time Capsule"){if(!busy)showSetup(false)}
+        button("Close Time Capsule"){close()}
         text("Use a dedicated BotFather bot in your private forum group. No footage is sent by setup.")
         token=EditText(context).apply{
             hint="Bot token";inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
@@ -87,7 +94,7 @@ internal class TelegramCloudLab(
         selector=Spinner(context).apply{adapter=ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,cameras.map{it.second});panel.addView(this)}
         selector.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
             override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
-            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long){if(::backup.isInitialized)refresh()}
+            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long){if(::dashboardView.isInitialized)refresh()}
         }
         pair=button("Generate topic pairing command"){newChallenge()}
         command=text("")
@@ -100,26 +107,65 @@ internal class TelegramCloudLab(
         check=button("Find pairing message"){findPair()}
         confirm=button("Confirm camera topic"){confirmPair()}
         status=text("")
-        monitor=text("Transfer testbench · idle").apply{textSize=16f;setTypeface(null,android.graphics.Typeface.BOLD)}
-        meter=ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;visibility=View.GONE;panel.addView(this)}
-        trace=text("").apply{textSize=12f;setTextIsSelectable(true)}
-        freshTest=button("Test one fresh camera clip"){startPilot(true)}
-        freshTest.visibility=if(fetchOriginal!=null)View.VISIBLE else View.GONE
-        text("Rolling storage: after playback approval, delete originals immediately on smart verification. First 3 and every 100th clip use full SHA-256; others use matching Telegram file metadata. Failed or uncertain uploads are retained.")
-        backup=button("Back up saved originals"){startBackup(false)}
-        playbackConfirmed=button("Confirm selected camera’s test video plays"){startBackup(true)}
-        wlanBackup=button("Start WLAN backup"){startPilot()}
-        wlanBackup.visibility=if(fetchOriginal!=null)View.VISIBLE else View.GONE
-        text("Fresh camera test downloads exactly one missing SD recording, not a saved phone copy. WLAN backup drains saved originals first, then up to five new clips. Keep this screen open; Close cancels. No background scheduling.")
-        val scroll=ScrollView(context).apply{addView(panel)}
-        val d=AlertDialog.Builder(context).setTitle("Time Capsule · Telegram").setView(scroll).setNegativeButton("Close",null).create()
+        // Keep the existing native setup and controller; transfer controls are now Compose-only.
+        setupScroll=ScrollView(context).apply{addView(panel);visibility=View.GONE}
+        dashboardView=ComposeView(context).apply{
+            setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
+            setContent {
+                CapsuleDashboard(dashboardState.value,
+                    onCamera={index->if(!closed&&!busy&&index in cameras.indices){selector.setSelection(index);refresh()}},
+                    onFresh={if(canFetch&&!closed)startPilot(true)},
+                    onWlan={if(canFetch&&!closed)startPilot()},
+                    onSaved={if(canUploadSaved&&!closed)startBackup(false)},
+                    onApprove={if(canApprovePlayback&&!closed)startBackup(true)},
+                    onSetup={if(!busy&&!closed)showSetup(true)},
+                    onClose={close()})
+            }
+        }
+        status.doAfterTextChanged{publishDashboard()}
+        val root=FrameLayout(context).apply{
+            addView(dashboardView,FrameLayout.LayoutParams(-1,-1))
+            addView(setupScroll,FrameLayout.LayoutParams(-1,-1))
+        }
+        val night=context.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        val theme=if(night==android.content.res.Configuration.UI_MODE_NIGHT_YES)android.R.style.Theme_Material_NoActionBar else android.R.style.Theme_Material_Light_NoActionBar
+        val d=ComponentDialog(context,theme)
         dialog=d;d.setOnDismissListener{close()}
         d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        d.show();d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.setContentView(root)
+        d.show()
+        d.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        d.window?.setLayout(-1,-1)
+        refresh()
         task("Reading encrypted setup…",{
             val raw=vault.read()
             if(raw==null)null else try{JSONObject(String(raw,Charsets.UTF_8)).also{validateConfig(it)}}finally{raw.fill(0)}
-        }){loaded=true;config=it;restoreChallenge();status.text=if(it==null)"Enter your dedicated bot token." else if(challenge!=null)"Pairing command restored. Find the message you sent." else "Saved setup loaded locally."}
+        }){loaded=true;config=it;restoreChallenge();status.text=if(it==null)"Enter your dedicated bot token." else if(challenge!=null)"Pairing command restored. Find the message you sent." else "Saved setup loaded locally.";if(it==null||challenge!=null)showSetup(true)}
+    }
+    private fun showSetup(show:Boolean){
+        if(closed||busy)return
+        if(!show){token.text.clear();(context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)?.hideSoftInputFromWindow(token.windowToken,0)}
+        setupScroll.visibility=if(show)View.VISIBLE else View.GONE
+        dashboardView.visibility=if(show)View.GONE else View.VISIBLE
+        publishDashboard()
+    }
+    private fun publishDashboard(){
+        if(closed||!::dashboardView.isInitialized)return
+        val topics=config?.optJSONObject("topics")
+        val running=stageStarted>0
+        val elapsed=if(running)(SystemClock.elapsedRealtime()-stageStarted).coerceAtLeast(1L)else null
+        val operation=CapsuleUiOperation(
+            title=if(running)stageLabel else if(busy)"Working…" else "Ready",
+            elapsedMs=elapsed,
+            transferred=if(running&&stageTotal>0)stageBytes else null,
+            total=if(running&&stageTotal>0)stageTotal else null,
+            running=running)
+        val rows=uiStages.toList()+if(running)listOf(CapsuleUiStage(stageLabel,"In progress",CapsuleStageState.ACTIVE))else emptyList()
+        dashboardState.value=CapsuleDashboardState(
+            cameras=cameras.map{CapsuleUiCamera(it.second,topics?.has(it.first)==true)},
+            selected=selector.selectedItemPosition.coerceAtLeast(0),operation=operation,stages=rows,
+            status=status.text.toString(),busy=busy,
+            canFetch=canFetch,canUploadSaved=canUploadSaved,canApprovePlayback=canApprovePlayback)
     }
     private fun refresh(){
         if(closed)return
@@ -135,14 +181,14 @@ internal class TelegramCloudLab(
         connect.isEnabled=!busy&&loaded&&c==null
         selector.isEnabled=!busy
         pair.isEnabled=!busy&&c!=null&&cameras.isNotEmpty()&&cameras.getOrNull(selector.selectedItemPosition)?.let{!topics.has(it.first)}==true
-        backup.isEnabled=!busy&&c!=null&&topics.length()>0
-        playbackConfirmed.isEnabled=!busy&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
-        wlanBackup.isEnabled=!busy&&fetchOriginal!=null&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
-        freshTest.isEnabled=wlanBackup.isEnabled
+        canUploadSaved=!busy&&c!=null&&topics.length()>0
+        canApprovePlayback=!busy&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
+        canFetch=!busy&&fetchOriginal!=null&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
         val valid=challenge?.let{SystemClock.elapsedRealtime()<it.expiry}==true
         copy.isEnabled=!busy&&valid
         check.isEnabled=!busy&&valid
         confirm.isEnabled=!busy&&valid&&candidate!=null
+        publishDashboard()
     }
     private fun <T> task(message:String,work:()->T,done:(T)->Unit){
         if(closed||busy)return
@@ -152,7 +198,7 @@ internal class TelegramCloudLab(
                 val result=work()
                 main.post{if(!closed){busy=false;done(result);refresh()}}
             }catch(_:Exception){
-                main.post{if(!closed){busy=false;pilotCamera=null;freshKey=null;finishStage("Failed · local original retained if present");status.text="Request failed or was rejected. Unverified phone originals retained. No automatic retry.";refresh()}}
+                main.post{if(!closed){busy=false;pilotCamera=null;freshKey=null;finishStage("Failed · local original retained if present",CapsuleStageState.FAILED);status.text="Request failed or was rejected. Unverified phone originals retained. No automatic retry.";refresh()}}
             }
         }
     }
@@ -283,31 +329,27 @@ internal class TelegramCloudLab(
         if(closed)return
         if(stageStarted>0)finishStage("Completed")
         stageLabel=label;stageStarted=SystemClock.elapsedRealtime();stageBytes=0;stageTotal=total
-        meter.visibility=View.VISIBLE;meter.isIndeterminate=total<=0;meter.progress=0
         renderStage();main.removeCallbacks(ticker);main.postDelayed(ticker,250)
     }
     private fun renderStage(){
         if(closed||stageStarted<=0)return
-        val ms=(SystemClock.elapsedRealtime()-stageStarted).coerceAtLeast(1L)
-        val detail=if(stageTotal>0) " · "+formatBytes(stageBytes)+" / "+formatBytes(stageTotal)+" · "+formatBytes(capsuleRate(stageBytes,ms)?:0)+"/s" else ""
-        monitor.text=stageLabel+" · "+(ms/1000)+"s"+detail
-        if(stageTotal>0)meter.progress=(stageBytes.coerceIn(0L,stageTotal)*1000/stageTotal).toInt()
+        publishDashboard()
     }
-    private fun finishStage(result:String){
+    private fun finishStage(result:String,state:CapsuleStageState=CapsuleStageState.COMPLETE){
         if(closed||stageStarted<=0)return
         val ms=(SystemClock.elapsedRealtime()-stageStarted).coerceAtLeast(1L)
         val detail=if(stageTotal>0)" · "+formatBytes(stageBytes)+" · avg "+formatBytes(capsuleRate(stageBytes,ms)?:0)+"/s" else ""
-        if(stages.size>=14)stages.removeFirst()
-        stages.addLast(stageLabel+" · "+java.lang.String.format(java.util.Locale.ROOT,"%.2fs",ms/1000.0)+detail+" · "+result)
-        trace.text=stages.joinToString("\n");monitor.text=result
-        stageStarted=0;main.removeCallbacks(ticker);meter.visibility=View.GONE
+        if(uiStages.size>=14)uiStages.removeFirst()
+        uiStages.addLast(CapsuleUiStage(stageLabel,java.lang.String.format(java.util.Locale.ROOT,"%.2fs",ms/1000.0)+detail+" · "+result,state))
+        stageStarted=0;main.removeCallbacks(ticker)
+        publishDashboard()
     }
     private fun resetMonitor(){
-        finishStage("Stopped");stages.clear();trace.text="";monitor.text="Transfer testbench · preparing"
+        finishStage("Stopped",CapsuleStageState.FAILED);uiStages.clear();publishDashboard()
     }
     private fun workerStage(label:String,total:Long=0L){main.post{if(!closed)beginStage(label,total)}}
     private fun workerProgress(bytes:Long){main.post{if(!closed&&stageStarted>0){stageBytes=bytes;renderStage()}}}
-    private fun workerFinish(result:String){main.post{if(!closed)finishStage(result)}}
+    private fun workerFinish(result:String,state:CapsuleStageState=CapsuleStageState.COMPLETE){main.post{if(!closed)finishStage(result,state)}}
     fun cameraStage(label:String,start:Long?){
         val stamp=start?.let{java.time.Instant.ofEpochSecond(it).atZone(java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("dd MMM HH:mm:ss",java.util.Locale.ENGLISH))}
         beginStage(label+if(stamp!=null)" · "+stamp else "")
@@ -320,7 +362,7 @@ internal class TelegramCloudLab(
         val result=if(file&&outcome=="ok")"RDT saved "+formatBytes(bytes)+(if(bps>0)" · camera avg "+formatBytes(bps)+"/s" else "")+(if(fileMs>=0)" · file "+fileMs+"ms" else "")+(if(handshake>=0)" · handshake "+handshake+"ms" else "")+" · total "+elapsed+"ms"
             else if(!file&&outcome=="ok")"Catalogue · "+(report?.optInt("CompletedCount")?:0)+" completed"
             else "Camera stopped · "+outcome
-        finishStage(result)
+        finishStage(result,if(outcome=="ok")CapsuleStageState.COMPLETE else CapsuleStageState.FAILED)
     }
     private fun startPilot(freshOnly:Boolean=false){
         val c=config?:return;val camera=cameras.getOrNull(selector.selectedItemPosition)?:return
@@ -357,7 +399,7 @@ internal class TelegramCloudLab(
                     val c=config
                     if(c!=null&&capsuleHasInternet(context))backupTask(c,c.getJSONObject("topics"),cameras.toMap(),false)
                     else{pilotCamera=null;status.text="Internet lost; saved original retained.";refresh()}
-                }else{pilotCamera=null;freshKey=null;finishStage(message);status.text=message;refresh()}
+                }else{pilotCamera=null;freshKey=null;finishStage(message,CapsuleStageState.FAILED);status.text=message;refresh()}
             }
         }
     }
@@ -453,7 +495,7 @@ internal class TelegramCloudLab(
                                 val path=validatedRemotePath(remote)
                                 val reported=receipt.optLong("reported_size",-1)
                                 if(!capsuleMetadataMatches(length,receipt.optString("file_unique_id"),reported,remote)){
-                                    continuePilot=false;result="Telegram file identity or size differs. Original retained.";workerFinish(result);break
+                                    continuePilot=false;result="Telegram file identity or size differs. Original retained.";workerFinish(result,CapsuleStageState.FAILED);break
                                 }
                                 val complete=capsuleCompleteMetadata(length,reported,remote)
                                 val prior=receipt.optString("verification")
@@ -466,7 +508,7 @@ internal class TelegramCloudLab(
                                     main.post{if(!closed)status.text="Sample verification · checking full SHA-256…"}
                                     val digest=remoteDigest(secret,path,length)
                                     if(digest.first!=length||digest.second!=original.hash){
-                                        continuePilot=false;result="Remote checksum differs. Original retained; no automatic duplicate or conversion.";workerFinish(result);break
+                                        continuePilot=false;result="Remote checksum differs. Original retained; no automatic duplicate or conversion.";workerFinish(result,CapsuleStageState.FAILED);break
                                     }
                                     workerFinish("SHA-256 matched")
                                 }else workerFinish(if(prior=="sha256")"Prior full hash + metadata matched" else "Metadata matched · no video re-download")
@@ -484,7 +526,7 @@ internal class TelegramCloudLab(
                             ledger.approve(destination)
                         }
                         if(!ledger.approved(destination)){
-                            workerStage("Native playback approval");workerFinish("Waiting for your confirmation; original retained")
+                            workerStage("Native playback approval");workerFinish("Waiting for your confirmation; original retained",CapsuleStageState.PENDING)
                             continuePilot=false
                             result="Verified test in "+names[original.camera]+". Open the video in Telegram, then return and confirm native playback. Phone copy retained until confirmation."
                             break
