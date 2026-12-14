@@ -82,6 +82,17 @@ internal class ArchiveLab(
     private val remaining = mutableMapOf<String,Int>()
     private val eventProbed = mutableSetOf<String>()
     private lateinit var eventProbeButton: Button
+    private lateinit var hourGrid: LinearLayout
+    private lateinit var minuteButton: Button
+    private lateinit var sdSection: LinearLayout
+    private lateinit var localSection: LinearLayout
+    private lateinit var sdTab: Button
+    private lateinit var localTab: Button
+    private var selectedHour:Int?=null
+    private var selectedDay:String?=null
+    private var selectedStart:Long?=null
+    private var galleryCamera=""
+    private var engineBlocked=false
     private var sync: ArchiveLocalSync? = null
     private lateinit var syncButton: Button
     private var dateKeys = emptyList<String>()
@@ -133,7 +144,15 @@ internal class ArchiveLab(
         }
         label(if(timelineMode) "Original recordings · local time" else "Read-only camera compatibility. No automatic archiving. One index, then one completed clip. Keep camera WAN disabled during physical testing.")
         cameraPicker = Spinner(ui); layout.addView(cameraPicker)
-        index = button(if(timelineMode)"Refresh recordings" else "1 · Retrieve index") { run(false) }
+        if(timelineMode){
+            localTab=button("Local"){showGalleryTab(true)}
+            sdTab=button("SD card"){showGalleryTab(false)}
+            compactRow(localTab,sdTab)
+        }
+        status=label("Loading registered cameras…")
+        status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+        val sdStart=layout.childCount
+        index = button(if(timelineMode)"Refresh SD" else "1 · Retrieve index") { run(false) }
         if(timelineMode){
             dates=Spinner(ui);layout.addView(dates);dates.visibility=View.GONE
             dateStrip=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL}
@@ -142,10 +161,12 @@ internal class ArchiveLab(
             compactRow(index,calendarButton)
             cacheStatus=label("No cached catalogue. Refresh explicitly.")
             syncHost=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE};layout.addView(syncHost)
-            label("Recorded coverage")
+            hourGrid=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL};layout.addView(hourGrid)
+            minuteButton=button("Choose time"){chooseMinute()}
+            label("Selected hour coverage")
             track=ArchiveTimelineStrip(context){at ->
-                val i=visibleEntries.indexOfFirst{at>=it.start*1000&&at<(it.start+it.duration)*1000}
-                if(i>=0)clips.setSelection(i) else status.text="No completed recording at that time for selected camera."
+                val chosen=visibleEntries.firstOrNull{at>=it.start*1000&&at<(it.start+it.duration)*1000}
+                if(chosen!=null){selectedStart=chosen.start;refreshClips()} else status.text="No completed recording at that time."
             };layout.addView(track,LinearLayout.LayoutParams(-1,dp(86)));track.visibility=View.GONE
             val zoom=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL}
             for(hours in listOf(24,6,1))zoom.addView(archiveButton(ui,if(hours==24)"Day" else "${hours}h"){
@@ -153,30 +174,20 @@ internal class ArchiveLab(
             },LinearLayout.LayoutParams(0,dp(38),1f).apply{marginEnd=dp(3)})
             zoomBar=zoom;layout.addView(zoom);zoom.visibility=View.GONE
             clips=Spinner(ui);layout.addView(clips);clips.visibility=View.GONE
-            dates.onItemSelectedListener=object: AdapterView.OnItemSelectedListener{
-                override fun onNothingSelected(parent:AdapterView<*>?){}
-                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){refreshClips()}
-            }
-            clips.onItemSelectedListener=object: AdapterView.OnItemSelectedListener{
-                override fun onNothingSelected(parent:AdapterView<*>?){selection=null;updateButtons()}
-                override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){
-                    selection=visibleEntries.getOrNull(position)?.token?.takeIf{it.isNotEmpty()}
-                    selectionCamera=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
-                    renderCoverage(visibleEntries.getOrNull(position)?.start?.times(1000) ?: -1L)
-                    updateButtons()
-                }
-            }
+
         }
         download = button(if(timelineMode)"Download selected original" else "2 · Download one completed clip") { run(true) }
         stop = button(if(timelineMode)"Cancel" else "Cancel camera operation") { cancel() }
         if(timelineMode){
             compactRow(download,stop)
-            eventProbeButton=button("RDT 11 · Test selected hour (IST)") {
-                AlertDialog.Builder(context).setTitle("Experimental read-only event test").setMessage("One documented RDT 11 request for the selected completed recording hour in IST. Compatibility unverified. No automatic retry; stop if camera becomes unstable.").setNegativeButton("Cancel",null).setPositiveButton("Test once"){_,_->run(false,true)}.show()
-            }
+            eventProbeButton=button("Test events · selected hour (RDT 11)") { requestEventTest() }
         }
-        status = label("Loading registered cameras…")
-        status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        if(timelineMode){
+            sdSection=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL}
+            while(layout.childCount>sdStart){val child=layout.getChildAt(sdStart);layout.removeView(child);sdSection.addView(child)}
+            layout.addView(sdSection)
+        }
+        val localStart=layout.childCount
         label(if(timelineMode)"Saved on this phone" else "Local original candidates (not a verified archive)")
         files = Spinner(ui); layout.addView(files)
         play = button(if(timelineMode)"Play original" else "Play local candidate") { startPlayback() }
@@ -229,7 +240,13 @@ internal class ArchiveLab(
                     if (!busy && !closed) { stopPlayback(); if (f.delete()) { localMeta.edit().remove(f.name).apply(); refreshFiles() } }
                 }.show()
         }
-        if(timelineMode)compactRow(export,remove)
+        if(timelineMode){
+            compactRow(export,remove)
+            localSection=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL}
+            while(layout.childCount>localStart){val child=layout.getChildAt(localStart);layout.removeView(child);localSection.addView(child)}
+            layout.addView(localSection)
+            showGalleryTab(false)
+        }
         button(if(timelineMode)"Copy diagnostic report" else "Copy sanitized Archive Lab report") {
             val report = JSONObject().put("schema",1).put("appVersion",BuildConfig.VERSION_NAME).put("events",history())
             context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Archive Lab report",report.toString(2)))
@@ -238,11 +255,11 @@ internal class ArchiveLab(
         val scroll = ScrollView(ui).apply { isFillViewport=true;addView(layout) }
         if(timelineMode && pageHost!=null){
             val screen=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xff101923.toInt());isClickable=true;isFocusable=true;keepScreenOn=true}
-            val header=TextView(ui).apply{text="Calendar & Timeline";textSize=20f;typeface=archiveFont(context,700);setTextColor(0xfff1f5f9.toInt());gravity=android.view.Gravity.CENTER;setPadding(dp(12),dp(10),dp(12),dp(10))}
+            val header=TextView(ui).apply{text="Recordings";textSize=20f;typeface=archiveFont(context,700);setTextColor(0xfff1f5f9.toInt());gravity=android.view.Gravity.CENTER;setPadding(dp(12),dp(10),dp(12),dp(10))}
             screen.addView(header,LinearLayout.LayoutParams(-1,dp(51)))
             screen.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
             val nav=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(0xff192532.toInt());setPadding(dp(6),dp(5),dp(6),dp(5))}
-            for((title,target) in listOf("Home" to "home","Timeline" to "timeline","Me" to "settings")){
+            for((title,target) in listOf("Home" to "home","Recordings" to "timeline","Me" to "settings")){
                 nav.addView(archiveButton(ui,title){if(target!="timeline"){destination=target;close()}}.apply{isSelected=target=="timeline"},LinearLayout.LayoutParams(0,dp(50),1f).apply{marginEnd=dp(3)})
             }
             screen.addView(nav);pageView=screen;pageHost.addView(screen,FrameLayout.LayoutParams(-1,-1));screen.requestFocus()
@@ -317,70 +334,123 @@ internal class ArchiveLab(
         val stream=file.startWrite()
         try{stream.write(data);file.finishWrite(stream)}catch(e:Exception){file.failWrite(stream);throw e}
     }
+    private fun showGalleryTab(local:Boolean){
+        if(!timelineMode||!::sdSection.isInitialized||!::localSection.isInitialized||busy||playing)return
+        sdSection.visibility=if(local)View.GONE else View.VISIBLE
+        localSection.visibility=if(local)View.VISIBLE else View.GONE
+        localTab.isSelected=local;sdTab.isSelected=!local
+    }
     private fun refreshDates(){
-        if(!timelineMode || !::dates.isInitialized)return
+        if(!timelineMode||!::dates.isInitialized)return
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
-        val entries=catalogues[id].orEmpty()
-        val previous=dateKeys.getOrNull(dates.selectedItemPosition)
-        val grouped=entries.groupBy{it.day}
-        dateKeys=grouped.keys.toList().sortedDescending()
-        dates.visibility=if(dateKeys.isEmpty())View.GONE else View.VISIBLE
-        dates.adapter=ArrayAdapter(cameraPicker.context,android.R.layout.simple_spinner_dropdown_item,dateKeys.map{key->
-            dateFormat.format(java.util.Date(grouped.getValue(key).first().start*1000))+" · "+grouped.getValue(key).size+" clips"
-        })
-        if(previous!=null&&previous in dateKeys)dates.setSelection(dateKeys.indexOf(previous))
+        if(galleryCamera!=id){galleryCamera=id;selectedDay=null;selectedHour=null;selectedStart=null}
+        dateKeys=catalogues[id].orEmpty().map{it.day}.distinct().sortedDescending()
+        if(selectedDay !in dateKeys){selectedDay=dateKeys.firstOrNull();selectedHour=null;selectedStart=null}
+        dates.visibility=View.GONE
         refreshClips()
     }
     private fun refreshClips(){
-        if(!timelineMode || !::clips.isInitialized)return
+        if(!timelineMode||!::clips.isInitialized)return
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
-        val day=dateKeys.getOrNull(dates.selectedItemPosition)
-        if(::dateStrip.isInitialized){
-            dateStrip.removeAllViews()
-            val center=day?.let{java.time.LocalDate.parse(it)}
-            if(center!=null)for(delta in -3L..3L){
+        val day=selectedDay
+        val zone=java.time.ZoneId.systemDefault()
+        val dayEntries=catalogues[id].orEmpty().filter{it.day==day}
+        val hours=archiveHourGroups(dayEntries.map{it.start},zone)
+        if(selectedHour !in hours.keys){selectedHour=hours.keys.firstOrNull();selectedStart=null}
+        visibleEntries=dayEntries.filter{archiveHour(it.start,zone)==selectedHour}.sortedByDescending{it.start}
+        if(visibleEntries.none{it.start==selectedStart})selectedStart=visibleEntries.firstOrNull()?.start
+        val chosen=visibleEntries.firstOrNull{it.start==selectedStart}
+        selection=chosen?.token?.takeIf{it.isNotEmpty()}
+        selectionCamera=id
+        clips.visibility=View.GONE
+        calendarButton.text=day?.let{java.time.LocalDate.parse(it).format(java.time.format.DateTimeFormatter.ofPattern("EEE, d MMM",java.util.Locale.getDefault()))} ?: "Calendar"
+        dateStrip.removeAllViews()
+        day?.let{java.time.LocalDate.parse(it)}?.let{center->
+            for(delta in -3L..3L){
                 val date=center.plusDays(delta);val key=date.toString()
-                val b=archiveButton(dateStrip.context,date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,java.util.Locale.getDefault())+"\n"+date.dayOfMonth){if(!busy&&!playing)dates.setSelection(dateKeys.indexOf(key))}.apply{isEnabled=key in dateKeys;isSelected=key==day}
-                dateStrip.addView(b,LinearLayout.LayoutParams((48*context.resources.displayMetrics.density).toInt(),-2))
+                val b=archiveButton(dateStrip.context,date.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT,java.util.Locale.getDefault())+"\n"+date.dayOfMonth){
+                    if(!busy&&!playing&&key in dateKeys){selectedDay=key;selectedHour=null;selectedStart=null;refreshClips()}
+                }.apply{isEnabled=key in dateKeys;isSelected=key==day}
+                dateStrip.addView(b,LinearLayout.LayoutParams(dp(44),dp(42)).apply{marginEnd=dp(3)})
             }
         }
-        if(::cacheStatus.isInitialized){val stamp=cachedAt[id];cacheStatus.text=when{stamp==null->"No cached catalogue. Refresh explicitly.";(expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()&&(remaining[id] ?: 0)>0->"Fresh selections · ${remaining[id]} distinct attempts left";else->"Saved catalogue · "+dateFormat.format(java.util.Date(stamp))+" "+timeFormat.format(java.util.Date(stamp))+" · refresh to download"}}
-        visibleEntries=catalogues[id].orEmpty().filter{it.day==day}
-        clips.visibility=if(visibleEntries.isEmpty())View.GONE else View.VISIBLE
-        clips.adapter=ArrayAdapter(cameraPicker.context,android.R.layout.simple_spinner_dropdown_item,visibleEntries.map{
-            timeFormat.format(java.util.Date(it.start*1000))+" – "+timeFormat.format(java.util.Date((it.start+it.duration)*1000))+" · "+it.duration+"s"
-        })
-        selection=visibleEntries.getOrNull(clips.selectedItemPosition)?.token?.takeIf{it.isNotEmpty()}
-        selectionCamera=id
-        if(::track.isInitialized){
-            val zone=java.time.ZoneId.systemDefault()
-            val date=day?.let{java.time.LocalDate.parse(it)}
-            if(date!=null){
-                val start=date.atStartOfDay(zone).toInstant().toEpochMilli()
-                val end=date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
-                val rows=cameras.filter{catalogues.containsKey(it.id)}.map{c->
-                    ArchiveTimelineRow("Cam "+(cameras.indexOf(c)+1),c.id==id,catalogues[c.id].orEmpty().filter{it.start*1000<end&&(it.start+it.duration)*1000>start}.map{it.start*1000 to (it.start+it.duration)*1000})
-                }
-                dayStartMs=start;dayEndMs=end;dayRows=rows
-                renderCoverage(visibleEntries.getOrNull(clips.selectedItemPosition)?.start?.times(1000) ?: -1L)
-            }else{dayStartMs=0;dayEndMs=0;dayRows=emptyList();renderCoverage(-1)}
+        hourGrid.removeAllViews()
+        if(hours.isEmpty()){
+            hourGrid.addView(TextView(hourGrid.context).apply{text="No cached recordings. Refresh SD to browse.";setTextColor(0xffb8c5d3.toInt())})
+        }else for(group in hours.entries.chunked(3)){
+            val row=LinearLayout(hourGrid.context).apply{orientation=LinearLayout.HORIZONTAL}
+            for((hour,starts) in group){
+                val tile=archiveButton(hourGrid.context,String.format(java.util.Locale.ROOT,"%02d:00\n%d clips",hour,starts.size)){
+                    if(!busy&&!playing){selectedHour=hour;selectedStart=null;refreshClips()}
+                }.apply{isSelected=hour==selectedHour;contentDescription=String.format(java.util.Locale.ROOT,"%02d:00, %d recordings; thumbnail unavailable",hour,starts.size)}
+                row.addView(tile,LinearLayout.LayoutParams(0,dp(66),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
+            }
+            repeat(3-group.size){row.addView(View(hourGrid.context),LinearLayout.LayoutParams(0,dp(66),1f))}
+            hourGrid.addView(row)
         }
+        minuteButton.text=chosen?.let{"Time  "+timeFormat.format(java.util.Date(it.start*1000))+"  ·  "+it.duration+"s"} ?: "Choose time"
+        cacheStatus.text=when{
+            engineBlocked->"Engine recovery required. Stop the engine, reopen app, then Refresh SD."
+            cachedAt[id]==null->"No cached recordings"
+            (expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()&&(remaining[id] ?: 0)>0->"${remaining[id]} download attempts left · thumbnails unavailable"
+            else->"Offline catalogue · Refresh SD before download or event test"
+        }
+        val date=day?.let{java.time.LocalDate.parse(it)}
+        if(date!=null&&selectedHour!=null){
+            val start=date.atTime(selectedHour!!,0).atZone(zone).toInstant().toEpochMilli()
+            dayStartMs=start;dayEndMs=start+3600000L
+            dayRows=listOf(ArchiveTimelineRow("Selected",true,visibleEntries.map{it.start*1000 to (it.start+it.duration)*1000}))
+            rangeHours=1
+            renderCoverage(chosen?.start?.times(1000) ?: -1L)
+        }else{dayStartMs=0;dayEndMs=0;dayRows=emptyList();renderCoverage(-1)}
         updateButtons()
+    }
+    private fun chooseMinute(){
+        if(busy||playing||visibleEntries.isEmpty())return
+        val zone=java.time.ZoneId.systemDefault()
+        val current=java.time.Instant.ofEpochSecond(selectedStart ?: visibleEntries.first().start).atZone(zone)
+        android.app.TimePickerDialog(context,{_,hour,minute->
+            val date=selectedDay?.let{java.time.LocalDate.parse(it)}
+            val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id
+            if(date!=null&&id!=null){
+                val target=date.atTime(hour,minute).atZone(zone).toEpochSecond()
+                val candidates=catalogues[id].orEmpty().filter{it.day==selectedDay&&archiveHour(it.start,zone)==hour}
+                val chosen=candidates.firstOrNull{target>=it.start&&target<it.start+it.duration} ?: candidates.minByOrNull{kotlin.math.abs(it.start-target)}
+                if(chosen==null)status.text="No recording in that hour." else{selectedHour=hour;selectedStart=chosen.start;refreshClips()}
+            }
+        },current.hour,current.minute,true).show()
+    }
+    private fun eventToken(id:String):String?{
+        if(selectedHour==null)return null
+        return catalogues[id].orEmpty().firstOrNull{it.day==selectedDay&&archiveHour(it.start,java.time.ZoneId.systemDefault())==selectedHour&&it.token.isNotEmpty()}?.token
+    }
+    private fun requestEventTest(){
+        val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return
+        if(engineBlocked){status.text="Stop the engine, reopen app, then refresh SD.";return}
+        if((expiresAt[id] ?: 0)<=SystemClock.elapsedRealtime()||eventToken(id)==null){
+            status.text="Refresh SD first. Your selected date and hour will be kept if still available."
+            return
+        }
+        if(id in eventProbed){status.text="Already tested this catalogue. Copy report; do not repeat.";return}
+        val hour=selectedHour ?: return
+        AlertDialog.Builder(context).setTitle("Test events · "+String.format(java.util.Locale.ROOT,"%02d:00",hour))
+            .setMessage("One experimental read-only RDT 11 request for this recorded hour (IST). No retries.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Test once"){_,_->run(false,true)}.show()
     }
     private fun renderCoverage(marker:Long){
         if(!::track.isInitialized)return
         track.visibility=if(dayEndMs>dayStartMs&&dayRows.isNotEmpty())View.VISIBLE else View.GONE
-        if(::zoomBar.isInitialized)zoomBar.visibility=track.visibility
+        if(::zoomBar.isInitialized)zoomBar.visibility=View.GONE
         val window=archiveCoverageWindow(dayStartMs,dayEndMs,marker,rangeHours)
         track.update(window.first,window.second,dayRows,marker)
     }
     private fun showCalendar(){
         if(busy||playing||dateKeys.isEmpty())return
-        val date=java.time.LocalDate.parse(dateKeys.getOrNull(dates.selectedItemPosition) ?: dateKeys.first())
+        val date=java.time.LocalDate.parse(selectedDay ?: dateKeys.first())
         val picker=android.app.DatePickerDialog(context,{_,y,m,d ->
             val key=java.time.LocalDate.of(y,m+1,d).toString()
             val i=dateKeys.indexOf(key)
-            if(i>=0)dates.setSelection(i) else status.text="No completed catalogue recording on this date."
+            if(i>=0){selectedDay=key;selectedHour=null;selectedStart=null;refreshClips()} else status.text="No completed catalogue recording on this date."
         },date.year,date.monthValue-1,date.dayOfMonth)
         val zone=java.time.ZoneId.systemDefault()
         picker.datePicker.minDate=java.time.LocalDate.parse(dateKeys.minOrNull()!!).atStartOfDay(zone).toInstant().toEpochMilli()
@@ -419,9 +489,11 @@ internal class ArchiveLab(
         cameraPicker.isEnabled = !busy && !playing
         files.isEnabled = !busy && !playing
         if(timelineMode && ::dates.isInitialized){dates.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty();clips.isEnabled=!busy&&!playing&&visibleEntries.isNotEmpty();track.isEnabled=!busy&&!playing}
-        index.isEnabled = !busy && !playing && camera != null
-        download.isEnabled = !busy && !playing && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || ((remaining[camera.id] ?: 0)>0&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()))
-        if(timelineMode&&::eventProbeButton.isInitialized)eventProbeButton.isEnabled=!busy&&!playing&&camera!=null&&camera.id==selectionCamera&&selection!=null&&camera.id !in eventProbed&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()
+        index.isEnabled = !busy && !playing && camera != null && !engineBlocked
+        if(timelineMode&&::minuteButton.isInitialized)minuteButton.isEnabled=!busy&&!playing&&visibleEntries.isNotEmpty()
+        if(timelineMode&&::localTab.isInitialized){localTab.isEnabled=!busy&&!playing;sdTab.isEnabled=!busy&&!playing}
+        download.isEnabled = !busy && !playing && !engineBlocked && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || ((remaining[camera.id] ?: 0)>0&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()))
+        if(timelineMode&&::eventProbeButton.isInitialized){eventProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedHour!=null;eventProbeButton.text=when{engineBlocked->"Events · engine recovery required";camera==null->"Test events";camera.id in eventProbed->"Events tested · copy report";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||eventToken(camera.id)==null->"Events · refresh SD first";else->"Test events · selected hour (RDT 11)"}}
         if(timelineMode&&::calendarButton.isInitialized)calendarButton.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty()
         if(timelineMode&&::zoomBar.isInitialized)for(i in 0 until zoomBar.childCount)zoomBar.getChildAt(i).isEnabled=!busy&&!playing
         if(timelineMode&&::dateStrip.isInitialized)for(i in 0 until dateStrip.childCount)dateStrip.getChildAt(i).isClickable=!busy&&!playing
@@ -459,9 +531,9 @@ internal class ArchiveLab(
         prefs.edit().putString("history",history.toString()).apply()
     }
     private fun run(file: Boolean,eventProbe: Boolean = false) {
-        if (closed || busy || playing) return
+        if (closed || busy || playing || engineBlocked) return
         val camera = cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
-        val token = if (file||eventProbe) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
+        val token = if(eventProbe) eventToken(camera.id) ?: return else if (file) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
         if(eventProbe&&(!timelineMode||file||camera.id in eventProbed||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()))return
         if(timelineMode&&file&&((expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||(remaining[camera.id] ?: 0)<=0)){status.text="Catalogue selection expired or exhausted. Refresh explicitly.";updateButtons();return}
         if (file && (dir.usableSpace < 64L*1024*1024 || (dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: Long.MAX_VALUE) > 112L*1024*1024)) {
@@ -547,6 +619,7 @@ internal class ArchiveLab(
                 synchronized(cancelLock) { if (socket === active) socket = null }
                 if (!closed) {
                     busy = false
+                    if(outcome=="live-closure-unconfirmed")engineBlocked=true
                     if (outcome == "ok" && !file&&!eventProbe) { selection = next; selectionCamera = camera.id }
                     if(timelineMode&&!eventProbe){
                         if(!file){
@@ -563,12 +636,12 @@ internal class ArchiveLab(
                         refreshDates()
                     }
                     status.text = when {
+                        outcome == "live-closure-unconfirmed" -> "Live connection closure uncertain. Force stop app or use engine Stop notification; reopen and refresh SD. Do not retry until restarted."
                         eventProbe -> "RDT 11: $outcome. Copy diagnostic report. No event labels enabled yet."
                         outcome == "ok" && file -> if(timelineMode)"Original saved. ${remaining[camera.id] ?: 0} distinct attempts left in this catalogue." else "Original candidate saved. Play and seek before export."
                         outcome == "ok" && timelineMode -> "Catalogue: ${entries?.size ?: 0} selectable recordings. Up to $CATALOGUE_ATTEMPTS distinct manual attempts, valid 15 minutes; stop if unstable."
                         outcome == "ok" -> "Index read: ${report?.optInt("IndexCount")} entries, ${report?.optInt("CompletedCount")} completed. Selection expires in 5 minutes."
                         outcome == "busy" -> "Live or archive work still active. No camera request started; try explicitly after it stops."
-                        outcome == "live-closure-unconfirmed" -> "Live teardown uncertain. Restart engine before archive testing."
                         else -> "Archive Lab: $outcome. Copy the report for details."
                     }
                     if (saved != null) refreshFiles()
@@ -969,3 +1042,6 @@ internal fun archiveCoverageWindow(dayStart:Long,dayEnd:Long,marker:Long,hours:I
     val start=(center-span/2).coerceIn(dayStart,dayEnd-span)
     return start to start+span
 }
+
+internal fun archiveHour(start:Long,zone:java.time.ZoneId):Int=java.time.Instant.ofEpochSecond(start).atZone(zone).hour
+internal fun archiveHourGroups(starts:List<Long>,zone:java.time.ZoneId):Map<Int,List<Long>> = starts.groupBy{archiveHour(it,zone)}.toSortedMap(compareByDescending{it})

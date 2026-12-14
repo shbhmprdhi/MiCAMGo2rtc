@@ -75,6 +75,17 @@ class ArchiveFrameTest {
         rejected{read(eventFrame(selection="a".repeat(32)))}
         rejected{read(eventFrame(body=byteArrayOf(1)))}
     }
+    @Test fun galleryGroupsByLocalHourNotUtc(){
+        val zone=java.time.ZoneId.of("Asia/Kolkata")
+        val a=java.time.Instant.parse("2026-01-01T04:29:00Z").epochSecond
+        val b=a+60
+        val c=b+60
+        val hours=archiveHourGroups(listOf(a,b,c),zone)
+        assertEquals(listOf(10,9),hours.keys.toList())
+        assertEquals(listOf(b,c),hours[10])
+        assertEquals(listOf(a),hours[9])
+        assertTrue(archiveHourGroups(emptyList(),zone).isEmpty())
+    }
     @Test fun boundedOriginalBytesAndHash(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val file=File.createTempFile("archive-test",".part",context.cacheDir)
