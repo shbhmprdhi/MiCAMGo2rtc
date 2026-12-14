@@ -193,7 +193,7 @@ func TestHomeCamRegistryThumbnailProbe(t *testing.T){
     calls:=0
     thumb:=func(_ context.Context,c,s string)miss.HomeCamRDTLabResult{
         calls++;if c!=id||s!=token{t.Fatal("selection")}
-        return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Schema:1,Operation:"thumbnail-probe",Outcome:"jpeg-observed"}}
+        return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Schema:1,Operation:"thumbnail-probe",Outcome:"empty-or-error-response"}}
     }
     for _,extra:=range []string{"&path=foo.jpeg",""}{
         r:=httptest.NewRequest("POST","/archive",strings.NewReader("op=thumbnail-probe&camera="+id+"&selection="+token+"&request="+req+extra))
@@ -203,4 +203,15 @@ func TestHomeCamRegistryThumbnailProbe(t *testing.T){
         if w.Code!=want{t.Fatal(w.Code,want)}
     }
     if calls!=1{t.Fatal("unexpected probe calls")}
+}
+
+func TestHomeCamRegistryThumbnailBodyRequired(t *testing.T){
+    id:=strings.Repeat("a",32);token:=strings.Repeat("b",32);req:=strings.Repeat("d",32)
+    thumb:=func(context.Context,string,string)miss.HomeCamRDTLabResult{
+        return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Schema:1,Operation:"thumbnail-probe",Outcome:"jpeg-observed"}}
+    }
+    r:=httptest.NewRequest("POST","/archive",strings.NewReader("op=thumbnail-probe&camera="+id+"&selection="+token+"&request="+req))
+    r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+    w:=httptest.NewRecorder();serveHomeCamArchiveLabWithProbes(w,r,nil,nil,nil,thumb)
+    if w.Code!=500{t.Fatal(w.Code)}
 }

@@ -82,7 +82,7 @@ internal class EngineControl(private val socketPath: String, private val base: S
 
     // Dedicated binary endpoint is deliberately NOT in generic methods.
     // Caller owns socket and can close it on cancel/background.
-    fun archive(socket: LocalSocket, camera: String, selection: String?, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean, requestId: String, catalogue: Boolean = false, eventProbe: Boolean = false, thumbnailProbe: Boolean = false): org.json.JSONObject {
+    fun archive(socket: LocalSocket, camera: String, selection: String?, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean, requestId: String, catalogue: Boolean = false, eventProbe: Boolean = false, thumbnailProbe: Boolean = false, thumbnailPreview: ((ByteArray)->Unit)? = null): org.json.JSONObject {
         require(camera.matches(Regex("[0-9a-f]{32}")))
         require(requestId.matches(Regex("[0-9a-f]{32}")))
         require(selection == null || selection.matches(Regex("[0-9a-f]{32}")))
@@ -113,7 +113,7 @@ internal class EngineControl(private val socketPath: String, private val base: S
             }
         }
         if (!ended || length !in 5..(16 * 1024 * 1024 + 2 * 1024 * 1024 + 4)) throw IOException("Invalid archive frame")
-        return decodeArchiveFrame(input,length,part,cancelled,catalogue,eventProbe,thumbnailProbe)
+        return decodeArchiveFrame(input,length,part,cancelled,catalogue,eventProbe,thumbnailProbe,thumbnailPreview)
     }
 
     // Native-only, no generic request allowlist entry. A bounded report read
@@ -146,7 +146,7 @@ internal class EngineControl(private val socketPath: String, private val base: S
         }
     }
 
-    internal fun decodeArchiveFrame(input: java.io.InputStream, length: Int, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean, catalogue: Boolean = false, eventProbe: Boolean = false, thumbnailProbe: Boolean = false): org.json.JSONObject {
+    internal fun decodeArchiveFrame(input: java.io.InputStream, length: Int, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean, catalogue: Boolean = false, eventProbe: Boolean = false, thumbnailProbe: Boolean = false, thumbnailPreview: ((ByteArray)->Unit)? = null): org.json.JSONObject {
         val metaLimit = if(catalogue) 2 * 1024 * 1024 else 32768
         if (length !in 5..(16 * 1024 * 1024 + metaLimit + 4)) throw IOException("Invalid archive frame")
         val data = java.io.DataInputStream(input)
@@ -159,7 +159,7 @@ internal class EngineControl(private val socketPath: String, private val base: S
         if (report.getInt("Schema") != 1) throw IOException("Unsupported archive report")
         val bytes = length - 4 - size
         val candidate = report.getJSONObject("Candidate")
-        if (bytes != candidate.getInt("Bytes") || bytes > 16 * 1024 * 1024) throw IOException("Archive size mismatch")
+        if (!thumbnailProbe && (bytes != candidate.getInt("Bytes") || bytes > 16 * 1024 * 1024)) throw IOException("Archive size mismatch")
         val selection = result.optString("selection")
         if (selection.isNotEmpty() && (part != null || bytes != 0 || report.getString("Outcome") != "ok" || !selection.matches(Regex("[0-9a-f]{32}")))) throw IOException("Invalid archive selection")
         val entries = result.optJSONArray("catalogue")
@@ -173,7 +173,21 @@ internal class EngineControl(private val socketPath: String, private val base: S
                 if(!token.matches(tokenPattern) || !tokens.add(token) || e.getLong("start") !in 1577836800L..4294967295L || e.getLong("duration") !in 1L..4294967295L || e.getLong("flags") !in 0L..4294967295L) throw IOException("Invalid catalogue entry")
             }
         }
-        if((eventProbe||thumbnailProbe) && (report.getString("Operation")!=(if(thumbnailProbe)"thumbnail-probe" else "event-probe") || bytes!=0 || selection.isNotEmpty() || entries!=null)) throw IOException("Invalid event probe report")
+        if(thumbnailProbe){
+            if(report.getString("Operation")!="thumbnail-probe"||part!=null||selection.isNotEmpty()||entries!=null||candidate.getInt("Bytes")!=0||candidate.getString("SHA256").isNotEmpty())throw IOException("Invalid thumbnail report")
+            if(report.getString("Outcome")=="jpeg-observed"){
+                val shape=report.getJSONObject("ThumbnailShape")
+                val jpeg=shape.getJSONObject("JPEG")
+                if(bytes !in 4..(256*1024)||bytes!=jpeg.getInt("Bytes")||jpeg.getInt("Width")!=640||jpeg.getInt("Height")!=360||!shape.getBoolean("PrefixZero")||shape.getInt("Declared")!=bytes||shape.getInt("Received")!=bytes+4||thumbnailPreview==null||cancelled.get())throw IOException("Invalid thumbnail body")
+                val original=ByteArray(bytes)
+                data.readFully(original)
+                val hash=java.security.MessageDigest.getInstance("SHA-256").digest(original).joinToString(""){"%02x".format(it.toInt() and 255)}
+                if(hash!=shape.getString("SHA256")||cancelled.get())throw IOException("Thumbnail checksum mismatch")
+                thumbnailPreview.invoke(original)
+            }else if(bytes!=0)throw IOException("Unexpected thumbnail body")
+            return result
+        }
+        if(eventProbe && (report.getString("Operation")!="event-probe" || bytes!=0 || selection.isNotEmpty() || entries!=null)) throw IOException("Invalid event probe report")
         if (!eventProbe && !thumbnailProbe && report.getString("Outcome") == "ok" && ((catalogue && entries == null) || (!catalogue && part == null && selection.isEmpty()) || (part != null && bytes == 0))) throw IOException("Missing archive result")
         if (bytes > 0) {
             if (part == null || report.getString("Outcome") != "ok") throw IOException("Unexpected candidate")

@@ -1,2 +1,2 @@
-• Experimental historical RDT5 thumbnail probe based on C400 firmware evidence: one explicitly selected completed recording, same timestamp selector as RDT1, bounded JPEG reply and report-only verification.
-• No JPEG persistence or gallery labels until physical historical identity is verified. No automatic requests, retries or gate bypass. NAS remains retired.
+• RDT5 physically returned two validated historical-thumbnail candidates on camera 1. Add manual in-memory preview for the selected recording, verified length and hash over dedicated private IPC.
+• No automatic thumbnail downloads or persistent JPEG cache yet. Existing camera gate and one-request-per-catalogue limit unchanged.

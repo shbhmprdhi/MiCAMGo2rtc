@@ -312,7 +312,15 @@ func serveHomeCamArchiveLabWithProbes(w http.ResponseWriter,r *http.Request,inde
     if op=="index"{result=index(r.Context(),id)}else if op=="catalogue"{result=catalogue[0](r.Context(),id)}else if op=="thumbnail-probe"{result=thumb(r.Context(),id,selection)}else if op=="event-probe"{result=probe(r.Context(),id,selection)}else{result=download(r.Context(),id,selection)}
     archiveReportFinish(request,result.Report)
     if r.Context().Err()!=nil{return}
-    if len(result.Body)>16<<20||len(result.Body)!=result.Report.Candidate.Bytes||len(result.Body)>0&&(op!="download"||result.Report.Outcome!="ok"){http.Error(w,"invalid archive result",500);return}
+    if op=="thumbnail-probe"{
+        t:=result.Report.ThumbnailShape
+        valid:=len(result.Body)==0&&result.Report.Outcome!="jpeg-observed"
+        if result.Report.Outcome=="jpeg-observed"&&len(result.Body)>0&&len(result.Body)<=256<<10&&len(result.Body)==t.JPEG.Bytes&&t.JPEG.Width==640&&t.JPEG.Height==360&&t.PrefixZero&&t.Declared==len(result.Body)&&t.Received==len(result.Body)+4{
+            sum:=sha256.Sum256(result.Body)
+            valid=hex.EncodeToString(sum[:])==t.SHA256
+        }
+        if !valid||result.Report.Candidate.Bytes!=0||result.Report.Candidate.SHA256!=""{http.Error(w,"invalid thumbnail result",500);return}
+    }else if len(result.Body)>16<<20||len(result.Body)!=result.Report.Candidate.Bytes||len(result.Body)>0&&(op!="download"||result.Report.Outcome!="ok"){http.Error(w,"invalid archive result",500);return}
     if result.Selection!=""&&(op!="index"||result.Report.Outcome!="ok"||!validArchiveHex(result.Selection)){http.Error(w,"invalid archive selection",500);return}
     if len(result.Catalogue)>20000||len(result.Catalogue)>0&&(op!="catalogue"||result.Report.Outcome!="ok"){http.Error(w,"invalid catalogue",500);return}
     meta,err:=json.Marshal(archiveLabMetadata{Report:result.Report,Selection:result.Selection,Catalogue:result.Catalogue})

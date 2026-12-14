@@ -747,9 +747,12 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
         probe,ok:=session.(interface{ ThumbnailProbe(context.Context,HomeCamRDTClip)(HomeCamRDTThumbnailProbe,error) })
         if !ok{report.Outcome="unavailable";return}
         report.ThumbnailShape,err=probe.ThumbnailProbe(ctx,clip)
+        body:=report.ThumbnailShape.body
+        report.ThumbnailShape.body=nil
         if err!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,err);return}
         report.Stage="complete"
         report.Outcome=report.ThumbnailShape.Format
+        if report.Outcome=="jpeg-observed"{out.Body=body}
         return
     }else if eventProbe{
         report.Stage="event-response"
@@ -954,6 +957,7 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
      PrefixZero bool
      JPEG HomeCamRDTThumbnailShape
      SHA256 string
+     body []byte // never serialized; detached before report retention
  }
  func(p *HomeCamRDT) ThumbnailProbe(ctx context.Context,clip HomeCamRDTClip)(shape HomeCamRDTThumbnailProbe,err error){
      started:=time.Now()
@@ -1003,6 +1007,7 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
              sum:=sha256.Sum256(jpg)
              shape.SHA256=hex.EncodeToString(sum[:])
              shape.Format="jpeg-observed"
+             shape.body=jpg
              return shape,nil
          }
      }

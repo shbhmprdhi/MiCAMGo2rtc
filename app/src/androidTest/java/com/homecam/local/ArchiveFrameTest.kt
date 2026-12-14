@@ -88,15 +88,32 @@ class ArchiveFrameTest {
     }
     @Test fun thumbnailProbeReportOnly(){
         fun frame(op:String):ByteArray {
-            val report=JSONObject().put("Schema",1).put("Operation",op).put("Outcome","jpeg-observed")
+            val report=JSONObject().put("Schema",1).put("Operation",op).put("Outcome","empty-or-error-response")
                 .put("Candidate",JSONObject().put("Bytes",0).put("SHA256",""))
             val meta=JSONObject().put("report",report).put("selection","").toString().toByteArray()
             return ByteArrayOutputStream().also{stream->DataOutputStream(stream).use{it.writeInt(meta.size);it.write(meta)}}.toByteArray()
         }
         val good=frame("thumbnail-probe")
-        assertEquals("jpeg-observed",control.decodeArchiveFrame(ByteArrayInputStream(good),good.size,null,AtomicBoolean(false),thumbnailProbe=true).getJSONObject("report").getString("Outcome"))
+        assertEquals("empty-or-error-response",control.decodeArchiveFrame(ByteArrayInputStream(good),good.size,null,AtomicBoolean(false),thumbnailProbe=true).getJSONObject("report").getString("Outcome"))
         val wrong=frame("event-probe")
         rejected{control.decodeArchiveFrame(ByteArrayInputStream(wrong),wrong.size,null,AtomicBoolean(false),thumbnailProbe=true)}
+    }
+    @Test fun thumbnailBodyHashAndBounds(){
+        val body=byteArrayOf(1,2,3,4)
+        val hash=MessageDigest.getInstance("SHA-256").digest(body).joinToString(""){"%02x".format(it.toInt() and 255)}
+        fun thumbFrame(digest:String):ByteArray {
+            val shape=JSONObject().put("JPEG",JSONObject().put("Bytes",body.size).put("Width",640).put("Height",360)).put("PrefixZero",true).put("Declared",body.size).put("Received",body.size+4).put("SHA256",digest)
+            val report=JSONObject().put("Schema",1).put("Operation","thumbnail-probe").put("Outcome","jpeg-observed").put("Candidate",JSONObject().put("Bytes",0).put("SHA256","")).put("ThumbnailShape",shape)
+            val meta=JSONObject().put("report",report).put("selection","").toString().toByteArray()
+            return ByteArrayOutputStream().also{stream->DataOutputStream(stream).use{it.writeInt(meta.size);it.write(meta);it.write(body)}}.toByteArray()
+        }
+        var got:ByteArray?=null
+        val good=thumbFrame(hash)
+        control.decodeArchiveFrame(ByteArrayInputStream(good),good.size,null,AtomicBoolean(false),thumbnailProbe=true,thumbnailPreview={got=it})
+        assertArrayEquals(body,got)
+        val bad=thumbFrame("0".repeat(64))
+        rejected{control.decodeArchiveFrame(ByteArrayInputStream(bad),bad.size,null,AtomicBoolean(false),thumbnailProbe=true,thumbnailPreview={throw AssertionError("bad checksum delivered")})}
+        rejected{control.decodeArchiveFrame(ByteArrayInputStream(good),good.size,null,AtomicBoolean(true),thumbnailProbe=true,thumbnailPreview={throw AssertionError("cancelled delivered")})}
     }
     @Test fun boundedOriginalBytesAndHash(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext

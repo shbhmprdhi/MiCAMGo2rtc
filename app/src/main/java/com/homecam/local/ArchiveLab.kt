@@ -108,6 +108,7 @@ internal class ArchiveLab(
     private var playbackStart = 0L
     private var seekStart = -1L
     private var dialog: AlertDialog? = null
+    private var thumbnailDialog: AlertDialog? = null
     private var pageView: LinearLayout? = null
     private var destination = "home"
     private var rangeHours = 24
@@ -190,7 +191,7 @@ internal class ArchiveLab(
         stop = button(if(timelineMode)"Cancel" else "Cancel camera operation") { cancel() }
         if(timelineMode){
             compactRow(download,stop)
-            thumbnailProbeButton=button("Test thumbnail · selected time (RDT 5)") { requestThumbnailTest() }
+            thumbnailProbeButton=button("Preview thumbnail · selected time (RDT 5)") { requestThumbnailTest() }
             eventProbeButton=button("Test events · selected hour (RDT 11)") { requestEventTest() }
         }
         if(timelineMode){
@@ -525,7 +526,7 @@ internal class ArchiveLab(
         }
         if(timelineMode&&::localTab.isInitialized){localTab.isEnabled=!busy&&!playing;sdTab.isEnabled=!busy&&!playing}
         download.isEnabled = !busy && !playing && !engineBlocked && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || ((remaining[camera.id] ?: 0)>0&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()))
-        if(timelineMode&&::thumbnailProbeButton.isInitialized){thumbnailProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedStart!=null;thumbnailProbeButton.text=when{engineBlocked->"Thumbnail · engine recovery required";camera==null->"Test thumbnail";camera.id in thumbnailProbed->"Thumbnail tested · copy report";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||selection.isNullOrEmpty()->"Thumbnail · refresh SD first";else->"Test thumbnail · selected time (RDT 5)"}}
+        if(timelineMode&&::thumbnailProbeButton.isInitialized){thumbnailProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedStart!=null;thumbnailProbeButton.text=when{engineBlocked->"Thumbnail · engine recovery required";camera==null->"Test thumbnail";camera.id in thumbnailProbed->"Thumbnail tested · copy report";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||selection.isNullOrEmpty()->"Thumbnail · refresh SD first";else->"Preview thumbnail · selected time (RDT 5)"}}
         if(timelineMode&&::eventProbeButton.isInitialized){eventProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedHour!=null;eventProbeButton.text=when{engineBlocked->"Events · engine recovery required";camera==null->"Test events";camera.id in eventProbed->"Events tested · copy report";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||eventToken(camera.id)==null->"Events · refresh SD first";else->"Test events · selected hour (RDT 11)"}}
         if(timelineMode&&::calendarButton.isInitialized)calendarButton.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty()
         if(timelineMode&&::zoomBar.isInitialized)for(i in 0 until zoomBar.childCount)zoomBar.getChildAt(i).isEnabled=!busy&&!playing
@@ -574,8 +575,8 @@ internal class ArchiveLab(
             status.text = "Local storage budget reached. Export or explicitly delete a phone copy first."; return
         }
         if (!cameraOperation.compareAndSet(false,true)) { status.text = "Previous camera operation still closing."; return }
-        val entry=if(timelineMode&&file)visibleEntries.firstOrNull{it.token==token} else null
-        if(timelineMode&&file&&entry==null){cameraOperation.set(false);return}
+        val entry=if(timelineMode&&(file||thumbnailProbe))visibleEntries.firstOrNull{it.token==token} else null
+        if(timelineMode&&(file||thumbnailProbe)&&entry==null){cameraOperation.set(false);return}
         if(timelineMode&&file){catalogues[camera.id]=catalogues[camera.id].orEmpty().map{if(it.token==token)it.copy(token="") else it};remaining[camera.id]=maxOf(0,(remaining[camera.id] ?: 0)-1)}
         if(thumbnailProbe)thumbnailProbed.add(camera.id) else if(eventProbe)eventProbed.add(camera.id) else selection = null
         val part = if (file) File(dir,"sample-${UUID.randomUUID()}.part") else null
@@ -593,12 +594,17 @@ internal class ArchiveLab(
             var next: String? = null
             var entries: List<Entry>? = null
             var saved: File? = null
+            var preview: android.graphics.Bitmap? = null
             var outcome = "local-error"
             try {
                 telemetry.start()
                 val response = active.use {
                     if (flag.get()) throw IOException("cancelled")
-                    control.archive(it,camera.id,token,part,flag,requestId,timelineMode&&!file&&!eventProbe&&!thumbnailProbe,eventProbe,thumbnailProbe)
+                    control.archive(it,camera.id,token,part,flag,requestId,timelineMode&&!file&&!eventProbe&&!thumbnailProbe,eventProbe,thumbnailProbe,if(thumbnailProbe) { original ->
+                        val bitmap=android.graphics.BitmapFactory.decodeByteArray(original,0,original.size) ?: throw IOException("Thumbnail decode")
+                        if(bitmap.width!=640||bitmap.height!=360){bitmap.recycle();throw IOException("Thumbnail dimensions")}
+                        preview=bitmap
+                    } else null)
                 }
                 val engineReport = response.getJSONObject("report")
                 report = engineReport
@@ -681,9 +687,24 @@ internal class ArchiveLab(
                     }
                     if (saved != null) refreshFiles()
                     updateButtons()
+                    if(thumbnailProbe&&outcome=="jpeg-observed"&&!flag.get()&&entry!=null&&preview!=null){
+                        showThumbnailPreview(camera,entry,preview!!)
+                        preview=null
+                    }
                 }
+                preview?.recycle()
             }
         }
+    }
+    private fun showThumbnailPreview(camera:Camera,entry:Entry,bitmap:android.graphics.Bitmap){
+        thumbnailDialog?.dismiss()
+        val view=ImageView(context).apply{setImageBitmap(bitmap);adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Camera thumbnail returned for selected time"}
+        val label="${camera.name} · ${dateFormat.format(java.util.Date(entry.start*1000))} ${timeFormat.format(java.util.Date(entry.start*1000))}"
+        val panel=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8));addView(TextView(context).apply{text=label+"\nCheck this matches the selected recording."});addView(view,LinearLayout.LayoutParams(-1,-2))}
+        val d=AlertDialog.Builder(context).setTitle("RDT 5 thumbnail preview").setView(panel).setPositiveButton("Close",null).create()
+        thumbnailDialog=d
+        d.setOnDismissListener{view.setImageDrawable(null);bitmap.recycle();if(thumbnailDialog===d)thumbnailDialog=null}
+        try{d.show()}catch(_:Exception){view.setImageDrawable(null);if(!bitmap.isRecycled)bitmap.recycle();thumbnailDialog=null}
     }
     private fun cancel() {
         synchronized(cancelLock) {
@@ -784,6 +805,7 @@ internal class ArchiveLab(
         cancel()
         if (::video.isInitialized) stopPlayback()
         closed = true
+        thumbnailDialog?.dismiss()
         dialog?.dismiss()
         val hadPage=pageView!=null
         pageView?.let{pageHost?.removeView(it)};pageView=null

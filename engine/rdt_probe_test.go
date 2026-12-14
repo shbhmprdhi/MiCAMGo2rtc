@@ -240,7 +240,7 @@ func(f *homeCamRDTLabFake) File(ctx context.Context,_ HomeCamRDTClip)([]byte,str
     return f.body,f.mode,nil
 }
 func(f *homeCamRDTLabFake) ThumbnailProbe(context.Context,HomeCamRDTClip)(HomeCamRDTThumbnailProbe,error){
-    return HomeCamRDTThumbnailProbe{Format:"jpeg-observed",JPEG:HomeCamRDTThumbnailShape{Bytes:123,Width:640,Height:360}},nil
+    return HomeCamRDTThumbnailProbe{Format:"jpeg-observed",JPEG:HomeCamRDTThumbnailShape{Bytes:123,Width:640,Height:360},body:make([]byte,123)},nil
 }
 func(f *homeCamRDTLabFake) EventProbe(context.Context,HomeCamRDTClip)(HomeCamRDTEventShape,error){
     f.eventCalls++
@@ -484,7 +484,7 @@ func TestHomeCamRDTThumbnailWire(t *testing.T){
     chunks:=[][]byte{frame[:24],frame[24:]}
     shape,e:=readHomeCamRDTThumbnail(func()([]byte,error){if len(chunks)==0{return nil,io.EOF};c:=chunks[0];chunks=chunks[1:];return c,nil},time.Now())
     sum:=sha256.Sum256(jpg)
-    if e!=nil||shape.Format!="jpeg-observed"||shape.Received!=len(jpg)+4||shape.JPEG.Width!=640||shape.SHA256!=hex.EncodeToString(sum[:]){t.Fatal(shape,e)}
+    if e!=nil||shape.Format!="jpeg-observed"||shape.Received!=len(jpg)+4||shape.JPEG.Width!=640||shape.SHA256!=hex.EncodeToString(sum[:])||!bytes.Equal(shape.body,jpg){t.Fatal(shape,e)}
     for _,bad:=range [][]byte{append(append([]byte(nil),frame...),0),append(append([]byte(nil),frame[:8]...),append([]byte{1,0,0,0},jpg...)...)}{
         shape,e=readHomeCamRDTThumbnail(func()([]byte,error){return bad,nil},time.Now())
         if e!=nil||shape.SHA256!=""||shape.Format=="jpeg-observed"{t.Fatal("invalid reply",shape,e)}
@@ -499,7 +499,7 @@ func TestHomeCamRDTThumbnailAdmission(t *testing.T){
     cat:=l.Catalogue(ctx,"a");token:=cat.Catalogue[0].Token
     if l.ThumbnailProbe(ctx,"b",token).Report.Outcome!="invalid-selection"||*resolves!=1{t.Fatal("cross camera")}
     got:=l.ThumbnailProbe(ctx,"a",token)
-    if got.Report.Outcome!="jpeg-observed"||got.Report.ThumbnailShape.JPEG.Width!=640||len(got.Body)!=0||got.Selection!=""{t.Fatal(got.Report)}
+    if got.Report.Outcome!="jpeg-observed"||got.Report.ThumbnailShape.JPEG.Width!=640||len(got.Body)!=123||got.Report.ThumbnailShape.body!=nil||got.Selection!=""{t.Fatal(got.Report)}
     if l.ThumbnailProbe(ctx,"a",token).Report.Outcome!="invalid-selection"{t.Fatal("replay")}
     if l.EventProbe(ctx,"a",token).Report.Outcome!="disk-shape-observed"{t.Fatal("event allowance consumed")}
     if l.Download(ctx,"a",token).Report.Outcome!="ok"||f.fileCalls!=1{t.Fatal("download allowance consumed")}
