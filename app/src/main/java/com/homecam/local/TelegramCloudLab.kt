@@ -421,17 +421,29 @@ internal class TelegramCloudLab(
                         if(previous==null){
                             if(approvePlayback)continue
                             if(pilot!=null&&!capsuleHasInternet(context))throw IOException("Internet lost")
+                            // Probe the original locally before writing an upload intent. No media bytes are changed.
+                            workerStage("Reading video metadata and thumbnail")
+                            val presentation=capsuleReadVideoMetadata(original.file)
+                            workerFinish("${presentation.width} × ${presentation.height} · ${presentation.duration}s · "+if(presentation.thumbnail!=null)"JPEG preview prepared" else "No local preview available")
+                            receipt.put("presentation_version",1).put("local_video_duration",presentation.duration)
+                                .put("local_video_width",presentation.width).put("local_video_height",presentation.height)
                             // Persist intent before POST. A lost response must not trigger duplicate media.
                             ledger.write(original.identity,receipt)
                             workerStage("Telegram upload · "+(names[original.camera]?:"Camera"),length)
                             main.post{if(!closed)status.text="Uploading original · "+names[original.camera]}
-                            val message=uploadVideo(secret,chat,thread,original,names[original.camera]?:"Camera")
+                            val message=uploadVideo(secret,chat,thread,original,names[original.camera]?:"Camera",presentation)
                             require(message.getJSONObject("chat").getLong("id")==chat&&message.optLong("message_thread_id")==thread)
                             val video=message.getJSONObject("video")
                             receipt.put("message",message.getLong("message_id")).put("file_id",video.getString("file_id"))
                                 .put("file_unique_id",video.optString("file_unique_id")).put("reported_size",video.optLong("file_size",-1)).put("state","remote")
+                            receipt.put("remote_video_duration",video.optInt("duration",0)).put("remote_video_width",video.optInt("width",0))
+                                .put("remote_video_height",video.optInt("height",0)).put("remote_has_thumbnail",video.optJSONObject("thumbnail")!=null)
+                                .put("presentation_ok",capsuleVideoPresentationMatches(presentation.duration,presentation.width,presentation.height,video))
                             ledger.write(original.identity,receipt)
-                            workerFinish("Telegram accepted video")
+                            workerFinish("Telegram accepted video · ${video.optInt("duration",0)}s · ${video.optInt("width",0)} × ${video.optInt("height",0)}"+if(video.optJSONObject("thumbnail")!=null)" · preview present" else " · no preview reported")
+                        }
+                        if(receipt.optInt("presentation_version",0)==1&&receipt.optString("state")!="uploading"&&!receipt.optBoolean("presentation_ok")){
+                            continuePilot=false;result="Telegram video duration or dimensions disagree with local MP4. Original retained; no automatic re-upload.";break
                         }
                         when(receipt.getString("state")){
                             "uploading"->{continuePilot=false;result="An earlier upload has an uncertain result. Phone original retained; no duplicate sent.";break}
@@ -519,11 +531,15 @@ internal class TelegramCloudLab(
             return work(conn)
         }finally{synchronized(lock){if(active===conn)active=null};conn.disconnect()}
     }
-    private fun uploadVideo(secret:String,chat:Long,thread:Long,original:CapsuleOriginal,name:String):JSONObject{
+    private fun uploadVideo(secret:String,chat:Long,thread:Long,original:CapsuleOriginal,name:String,presentation:CapsuleVideoMetadata):JSONObject{
         require(telegramTokenValid(secret)&&chat<0&&thread>1)
         val boundary="Capsule"+UUID.randomUUID().toString().replace("-","")
         val caption=capsuleCaption(original,name,java.time.ZoneId.systemDefault())
         val fields=linkedMapOf("chat_id" to chat.toString(),"message_thread_id" to thread.toString(),"caption" to caption.html,"parse_mode" to "HTML","disable_notification" to "true","supports_streaming" to "true")
+        fields["duration"]=presentation.duration.toString();fields["width"]=presentation.width.toString();fields["height"]=presentation.height.toString()
+        val thumbnail=presentation.thumbnail
+        if(thumbnail!=null)fields["thumbnail"]="attach://preview"
+        val thumbnailHeader=if(thumbnail!=null)("\r\n--"+boundary+"\r\nContent-Disposition: form-data; name=\"preview\"; filename=\"preview.jpg\"\r\nContent-Type: image/jpeg\r\n\r\n").toByteArray(Charsets.UTF_8)else ByteArray(0)
         val prefix=buildString{
             for((k,v) in fields){append("--"+boundary+"\r\nContent-Disposition: form-data; name=\""+k+"\"\r\n\r\n"+v+"\r\n")}
             append("--"+boundary+"\r\nContent-Disposition: form-data; name=\"video\"; filename=\""+caption.filename+"\"\r\nContent-Type: video/mp4\r\n\r\n")
@@ -532,7 +548,7 @@ internal class TelegramCloudLab(
         return connected(URL("https://api.telegram.org/bot"+secret+"/sendVideo")){conn->
             conn.requestMethod="POST";conn.doOutput=true
             conn.setRequestProperty("Content-Type","multipart/form-data; boundary="+boundary)
-            conn.setFixedLengthStreamingMode(prefix.size.toLong()+original.file.length()+suffix.size)
+            conn.setFixedLengthStreamingMode(prefix.size.toLong()+original.file.length()+thumbnailHeader.size+(thumbnail?.size?:0)+suffix.size)
             conn.outputStream.use{out->
                 out.write(prefix)
                 original.file.inputStream().use{input->
@@ -542,6 +558,7 @@ internal class TelegramCloudLab(
                         val now=SystemClock.elapsedRealtime();if(now-last>=250){workerProgress(bytes);last=now}}
                     workerProgress(bytes)
                 }
+                if(thumbnail!=null){out.write(thumbnailHeader);out.write(thumbnail)}
                 out.write(suffix)
             }
             if(conn.responseCode!=200)throw IOException("Upload not confirmed")
