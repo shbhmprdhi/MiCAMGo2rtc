@@ -353,3 +353,29 @@ func TestHomeCamRDTCatalogueSelection(t *testing.T){
     l.resolve=func(context.Context,string)(string,error){return "changed-source",nil}
     if l.Download(ctx,"a",cat.Catalogue[0].Token).Report.Outcome!="source-changed"{t.Fatal("stale source")}
 }
+
+func TestHomeCamRDTIndexShape(t *testing.T) {
+    now:=time.Unix(1800000000,0)
+    b:=make([]byte,4)
+    for _,v:=range [][2]uint32{
+        {1799999500,60},{1799999600,316},{1799999600,60},
+        {1799999700,0x23c},{1799999800,0},{1,60},{1800000301,60},
+    } {
+        b=binary.LittleEndian.AppendUint32(b,v[0])
+        b=binary.LittleEndian.AppendUint32(b,v[1])
+    }
+    clips,shape,err:=parseHomeCamRDTIndexObserved(b,now)
+    want:=HomeCamRDTIndexShape{Parsed:true,Records:7,Accepted:2,RawBit8Set:1,RawBit8Clear:1,RejectedUnknownFlags:1,RejectedZeroDuration:1,RejectedTimeRange:2,RejectedDuplicate:1}
+    if err!=nil||shape!=want||len(clips)!=2||clips[1].RawFlags!=316{t.Fatalf("shape=%+v, err=%v",shape,err)}
+    header:=binary.LittleEndian.AppendUint32(nil,rdtIndexCommand)
+    header=binary.LittleEndian.AppendUint32(header,uint32(len(b)))
+    p:=&HomeCamRDT{}
+    _,err=p.readIndex(func()([]byte,error){return append(header,b...),nil},now)
+    if err!=nil||p.indexShape!=want{t.Fatal("shape not carried to report")}
+    raw,err:=json.Marshal(HomeCamRDTStats{IndexShape:p.indexShape,CommandAttempted:rdtIndexCommand})
+    if err!=nil||strings.Contains(string(raw),"1799999500")||strings.Contains(string(raw),"1799999600")||!strings.Contains(string(raw),"\"RawBit8Set\":1"){t.Fatal("invalid aggregate report")}
+    _,empty,err:=parseHomeCamRDTIndexObserved(make([]byte,4),now)
+    if err!=nil||!empty.Parsed||empty.Records!=0{t.Fatal("valid empty index")}
+    _,invalid,err:=parseHomeCamRDTIndexObserved([]byte{1,0,0,0},now)
+    if err==nil||invalid.Parsed{t.Fatal("invalid index represented as parsed")}
+}

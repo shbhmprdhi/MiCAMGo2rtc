@@ -35,6 +35,8 @@ type HomeCamRDT struct{
     skipped, expected, received int
     fileExpected, fileReceived int
     shape HomeCamRDTFileShape
+    commandAttempted uint32
+    indexShape HomeCamRDTIndexShape
 }
 type HomeCamRDTStats struct{
     Wire cs2.HomeCamRDTWireStats
@@ -42,8 +44,10 @@ type HomeCamRDTStats struct{
     FileExpected, FileReceived int
     Shape HomeCamRDTFileShape
     Timing HomeCamRDTTiming
+    CommandAttempted uint32
+    IndexShape HomeCamRDTIndexShape
 }
-func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{Wire:p.conn.WireStats(),Skipped:p.skipped,Expected:p.expected,Received:p.received,FileExpected:p.fileExpected,FileReceived:p.fileReceived,Shape:p.shape,Timing:p.timing}}
+func(p *HomeCamRDT) Stats()HomeCamRDTStats{return HomeCamRDTStats{Wire:p.conn.WireStats(),Skipped:p.skipped,Expected:p.expected,Received:p.received,FileExpected:p.fileExpected,FileReceived:p.fileReceived,Shape:p.shape,Timing:p.timing,CommandAttempted:p.commandAttempted,IndexShape:p.indexShape}}
 // Monotonic elapsed milliseconds only; -1 means unobserved, not zero.
 type HomeCamRDTTiming struct{
     HandshakeMS, AuthMS, IndexMS, IndexFirstMS, FileMS, FileFirstMS, FileBodyFirstMS int64
@@ -116,6 +120,8 @@ func(p *HomeCamRDT) Index(ctx context.Context)([]HomeCamRDTClip,error){
     started:=time.Now()
     p.timing.IndexFirstMS=-1
     defer func(){p.timing.IndexMS=time.Since(started).Milliseconds()}()
+    p.commandAttempted=rdtIndexCommand
+    p.indexShape=HomeCamRDTIndexShape{}
     if err:=p.send(rdtIndexCommand,make([]byte,24));err!=nil{return nil,err}
     until:=started.Add(35*time.Second)
     return p.readIndex(func()([]byte,error){
@@ -163,23 +169,49 @@ func(p *HomeCamRDT) readIndex(next func()([]byte,error),now time.Time)([]HomeCam
         p.received=len(data)+len(b)
         if p.received>want{return nil,errors.New("rdt index excess")}
         data=append(data,b...)
-        if len(data)==want{return parseHomeCamRDTIndex(data,now)}
+        if len(data)==want{
+            clips,shape,err:=parseHomeCamRDTIndexObserved(data,now)
+            p.indexShape=shape
+            return clips,err
+        }
     }
 }
+// Aggregate shape only. No recording times, raw records or event type inference.
+// Parsed distinguishes a valid empty catalogue from an unparsed response.
+// Rejection buckets are mutually exclusive, in validation order.
+type HomeCamRDTIndexShape struct {
+    Parsed bool
+    Records, Accepted, RawBit8Set, RawBit8Clear int
+    RejectedUnknownFlags, RejectedZeroDuration, RejectedTimeRange, RejectedDuplicate int
+}
 func parseHomeCamRDTIndex(b []byte,now time.Time)([]HomeCamRDTClip,error){
-    if len(b)<4||len(b)>rdtIndexLimit||(len(b)-4)%8!=0||binary.LittleEndian.Uint32(b)!=0{return nil,errors.New("rdt index format")}
-    clips:=make([]HomeCamRDTClip,0,(len(b)-4)/8)
+    clips,_,err:=parseHomeCamRDTIndexObserved(b,now)
+    return clips,err
+}
+func parseHomeCamRDTIndexObserved(b []byte,now time.Time)([]HomeCamRDTClip,HomeCamRDTIndexShape,error){
+    var shape HomeCamRDTIndexShape
+    if len(b)<4||len(b)>rdtIndexLimit||(len(b)-4)%8!=0||binary.LittleEndian.Uint32(b)!=0{return nil,shape,errors.New("rdt index format")}
+    shape.Parsed=true
+    shape.Records=(len(b)-4)/8
+    clips:=make([]HomeCamRDTClip,0,shape.Records)
     seen:=map[uint32]bool{}
     for i:=4;i<len(b);i+=8{
         start:=binary.LittleEndian.Uint32(b[i:])
         flags:=binary.LittleEndian.Uint32(b[i+4:])
         duration:=flags&255
-        if flags &^ uint32(0x1ff)!=0||duration==0||int64(start)<1577836800||int64(start)>now.Unix()+300||seen[start]{continue}
+        switch {
+        case flags &^ uint32(0x1ff)!=0: shape.RejectedUnknownFlags++;continue
+        case duration==0: shape.RejectedZeroDuration++;continue
+        case int64(start)<1577836800||int64(start)>now.Unix()+300: shape.RejectedTimeRange++;continue
+        case seen[start]: shape.RejectedDuplicate++;continue
+        }
         seen[start]=true
+        shape.Accepted++
+        if flags&0x100!=0{shape.RawBit8Set++}else{shape.RawBit8Clear++}
         clips=append(clips,HomeCamRDTClip{Start:start, Duration:duration, RawFlags:flags})
     }
     sort.Slice(clips,func(i,j int)bool{return clips[i].Start<clips[j].Start})
-    return clips,nil
+    return clips,shape,nil
 }
 func HomeCamRDTCompleted(clips []HomeCamRDTClip,now time.Time)(HomeCamRDTClip,bool){
     for i:=len(clips)-1;i>=0;i--{
@@ -202,6 +234,7 @@ func(p *HomeCamRDT) File(ctx context.Context,clip HomeCamRDTClip)([]byte,string,
     defer func(){p.timing.FileMS=time.Since(started).Milliseconds()}()
     payload:=make([]byte,12)
     binary.LittleEndian.PutUint32(payload,clip.Start)
+    p.commandAttempted=rdtFileCommand
     if err:=p.send(rdtFileCommand,payload);err!=nil{return nil,"",err}
     until:=started.Add(45*time.Second)
     return p.readFile(func(deadline time.Time)([]byte,error){
