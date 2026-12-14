@@ -73,7 +73,7 @@ internal fun capsuleOriginals(context:Context):List<CapsuleOriginal>{
         }catch(_:Exception){null}
     }.sortedWith(compareBy<CapsuleOriginal>{it.start}.thenBy{it.camera}.thenBy{it.flags})
 }
-internal fun capsuleDigest(input:java.io.InputStream,limit:Long):Pair<Long,String>{
+internal fun capsuleDigest(input:java.io.InputStream,limit:Long,progress:((Long)->Unit)?=null):Pair<Long,String>{
     val digest=MessageDigest.getInstance("SHA-256")
     var count=0L
     val buffer=ByteArray(64*1024)
@@ -81,7 +81,7 @@ internal fun capsuleDigest(input:java.io.InputStream,limit:Long):Pair<Long,Strin
         if(Thread.currentThread().isInterrupted)throw IOException("cancelled")
         val n=input.read(buffer);if(n<0)break
         count+=n;if(count>limit)throw IOException("Unexpected file size")
-        digest.update(buffer,0,n)
+        digest.update(buffer,0,n);progress?.invoke(count)
     }
     return count to digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
 }
