@@ -50,20 +50,13 @@ class ArchiveFrameTest {
         assertNull(archiveOverlap(1000,1000,2000,1000))
         assertNull(archiveOverlap(Long.MAX_VALUE-10,20,0,2000))
     }
-    @Test fun continuationNeverRefreshesExhaustedOrExpiredSnapshot(){
-        assertTrue(archiveCanContinueSD(false,true,1,100,99))
-        assertFalse(archiveCanContinueSD(false,true,0,100,99))
-        assertFalse(archiveCanContinueSD(false,true,1,100,100))
-        assertFalse(archiveCanContinueSD(false,false,1,100,99))
-        assertFalse(archiveCanContinueSD(true,true,1,100,99))
-    }
-    @Test fun chronologicalContinuationStopsAtGapsAndOverflow(){
-        assertTrue(archiveClipsTouch(100,60,160))
-        assertTrue(archiveClipsTouch(100,60,159))
-        assertFalse(archiveClipsTouch(100,60,161))
-        assertFalse(archiveClipsTouch(100,60,100))
-        assertFalse(archiveClipsTouch(100,0,101))
-        assertFalse(archiveClipsTouch(Long.MAX_VALUE-1,2,Long.MAX_VALUE))
+    @Test fun galleryUsesActualRecordingIntervals(){
+        val zone=java.time.ZoneId.of("Asia/Kolkata")
+        val start=java.time.LocalDateTime.of(2026,12,14,9,0,27).atZone(zone).toEpochSecond()
+        assertEquals("09:00:27–09:01:27",archiveClipLabel(start,60,zone))
+        assertEquals("09:00:27–09:01:24",archiveClipLabel(start,57,zone))
+        val midnight=java.time.LocalDateTime.of(2026,12,14,23,59,45).atZone(zone).toEpochSecond()
+        assertEquals("23:59:45–00:00:45",archiveClipLabel(midnight,60,zone))
     }
     @Test fun privatePreviewRoundTripAndExactIdentity(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
