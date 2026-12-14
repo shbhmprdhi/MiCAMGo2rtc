@@ -126,3 +126,27 @@ internal fun capsuleInternetNetwork(context:Context):android.net.Network? = try{
     }
 }catch(_:Exception){null}
 internal fun capsuleHasInternet(context:Context):Boolean = capsuleInternetNetwork(context)!=null
+
+/** Searchable captions use recording time, not message time. Hidden digest describes local source only. */
+internal data class CapsuleCaption(val html:String,val filename:String)
+internal fun capsuleCaption(original:CapsuleOriginal,name:String,zone:java.time.ZoneId):CapsuleCaption{
+    fun fmt(t:java.time.ZonedDateTime,p:String)=t.format(java.time.format.DateTimeFormatter.ofPattern(p,java.util.Locale.ENGLISH))
+    fun escape(s:String)=s.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;").replace("\"","&quot;")
+    require(original.hash.matches(Regex("[0-9a-f]{64}"))&&original.identity.isNotEmpty()&&original.duration>0)
+    val start=java.time.Instant.ofEpochSecond(original.start).atZone(zone)
+    val end=start.plusSeconds(original.duration)
+    val day=fmt(start,"yyyyMMdd");val hour=fmt(start,"HH");val minute=fmt(start,"HHmm")
+    val endLabel=if(start.toLocalDate()==end.toLocalDate())fmt(end,"HH:mm:ss")else fmt(end,"dd MMM yyyy HH:mm:ss")
+    val offset=start.offset.id
+    val zoneLabel=if(offset=="Z")"UTC" else "UTC"+offset
+    val id=MessageDigest.getInstance("SHA-256").digest(original.identity.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}.take(16)
+    val utc=fmt(start.withZoneSameInstant(java.time.ZoneOffset.UTC),"yyyyMMdd'T'HHmmss'Z'")
+    val safeName=escape(name.take(80).replace(Regex("[\\p{Cntrl}]")," "))
+    val html="<b>"+safeName+"</b> · "+fmt(start,"EEE, dd MMM yyyy")+"\n"+
+        "<b>"+fmt(start,"HH:mm:ss")+" – "+endLabel+"</b> ("+zoneLabel+") · "+original.duration+"s\n"+
+        "#D"+day+" #H"+hour+" #D"+day+"_H"+hour+" #D"+day+"_T"+minute+"\n"+
+        "<tg-spoiler>Source SHA-256: "+original.hash+" · Clip: "+id+"</tg-spoiler>"
+    return CapsuleCaption(html,"MC_"+utc+"_"+original.duration+"s_"+id+".mp4")
+}
+internal fun capsuleRate(bytes:Long,elapsedMs:Long):Long? =
+    if(bytes<0||elapsedMs<=0)null else (bytes.toDouble()*1000/elapsedMs).toLong()
