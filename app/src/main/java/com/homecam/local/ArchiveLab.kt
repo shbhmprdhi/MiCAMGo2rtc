@@ -84,6 +84,8 @@ internal class ArchiveLab(
     private lateinit var eventProbeButton: Button
     private lateinit var hourGrid: LinearLayout
     private lateinit var minuteButton: Button
+    private lateinit var previousClip: Button
+    private lateinit var nextClip: Button
     private lateinit var sdSection: LinearLayout
     private lateinit var localSection: LinearLayout
     private lateinit var sdTab: Button
@@ -162,7 +164,13 @@ internal class ArchiveLab(
             cacheStatus=label("No cached catalogue. Refresh explicitly.")
             syncHost=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE};layout.addView(syncHost)
             hourGrid=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL};layout.addView(hourGrid)
+            previousClip=button("‹"){stepClip(-1)}
             minuteButton=button("Choose time"){chooseMinute()}
+            nextClip=button("›"){stepClip(1)}
+            compactRow(previousClip,minuteButton,nextClip)
+            previousClip.contentDescription="Previous recording";nextClip.contentDescription="Next recording"
+            previousClip.layoutParams=LinearLayout.LayoutParams(dp(44),dp(44))
+            nextClip.layoutParams=LinearLayout.LayoutParams(dp(44),dp(44))
             label("Selected hour coverage")
             track=ArchiveTimelineStrip(context){at ->
                 val chosen=visibleEntries.firstOrNull{at>=it.start*1000&&at<(it.start+it.duration)*1000}
@@ -345,7 +353,7 @@ internal class ArchiveLab(
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
         if(galleryCamera!=id){galleryCamera=id;selectedDay=null;selectedHour=null;selectedStart=null}
         dateKeys=catalogues[id].orEmpty().map{it.day}.distinct().sortedDescending()
-        if(selectedDay !in dateKeys){selectedDay=dateKeys.firstOrNull();selectedHour=null;selectedStart=null}
+        if(selectedDay==null||dateKeys.none{it==selectedDay}){selectedDay=dateKeys.firstOrNull();selectedHour=null;selectedStart=null}
         dates.visibility=View.GONE
         refreshClips()
     }
@@ -356,7 +364,7 @@ internal class ArchiveLab(
         val zone=java.time.ZoneId.systemDefault()
         val dayEntries=catalogues[id].orEmpty().filter{it.day==day}
         val hours=archiveHourGroups(dayEntries.map{it.start},zone)
-        if(selectedHour !in hours.keys){selectedHour=hours.keys.firstOrNull();selectedStart=null}
+        if(selectedHour==null||hours.keys.none{it==selectedHour}){selectedHour=hours.keys.firstOrNull();selectedStart=null}
         visibleEntries=dayEntries.filter{archiveHour(it.start,zone)==selectedHour}.sortedByDescending{it.start}
         if(visibleEntries.none{it.start==selectedStart})selectedStart=visibleEntries.firstOrNull()?.start
         val chosen=visibleEntries.firstOrNull{it.start==selectedStart}
@@ -404,6 +412,13 @@ internal class ArchiveLab(
             renderCoverage(chosen?.start?.times(1000) ?: -1L)
         }else{dayStartMs=0;dayEndMs=0;dayRows=emptyList();renderCoverage(-1)}
         updateButtons()
+    }
+    private fun stepClip(direction:Int){
+        if(busy||playing)return
+        val ordered=visibleEntries.sortedBy{it.start}
+        val at=ordered.indexOfFirst{it.start==selectedStart}
+        val next=ordered.getOrNull(at+direction) ?: return
+        selectedStart=next.start;refreshClips()
     }
     private fun chooseMinute(){
         if(busy||playing||visibleEntries.isEmpty())return
@@ -490,7 +505,12 @@ internal class ArchiveLab(
         files.isEnabled = !busy && !playing
         if(timelineMode && ::dates.isInitialized){dates.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty();clips.isEnabled=!busy&&!playing&&visibleEntries.isNotEmpty();track.isEnabled=!busy&&!playing}
         index.isEnabled = !busy && !playing && camera != null && !engineBlocked
-        if(timelineMode&&::minuteButton.isInitialized)minuteButton.isEnabled=!busy&&!playing&&visibleEntries.isNotEmpty()
+        if(timelineMode&&::minuteButton.isInitialized){
+            minuteButton.isEnabled=!busy&&!playing&&visibleEntries.isNotEmpty()
+            val ordered=visibleEntries.sortedBy{it.start};val at=ordered.indexOfFirst{it.start==selectedStart}
+            previousClip.isEnabled=!busy&&!playing&&at>0
+            nextClip.isEnabled=!busy&&!playing&&at>=0&&at<ordered.lastIndex
+        }
         if(timelineMode&&::localTab.isInitialized){localTab.isEnabled=!busy&&!playing;sdTab.isEnabled=!busy&&!playing}
         download.isEnabled = !busy && !playing && !engineBlocked && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || ((remaining[camera.id] ?: 0)>0&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()))
         if(timelineMode&&::eventProbeButton.isInitialized){eventProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedHour!=null;eventProbeButton.text=when{engineBlocked->"Events · engine recovery required";camera==null->"Test events";camera.id in eventProbed->"Events tested · copy report";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||eventToken(camera.id)==null->"Events · refresh SD first";else->"Test events · selected hour (RDT 11)"}}
