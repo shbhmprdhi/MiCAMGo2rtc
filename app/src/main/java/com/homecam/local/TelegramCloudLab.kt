@@ -407,10 +407,12 @@ internal class TelegramCloudLab(
                         val local=original.file.inputStream().use{capsuleDigest(it,16L*1024*1024)}
                         require(local.first==length&&local.second==original.hash)
                         workerFinish("Local original · "+formatBytes(length))
+                        workerStage("Checking approved private Telegram destination")
                         val info=call(secret,"getChat",JSONObject().put("chat_id",chat)) as JSONObject
                         require(telegramPrivateForum(info,chat))
                         val member=call(secret,"getChatMember",JSONObject().put("chat_id",chat).put("user_id",bot)) as JSONObject
                         require(telegramCanPost(member,info))
+                        workerFinish("Group and media permissions checked")
                         val receipt=previous ?: JSONObject().put("identity",original.identity).put("camera",original.camera)
                             .put("start",original.start).put("duration",original.duration).put("flags",original.flags)
                             .put("sha256",original.hash).put("bytes",length).put("chat",chat).put("thread",thread).put("bot",bot)
@@ -479,6 +481,7 @@ internal class TelegramCloudLab(
                         // Re-check actual local bytes and persist the receipt before deletion.
                         val finalHash=original.file.inputStream().use{capsuleDigest(it,length)}
                         require(finalHash.first==length&&finalHash.second==original.hash)
+                        workerStage("Phone cleanup")
                         synchronized(lock){
                             if(closed)throw IOException("closed")
                             ledger.write(original.identity,receipt)
@@ -488,7 +491,7 @@ internal class TelegramCloudLab(
                             context.getSharedPreferences("archive-local-metadata",Context.MODE_PRIVATE).edit().remove(original.file.name).commit()
                         }
                         removed++;result="Backed up and automatically removed $removed phone copies."
-                        workerStage("Phone cleanup");workerFinish("Deleted "+formatBytes(length)+" · "+receipt.optString("verification"))
+                        workerFinish("Deleted "+formatBytes(length)+" · "+receipt.optString("verification"))
                         if(approvePlayback)break
                         // Stay below the documented group message-rate limit.
                         Thread.sleep(4000)
