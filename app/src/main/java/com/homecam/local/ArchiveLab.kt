@@ -96,7 +96,9 @@ internal class ArchiveLab(
     private lateinit var thumbnailProbeButton: Button
     private lateinit var eventProbeButton: Button
     // Foreground gallery only; independent bounded read-only thumbnail allowance.
-    private val cameraThumbs=android.util.LruCache<String,android.graphics.Bitmap>(72)
+    private val cameraThumbs=android.util.LruCache<String,android.graphics.Bitmap>(96)
+    private val hourPreviewTiles=mutableMapOf<Int,Pair<ImageView,TextView>>()
+    private val clipPreviewTiles=mutableMapOf<String,Pair<ImageView,TextView>>()
     private val previewDir=File(context.noBackupFilesDir,"archive-previews")
     private var previewDayRequest=""
     private lateinit var clipGrid: LinearLayout
@@ -210,7 +212,7 @@ internal class ArchiveLab(
             hourPreview=ImageView(ui).apply{scaleType=ImageView.ScaleType.FIT_CENTER;setBackgroundColor(0xffe5e5ea.toInt());visibility=View.GONE;contentDescription="Selected recording preview"};layout.addView(hourPreview,LinearLayout.LayoutParams(-1,dp(180)))
             sdVideoHost=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE};layout.addView(sdVideoHost)
             sdPlay=button("Play selected clip"){playSelectedSD()};sdPlay.visibility=View.GONE
-            sdStopPlayback=button("‹  Back to clips"){stopPlayback()};sdStopPlayback.visibility=View.GONE
+            sdStopPlayback=button("‹  Back to clips"){stopPlayback();resumeGalleryPreviews()};sdStopPlayback.visibility=View.GONE
             previousClip=button("‹"){stepClip(-1)}
             minuteButton=button("Choose time"){chooseMinute()}
             nextClip=button("›"){stepClip(1)}
@@ -315,7 +317,9 @@ internal class ArchiveLab(
         video.setOnCompletionListener {
             if (!closed&&playing) {
                 record(JSONObject().put("event","playback-complete"))
+                val wasSD=sdPlaying
                 stopPlayback();status.text="Recording finished."
+                if(wasSD)resumeGalleryPreviews()
             }
         }
         val stopPlaybackButton=button("Stop playback") { stopPlayback() }
@@ -488,7 +492,7 @@ internal class ArchiveLab(
             }
         }
         loadDayPreviews(id,day,dayEntries)
-        hourGrid.removeAllViews()
+        hourGrid.removeAllViews();hourPreviewTiles.clear()
         if(hours.isEmpty()){
             hourGrid.addView(TextView(hourGrid.context).apply{text="Loading recordings or unavailable. Refresh SD if needed.";setTextColor(0xff62626c.toInt())})
         }else for(group in hours.entries.chunked(3)){
@@ -508,13 +512,16 @@ internal class ArchiveLab(
                     contentDescription=label+if(bitmap!=null)", preview at "+timeFormat.format(java.util.Date(representative!!.start*1000)) else ", no preview"
                     setOnClickListener{browseGallery{selectedHour=hour;selectedStart=candidates.minOfOrNull{it.start};selectedClipKey=null;selectedPlaybackTime=null;hourDetailOpen=true;refreshClips();scrollGalleryTop();autoGalleryPreviews()}}
                 }
-                tile.addView(ImageView(hourGrid.context).apply{
+                val image=ImageView(hourGrid.context).apply{
                     setBackgroundColor(0xfff2f2f7.toInt());scaleType=if(bitmap!=null)ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
                     if(bitmap!=null)setImageBitmap(bitmap) else setImageResource(android.R.drawable.ic_media_play)
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                },LinearLayout.LayoutParams(-1,dp(64)))
+                }
+                tile.addView(image,LinearLayout.LayoutParams(-1,dp(64)))
                 tile.addView(TextView(hourGrid.context).apply{text=label;textSize=12f;setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(24)))
-                tile.addView(TextView(hourGrid.context).apply{text=if(bitmap!=null)timeFormat.format(java.util.Date(representative!!.start*1000)) else "No preview";textSize=10f;setTextColor(0xff62626c.toInt());gravity=android.view.Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(18)))
+                val subtitle=TextView(hourGrid.context).apply{text=if(bitmap!=null)timeFormat.format(java.util.Date(representative!!.start*1000)) else "No preview";textSize=10f;setTextColor(0xff62626c.toInt());gravity=android.view.Gravity.CENTER}
+                tile.addView(subtitle,LinearLayout.LayoutParams(-1,dp(18)))
+                if(bitmap==null)hourPreviewTiles[hour]=image to subtitle
                 row.addView(tile,LinearLayout.LayoutParams(0,dp(116),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
             }
             repeat(3-group.size){row.addView(View(hourGrid.context),LinearLayout.LayoutParams(0,dp(116),1f))}
@@ -531,13 +538,7 @@ internal class ArchiveLab(
         clipGrid.visibility=if(hourDetailOpen&&!sdPlaying)View.VISIBLE else View.GONE
         folderBack.visibility=if(sdPlaying)View.GONE else View.VISIBLE
         minuteButton.text=chosen?.let{"Time  "+timeFormat.format(java.util.Date(selectedPlaybackTime?.second ?: it.start*1000))+"  ·  "+it.duration+"s"} ?: "Choose time"
-        val previewHours=dayEntries.groupBy{archiveHour(it.start,zone)}.values.count{hour->hour.any{cameraThumbs.get(thumbKey(id,it))!=null||localThumbs.get(thumbKey(id,it))!=null}}
-        cacheStatus.text=when{
-            engineBlocked->"Engine recovery required. Stop the engine, reopen app, then Refresh SD."
-            cachedAt[id]==null->"No recordings loaded"
-            (expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()&&(remaining[id] ?: 0)>0->"SD recordings available"
-            else->"Saved dates · refresh to access SD"
-        }+if(hourDetailOpen) " · ${visibleEntries.count{cameraThumbs.get(thumbKey(id,it))!=null||localThumbs.get(thumbKey(id,it))!=null}}/${visibleEntries.size} clip previews" else if(hours.isNotEmpty())" · $previewHours/${hours.size} hour previews" else ""
+        updatePreviewProgress(id)
         val date=day?.let{java.time.LocalDate.parse(it)}
         if(date!=null&&selectedHour!=null){
             val start=date.atTime(selectedHour!!,0).atZone(zone).toInstant().toEpochMilli()
@@ -551,9 +552,43 @@ internal class ArchiveLab(
             localFiles().firstOrNull{localRecordKey(it)==thumbKey(id,chosen)}?.let{requestLocalThumbnail(it)}
         }
     }
+    private fun updatePreviewProgress(id:String){
+        if(!::cacheStatus.isInitialized)return
+        val entries=catalogues[id].orEmpty().filter{it.day==selectedDay}
+        val zone=java.time.ZoneId.systemDefault()
+        fun has(entry:Entry)=cameraThumbs.get(thumbKey(id,entry))!=null||localThumbs.get(thumbKey(id,entry))!=null
+        val hours=entries.groupBy{archiveHour(it.start,zone)}
+        val progress=if(hourDetailOpen)" · ${visibleEntries.count(::has)}/${visibleEntries.size} clip previews"
+            else if(hours.isNotEmpty())" · ${hours.values.count{group->group.any(::has)}}/${hours.size} hour previews" else ""
+        cacheStatus.text=when{
+            engineBlocked->"Engine recovery required. Stop engine and reopen."
+            cachedAt[id]==null->"No recordings loaded"
+            (expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()->"SD recordings available"
+            else->"Saved recording dates"
+        }+progress
+    }
+    private fun showGalleryPreview(id:String,entry:Entry,bitmap:android.graphics.Bitmap){
+        if(closed||cameras.getOrNull(cameraPicker.selectedItemPosition)?.id!=id||entry.day!=selectedDay)return
+        val key=thumbKey(id,entry)
+        clipPreviewTiles.remove(key)?.let{(image,subtitle)->
+            image.scaleType=ImageView.ScaleType.CENTER_CROP;image.setImageBitmap(bitmap)
+            if(subtitle.text!="Saved")subtitle.text="SD card"
+        }
+        val hour=archiveHour(entry.start,java.time.ZoneId.systemDefault())
+        hourPreviewTiles.remove(hour)?.let{(image,subtitle)->
+            image.scaleType=ImageView.ScaleType.CENTER_CROP;image.setImageBitmap(bitmap)
+            subtitle.text=timeFormat.format(java.util.Date(entry.start*1000))
+            (image.parent as? View)?.contentDescription="Hour $hour, preview at "+subtitle.text
+        }
+        updatePreviewProgress(id)
+    }
+    private fun resumeGalleryPreviews(){
+        if(closed||busy||playing||!timelineMode)return
+        autoPreviewView="";autoGalleryPreviews()
+    }
     private fun scrollGalleryTop(){if(::galleryScroll.isInitialized)galleryScroll.post{if(!closed)galleryScroll.scrollTo(0,0)}}
     private fun renderMinuteGrid(id:String){
-        clipGrid.removeAllViews()
+        clipGrid.removeAllViews();clipPreviewTiles.clear()
         if(!hourDetailOpen||sdPlaying)return
         val saved=localFiles().mapNotNull(::localRecordKey).toSet()
         val zone=java.time.ZoneId.systemDefault()
@@ -579,19 +614,22 @@ internal class ArchiveLab(
                         }
                     }
                 }
-                tile.addView(ImageView(clipGrid.context).apply{
+                val image=ImageView(clipGrid.context).apply{
                     setBackgroundColor(0xffe9e9ef.toInt())
                     scaleType=if(bitmap!=null)ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
                     if(bitmap!=null)setImageBitmap(bitmap) else setImageResource(android.R.drawable.ic_media_play)
                     importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                },LinearLayout.LayoutParams(-1,dp(70)))
+                }
+                tile.addView(image,LinearLayout.LayoutParams(-1,dp(70)))
                 tile.addView(TextView(clipGrid.context).apply{
                     text=label;textSize=11f;setMaxLines(2);setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER
                 },LinearLayout.LayoutParams(-1,dp(25)))
-                tile.addView(TextView(clipGrid.context).apply{
+                val subtitle=TextView(clipGrid.context).apply{
                     text=if(key in saved)"Saved" else if(bitmap!=null)"SD card" else "No preview"
                     textSize=10f;setTextColor(0xff62626c.toInt());gravity=android.view.Gravity.CENTER
-                },LinearLayout.LayoutParams(-1,dp(18)))
+                }
+                tile.addView(subtitle,LinearLayout.LayoutParams(-1,dp(18)))
+                if(bitmap==null)clipPreviewTiles[key]=image to subtitle
                 row.addView(tile,LinearLayout.LayoutParams(0,dp(122),1f).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
             }
             repeat(3-group.size){row.addView(View(clipGrid.context),LinearLayout.LayoutParams(0,dp(122),1f))}
@@ -686,8 +724,11 @@ internal class ArchiveLab(
             }
             context.runOnUiThread{
                 if(closed||previewDayRequest!=request){decoded.forEach{it.second.recycle()};return@runOnUiThread}
-                decoded.forEach{(key,bitmap)->cameraThumbs.put(key,bitmap)}
-                if(!busy&&!playing)refreshClips()
+                val byKey=entries.associateBy{thumbKey(id,it)}
+                decoded.forEach{(key,bitmap)->
+                    cameraThumbs.put(key,bitmap)
+                    if(!playing&&pendingGalleryAction==null)byKey[key]?.let{showGalleryPreview(id,it,bitmap)}
+                }
             }
         }
     }
@@ -741,12 +782,12 @@ internal class ArchiveLab(
                 else hour.filter{it.token !in attempted}.maxByOrNull{it.start}}
             .take(limit)
         previewQueue.addAll(candidates)
-        if(previewQueue.isEmpty()){status.text="Previews up to date for this view.";return}
+        if(previewQueue.isEmpty()){status.text="No additional previews available in this catalogue.";return}
         nextGalleryPreview(camera)
     }
     private fun nextGalleryPreview(camera:Camera){
         if(closed||busy||playing||engineBlocked||sdSection.visibility!=View.VISIBLE||cameras.getOrNull(cameraPicker.selectedItemPosition)?.id!=camera.id){previewQueue.clear();return}
-        val entry=previewQueue.pollFirst() ?: run{status.text="Available previews loaded.";return}
+        val entry=previewQueue.pollFirst() ?: run{status.text="Preview batch complete.";return}
         if(entry.token.isEmpty()||!catalogues[camera.id].orEmpty().contains(entry)||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()){previewQueue.clear();status.text="Preview catalogue expired. Refresh SD to continue.";return}
         run(false,thumbnailProbe=true,previewEntry=entry)
     }
@@ -1020,11 +1061,14 @@ internal class ArchiveLab(
                     updateButtons()
                     if(thumbnailProbe){
                         val success=outcome=="jpeg-observed"&&!flag.get()&&entry!=null&&preview!=null&&report?.optString("LocalTeardown")=="local-closed"
-                        if(success&&entry!=null&&preview!=null){cameraThumbs.put(thumbKey(camera.id,entry),preview!!);preview=null}
+                        if(success&&entry!=null&&preview!=null){
+                            val bitmap=preview!!;cameraThumbs.put(thumbKey(camera.id,entry),bitmap);preview=null
+                            if(pendingGalleryAction==null)showGalleryPreview(camera.id,entry,bitmap)
+                        }
                         else{previewQueue.clear();previewFailed.add(camera.id)}
                         val pending=pendingGalleryAction;pendingGalleryAction=null
                         if(pending!=null)pending()
-                        else if(success){refreshClips();nextGalleryPreview(camera)}
+                        else if(success){nextGalleryPreview(camera)}
                     }else if(playKey!=null&&!flag.get()&&outcome=="ok"&&report?.optString("LocalTeardown")=="local-closed"){
                         if(file){
                             val exact=saved
@@ -1186,7 +1230,7 @@ internal class ArchiveLab(
         closed = true
         thumbnailDialog?.dismiss()
         dialog?.dismiss()
-        cameraThumbs.evictAll();localThumbs.evictAll()
+        cameraThumbs.evictAll();localThumbs.evictAll();hourPreviewTiles.clear();clipPreviewTiles.clear()
         val hadPage=pageView!=null
         pageView?.let{pageHost?.removeView(it)};pageView=null
         worker.shutdown()
@@ -1532,7 +1576,11 @@ internal fun writeArchivePreview(dir:File,key:String,bitmap:android.graphics.Bit
         val output=atomic.startWrite()
         try{output.write(bytes.toByteArray());atomic.finishWrite(output)}catch(e:Exception){atomic.failWrite(output);throw e}
         val cached=dir.listFiles()?.filter{it.isFile&&archivePreviewFile(dir,it.name.removeSuffix(".jpg"))?.name==it.name}?.sortedByDescending{it.lastModified()}.orEmpty()
-        cached.drop(384).forEach{it.delete()}
+        var retainedBytes=0L
+        cached.forEachIndexed{i,file->
+            retainedBytes+=file.length()
+            if(i>=384||retainedBytes>48L*1024*1024)file.delete()
+        }
     }catch(_:Exception){/* Preview cache failure must not affect original playback. */}
 }
 
