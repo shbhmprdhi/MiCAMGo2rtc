@@ -508,11 +508,12 @@ func TestHomeCamRDTThumbnailAdmission(t *testing.T){
 func TestHomeCamRDTThumbnailBoundedBatch(t *testing.T){
     l,f,resolves,_:=homeCamRDTLabFixture()
     ctx:=context.Background()
-    f.clips=[]HomeCamRDTClip{{Start:1799999000,Duration:60},{Start:1799999100,Duration:60},{Start:1799999200,Duration:60},{Start:1799999300,Duration:60}}
+    f.clips=nil
+    for i:=0;i<=homeCamThumbnailAttempts;i++{f.clips=append(f.clips,HomeCamRDTClip{Start:1799989000+uint32(i)*60,Duration:60})}
     cat:=l.Catalogue(ctx,"a")
-    if len(cat.Catalogue)!=4{t.Fatal("fixture",cat.Report)}
-    for i:=0;i<3;i++{if got:=l.ThumbnailProbe(ctx,"a",cat.Catalogue[i].Token);got.Report.Outcome!="jpeg-observed"{t.Fatal("distinct preview",got.Report)}}
+    if len(cat.Catalogue)!=homeCamThumbnailAttempts+1{t.Fatal("fixture",cat.Report)}
+    for i:=0;i<homeCamThumbnailAttempts;i++{if got:=l.ThumbnailProbe(ctx,"a",cat.Catalogue[i].Token);got.Report.Outcome!="jpeg-observed"{t.Fatal("distinct preview",got.Report)}}
     before:=*resolves
-    if got:=l.ThumbnailProbe(ctx,"a",cat.Catalogue[3].Token);got.Report.Outcome!="invalid-selection"||*resolves!=before{t.Fatal("preview quota",got.Report)}
-    if got:=l.Download(ctx,"a",cat.Catalogue[3].Token);got.Report.Outcome!="ok"{t.Fatal("preview quota consumed download",got.Report)}
+    if got:=l.ThumbnailProbe(ctx,"a",cat.Catalogue[homeCamThumbnailAttempts].Token);got.Report.Outcome!="invalid-selection"||*resolves!=before{t.Fatal("preview quota",got.Report)}
+    if got:=l.Download(ctx,"a",cat.Catalogue[homeCamThumbnailAttempts].Token);got.Report.Outcome!="ok"{t.Fatal("preview quota consumed download",got.Report)}
 }
