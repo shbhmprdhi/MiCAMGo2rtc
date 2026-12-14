@@ -59,22 +59,17 @@ internal class TelegramCloudLab(
     private lateinit var confirm:Button
     private lateinit var copy:Button
     private lateinit var command:TextView
-    private lateinit var backup:Button
-    private lateinit var playbackConfirmed:Button
-    private lateinit var wlanBackup:Button
+    private var canUploadSaved=false
+    private var canApprovePlayback=false
+    private var canFetch=false
     private var pilotCamera:String?=null
     private var pilotCount=0
     private var freshKey:String?=null
     private var singleFresh=false
-    private lateinit var freshTest:Button
-    private lateinit var monitor:TextView
-    private lateinit var meter:ProgressBar
-    private lateinit var trace:TextView
     private var stageLabel=""
     private var stageStarted=0L
     private var stageBytes=0L
     private var stageTotal=0L
-    private val stages=java.util.ArrayDeque<String>()
     private val ticker=object:Runnable{override fun run(){if(!closed&&stageStarted>0){renderStage();main.postDelayed(this,250)}}}
     @Volatile private var transferNetwork:android.net.Network?=null
     private data class Challenge(val camera:String,val text:String,val expiry:Long,var offset:Long=0)
@@ -99,7 +94,7 @@ internal class TelegramCloudLab(
         selector=Spinner(context).apply{adapter=ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,cameras.map{it.second});panel.addView(this)}
         selector.onItemSelectedListener=object:android.widget.AdapterView.OnItemSelectedListener{
             override fun onNothingSelected(parent:android.widget.AdapterView<*>?){}
-            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long){if(::backup.isInitialized)refresh()}
+            override fun onItemSelected(parent:android.widget.AdapterView<*>?,view:View?,position:Int,id:Long){if(::dashboardView.isInitialized)refresh()}
         }
         pair=button("Generate topic pairing command"){newChallenge()}
         command=text("")
@@ -113,19 +108,16 @@ internal class TelegramCloudLab(
         confirm=button("Confirm camera topic"){confirmPair()}
         status=text("")
         // Keep the existing native setup and controller; transfer controls are now Compose-only.
-        monitor=TextView(context);meter=ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000}
-        trace=TextView(context)
-        freshTest=Button(context);backup=Button(context);playbackConfirmed=Button(context);wlanBackup=Button(context)
         setupScroll=ScrollView(context).apply{addView(panel);visibility=View.GONE}
         dashboardView=ComposeView(context).apply{
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnViewTreeLifecycleDestroyed)
             setContent {
                 CapsuleDashboard(dashboardState.value,
                     onCamera={index->if(!closed&&!busy&&index in cameras.indices){selector.setSelection(index);refresh()}},
-                    onFresh={if(freshTest.isEnabled&&!closed)startPilot(true)},
-                    onWlan={if(wlanBackup.isEnabled&&!closed)startPilot()},
-                    onSaved={if(backup.isEnabled&&!closed)startBackup(false)},
-                    onApprove={if(playbackConfirmed.isEnabled&&!closed)startBackup(true)},
+                    onFresh={if(canFetch&&!closed)startPilot(true)},
+                    onWlan={if(canFetch&&!closed)startPilot()},
+                    onSaved={if(canUploadSaved&&!closed)startBackup(false)},
+                    onApprove={if(canApprovePlayback&&!closed)startBackup(true)},
                     onSetup={if(!busy&&!closed)showSetup(true)},
                     onClose={close()})
             }
@@ -158,7 +150,7 @@ internal class TelegramCloudLab(
         publishDashboard()
     }
     private fun publishDashboard(){
-        if(closed||!::dashboardView.isInitialized||!::wlanBackup.isInitialized)return
+        if(closed||!::dashboardView.isInitialized)return
         val topics=config?.optJSONObject("topics")
         val running=stageStarted>0
         val elapsed=if(running)(SystemClock.elapsedRealtime()-stageStarted).coerceAtLeast(1L)else null
@@ -173,7 +165,7 @@ internal class TelegramCloudLab(
             cameras=cameras.map{CapsuleUiCamera(it.second,topics?.has(it.first)==true)},
             selected=selector.selectedItemPosition.coerceAtLeast(0),operation=operation,stages=rows,
             status=status.text.toString(),busy=busy,
-            canFetch=wlanBackup.isEnabled,canUploadSaved=backup.isEnabled,canApprovePlayback=playbackConfirmed.isEnabled)
+            canFetch=canFetch,canUploadSaved=canUploadSaved,canApprovePlayback=canApprovePlayback)
     }
     private fun refresh(){
         if(closed)return
@@ -189,10 +181,9 @@ internal class TelegramCloudLab(
         connect.isEnabled=!busy&&loaded&&c==null
         selector.isEnabled=!busy
         pair.isEnabled=!busy&&c!=null&&cameras.isNotEmpty()&&cameras.getOrNull(selector.selectedItemPosition)?.let{!topics.has(it.first)}==true
-        backup.isEnabled=!busy&&c!=null&&topics.length()>0
-        playbackConfirmed.isEnabled=!busy&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
-        wlanBackup.isEnabled=!busy&&fetchOriginal!=null&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
-        freshTest.isEnabled=wlanBackup.isEnabled
+        canUploadSaved=!busy&&c!=null&&topics.length()>0
+        canApprovePlayback=!busy&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
+        canFetch=!busy&&fetchOriginal!=null&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
         val valid=challenge?.let{SystemClock.elapsedRealtime()<it.expiry}==true
         copy.isEnabled=!busy&&valid
         check.isEnabled=!busy&&valid
@@ -338,31 +329,23 @@ internal class TelegramCloudLab(
         if(closed)return
         if(stageStarted>0)finishStage("Completed")
         stageLabel=label;stageStarted=SystemClock.elapsedRealtime();stageBytes=0;stageTotal=total
-        meter.visibility=View.VISIBLE;meter.isIndeterminate=total<=0;meter.progress=0
         renderStage();main.removeCallbacks(ticker);main.postDelayed(ticker,250)
     }
     private fun renderStage(){
         if(closed||stageStarted<=0)return
-        val ms=(SystemClock.elapsedRealtime()-stageStarted).coerceAtLeast(1L)
-        val detail=if(stageTotal>0) " · "+formatBytes(stageBytes)+" / "+formatBytes(stageTotal)+" · "+formatBytes(capsuleRate(stageBytes,ms)?:0)+"/s" else ""
-        monitor.text=stageLabel+" · "+(ms/1000)+"s"+detail
-        if(stageTotal>0)meter.progress=(stageBytes.coerceIn(0L,stageTotal)*1000/stageTotal).toInt()
         publishDashboard()
     }
     private fun finishStage(result:String,state:CapsuleStageState=CapsuleStageState.COMPLETE){
         if(closed||stageStarted<=0)return
         val ms=(SystemClock.elapsedRealtime()-stageStarted).coerceAtLeast(1L)
         val detail=if(stageTotal>0)" · "+formatBytes(stageBytes)+" · avg "+formatBytes(capsuleRate(stageBytes,ms)?:0)+"/s" else ""
-        if(stages.size>=14)stages.removeFirst()
-        stages.addLast(stageLabel+" · "+java.lang.String.format(java.util.Locale.ROOT,"%.2fs",ms/1000.0)+detail+" · "+result)
-        trace.text=stages.joinToString("\n");monitor.text=result
         if(uiStages.size>=14)uiStages.removeFirst()
         uiStages.addLast(CapsuleUiStage(stageLabel,java.lang.String.format(java.util.Locale.ROOT,"%.2fs",ms/1000.0)+detail+" · "+result,state))
-        stageStarted=0;main.removeCallbacks(ticker);meter.visibility=View.GONE
+        stageStarted=0;main.removeCallbacks(ticker)
         publishDashboard()
     }
     private fun resetMonitor(){
-        finishStage("Stopped",CapsuleStageState.FAILED);stages.clear();uiStages.clear();trace.text="";monitor.text="Transfer testbench · preparing";publishDashboard()
+        finishStage("Stopped",CapsuleStageState.FAILED);uiStages.clear();publishDashboard()
     }
     private fun workerStage(label:String,total:Long=0L){main.post{if(!closed)beginStage(label,total)}}
     private fun workerProgress(bytes:Long){main.post{if(!closed&&stageStarted>0){stageBytes=bytes;renderStage()}}}
