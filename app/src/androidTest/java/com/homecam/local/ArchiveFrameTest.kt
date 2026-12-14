@@ -62,6 +62,19 @@ class ArchiveFrameTest {
         assertFalse(cache.toString().contains("token"))
         assertFalse(cache.toString().contains("selection"))
     }
+    @Test fun eventProbeIsReportOnly(){
+        fun eventFrame(operation:String="event-probe",selection:String="",body:ByteArray=byteArrayOf()):ByteArray {
+            val report=JSONObject().put("Schema",1).put("Operation",operation).put("Outcome","disk-shape-observed")
+                .put("Candidate",JSONObject().put("Bytes",body.size).put("SHA256",""))
+            val meta=JSONObject().put("report",report).put("selection",selection).toString().toByteArray()
+            return ByteArrayOutputStream().also{stream->DataOutputStream(stream).use{it.writeInt(meta.size);it.write(meta);it.write(body)}}.toByteArray()
+        }
+        fun read(b:ByteArray)=control.decodeArchiveFrame(ByteArrayInputStream(b),b.size,null,AtomicBoolean(false),eventProbe=true)
+        assertEquals("disk-shape-observed",read(eventFrame()).getJSONObject("report").getString("Outcome"))
+        rejected{read(eventFrame(operation="index"))}
+        rejected{read(eventFrame(selection="a".repeat(32)))}
+        rejected{read(eventFrame(body=byteArrayOf(1)))}
+    }
     @Test fun boundedOriginalBytesAndHash(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val file=File.createTempFile("archive-test",".part",context.cacheDir)

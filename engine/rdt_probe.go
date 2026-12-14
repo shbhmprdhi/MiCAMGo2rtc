@@ -816,6 +816,7 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
          b,e:=next()
          if e!=nil{
              if !header&&errors.Is(e,errRDTShortEncrypted){shape.Frames++;shape.Skipped++;continue}
+             if header{shape.Format="incomplete-response"}else{shape.Format="no-matching-header"}
              return shape,e
          }
          shape.Frames++

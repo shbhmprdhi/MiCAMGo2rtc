@@ -408,6 +408,9 @@ func TestHomeCamRDTEventShape(t *testing.T){
     oversize=binary.LittleEndian.AppendUint32(oversize,rdtEventLimit+1)
     shape,e=readHomeCamRDTEvent(func()([]byte,error){return oversize,nil},hour,time.Now())
     if e!=nil||shape.Format!="oversize-response"{t.Fatal("size guard",shape,e)}
+    chunks=[][]byte{append(header,b[:10]...)}
+    shape,e=readHomeCamRDTEvent(func()([]byte,error){if len(chunks)==0{return nil,io.EOF};c:=chunks[0];chunks=chunks[1:];return c,nil},hour,time.Now())
+    if e==nil||shape.Format!="incomplete-response"||shape.Received!=10||shape.Records!=0{t.Fatal("truncation",shape,e)}
 }
 func TestHomeCamRDTEventAdmission(t *testing.T){
     l,f,resolves,_:=homeCamRDTLabFixture()
