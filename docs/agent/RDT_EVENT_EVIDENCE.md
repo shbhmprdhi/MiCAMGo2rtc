@@ -2,6 +2,13 @@
 
 Scope: registered chuangmi.camera.029b06, reference firmware 5.1.6_0500; read-only local LAN only. Work order [#15](https://github.com/shbhmprdhi/MiCAMGo2rtc/issues/15). This is a validation plan, not a claim of support.
 
+## Exact-model MIoT reference (maintainer supplied, 14 December 2026 IST)
+
+- [Xiaomi 360° Home Security Camera 2K — chuangmi.camera.029b06 MIoT service specification](https://home.miot-spec.com/en/spec/chuangmi.camera.029b06). Model URN: `urn:miot-spec-v2:device:camera:0000A01C:chuangmi-029b06:1`.
+- Memory card management (SIID 4): read-only PIIDs 1 status, 2 total space, 3 free space, 4 used space. Camera control (SIID 2), PIID 7: recording mode (0 none, 1 motion, 2 continuous).
+- AI detection (SIID 7): EIID 1 object motion; EIID 2 someone appeared; the latter lists identity ID (PIID 1) and current time (PIID 11) arguments. These are MIoT service identifiers, **not verified RDT 11 event codes**. The Alexa snapshot URL is also not evidence of RDT 5 historical thumbnail retrieval.
+- The specification documents capabilities, not the exact local CS2/RDT request or response format or LAN authorization. Do not infer event types, storage values, or local compatibility; no cloud fallback, SD formatting/ejection, or speculative commands. Plugin download was unavailable to the maintainer.
+
 ## Known vs unknown
 - RDT 1 and 6: implemented, historical hardware evidence for catalogue and original-file transfer. RDT 6 raw bit 8 is not a verified person/motion classification.
 - RDT 5: snapshot command in [reference firmware research](https://github.com/lubos-hnanicek/xiaomi-camera-viewer/blob/main/scripts/probe-rdt.ps1#L72-L85); exact 029b06 request, snapshot meaning (SD thumbnail vs current picture), response framing/status and image format unverified.
