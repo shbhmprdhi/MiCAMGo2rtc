@@ -93,7 +93,7 @@ internal class TelegramCloudLab(
         playbackConfirmed=button("Confirm selected camera’s test video plays"){startBackup(true)}
         wlanBackup=button("Start WLAN backup"){startPilot()}
         wlanBackup.visibility=if(fetchOriginal!=null)View.VISIBLE else View.GONE
-        text("No time-based retention. WLAN pilot: selected camera, up to five new originals, one download then upload/verify/delete. Keep this screen open. No background scheduling yet.")
+        text("No time-based retention. Hotspot and router LAN supported; Telegram uses the active internet connection. WLAN pilot: selected camera, up to five new originals, one download then upload/verify/delete. Keep this screen open. No background scheduling yet.")
         val scroll=ScrollView(context).apply{addView(panel)}
         val d=AlertDialog.Builder(context).setTitle("Time Capsule · Telegram").setView(scroll).setNegativeButton("Close",null).create()
         dialog=d;d.setOnDismissListener{close()}
@@ -258,11 +258,11 @@ internal class TelegramCloudLab(
     private fun startPilot(){
         val c=config?:return;val camera=cameras.getOrNull(selector.selectedItemPosition)?:return
         if(busy||fetchOriginal==null||!c.getJSONObject("topics").has(camera.first))return
-        if(!capsuleOnWifi(context)){status.text="Connect to home Wi-Fi first.";return}
+        if(!capsuleHasInternet(context)){status.text="Connect to the internet using Wi-Fi or mobile data first.";return}
         AlertDialog.Builder(context).setTitle("Start WLAN backup · "+camera.second)
-            .setMessage("Back up saved originals for this camera, then retrieve the oldest missing completed recordings one by one (up to five new originals per pilot). Verify Telegram bytes and automatically delete each approved original before downloading the next. No retention window. Stop on failure or lost Wi-Fi.")
+            .setMessage("Back up saved originals for this camera, then retrieve the oldest missing completed recordings one by one (up to five new originals per pilot). Verify Telegram bytes and automatically delete each approved original before downloading the next. No retention window. Camera must be locally reachable (including this phone's hotspot). Telegram uses Wi-Fi or mobile data; upload and verification consume data. Stop on failure or lost internet.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start"){_,_->
-                if(!closed&&!busy&&capsuleOnWifi(context)){
+                if(!closed&&!busy&&capsuleHasInternet(context)){
                     pilotCamera=camera.first;pilotCount=0
                     backupTask(c,c.getJSONObject("topics"),cameras.toMap(),false)
                 }
@@ -271,7 +271,7 @@ internal class TelegramCloudLab(
     private fun fetchPilot(excluded:Set<String>){
         val camera=pilotCamera?:return
         val fetch=fetchOriginal?:return
-        if(closed||!capsuleOnWifi(context)||pilotCount>=5){pilotCamera=null;status.text="WLAN pilot stopped or batch finished.";refresh();return}
+        if(closed||!capsuleHasInternet(context)||pilotCount>=5){pilotCamera=null;status.text="WLAN pilot stopped or batch finished.";refresh();return}
         busy=true;status.text="Reading next original from camera…";refresh()
         fetch(camera,0L,excluded,pilotCount==0){ok,message->
             if(!closed){
@@ -279,8 +279,8 @@ internal class TelegramCloudLab(
                 if(ok){
                     pilotCount++
                     val c=config
-                    if(c!=null&&capsuleOnWifi(context))backupTask(c,c.getJSONObject("topics"),cameras.toMap(),false)
-                    else{pilotCamera=null;status.text="WLAN lost; saved original retained.";refresh()}
+                    if(c!=null&&capsuleHasInternet(context))backupTask(c,c.getJSONObject("topics"),cameras.toMap(),false)
+                    else{pilotCamera=null;status.text="Internet lost; saved original retained.";refresh()}
                 }else{pilotCamera=null;status.text=message;refresh()}
             }
         }
@@ -288,7 +288,7 @@ internal class TelegramCloudLab(
     private fun startBackup(approvePlayback:Boolean){
         val c=config?:return
         if(busy)return
-        if(!capsuleOnWifi(context)){status.text="Connect to Wi-Fi before backup.";return}
+        if(!capsuleHasInternet(context)){status.text="Connect to the internet before backup (Wi-Fi or mobile data).";return}
         // A dedicated bot may upload only to the saved private forum and camera topic.
         val topics=c.getJSONObject("topics")
         val cameraNames=cameras.toMap()
@@ -301,17 +301,17 @@ internal class TelegramCloudLab(
                 .setNegativeButton("Cancel",null).setPositiveButton("I checked playback"){_,_->backupTask(c,topics,cameraNames,true,selected.first)}.show()
         }else{
             AlertDialog.Builder(context).setTitle("Back up saved originals")
-                .setMessage("Send existing verified phone recordings one at a time to their linked private topics. After native playback is approved and the remote SHA-256 matches, delete the local copy automatically. Unverified recordings are retained.")
+                .setMessage("Send existing verified phone recordings one at a time to their linked private topics using Wi-Fi or mobile data. Upload and verification consume data. After native playback is approved and the remote SHA-256 matches, delete the local copy automatically. Unverified recordings are retained.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Start"){_,_->backupTask(c,topics,cameraNames,false)}.show()
         }
     }
     private fun backupTask(c:JSONObject,topics:JSONObject,names:Map<String,String>,approvePlayback:Boolean,approvalCamera:String?=null){
         val pilot=pilotCamera
-        val wifi=capsuleWifiNetwork(context)?:run{pilotCamera=null;status.text="Wi-Fi disconnected.";return}
+        val uplink=capsuleInternetNetwork(context)?:run{pilotCamera=null;status.text="Internet disconnected.";return}
         task("Checking saved originals…",{
             if(!CapsuleTransferGate.active.compareAndSet(false,true))throw IOException("Another transfer closing")
             try{
-                transferNetwork=wifi
+                transferNetwork=uplink
                 TimeCapsuleLedger(context).use{ledger->
                     val secret=c.getString("token");val chat=c.getLong("chat");val bot=c.getLong("bot")
                     val originals=capsuleOriginals(context).filter{topics.has(it.camera)&&names.containsKey(it.camera)&&(pilot==null||it.camera==pilot)&&(!approvePlayback||it.camera==approvalCamera)}
@@ -319,7 +319,7 @@ internal class TelegramCloudLab(
                     var removed=0
                     var result="No eligible saved originals."
                     for(original in originals){
-                        if(closed||Thread.currentThread().isInterrupted||capsuleWifiNetwork(context)!=wifi)throw IOException("cancelled")
+                        if(closed||Thread.currentThread().isInterrupted||capsuleInternetNetwork(context)!=uplink)throw IOException("cancelled")
                         val thread=topics.getLong(original.camera)
                         val destination="$bot:$chat:$thread:${original.camera}:video"
                         val previous=ledger.read(original.identity)
@@ -338,7 +338,7 @@ internal class TelegramCloudLab(
                         require(receipt.getString("sha256")==original.hash&&receipt.getLong("bytes")==length&&receipt.getLong("chat")==chat&&receipt.getLong("thread")==thread&&receipt.getLong("bot")==bot)
                         if(previous==null){
                             if(approvePlayback)continue
-                            if(pilot!=null&&!capsuleOnWifi(context))throw IOException("WLAN lost")
+                            if(pilot!=null&&!capsuleHasInternet(context))throw IOException("Internet lost")
                             // Persist intent before POST. A lost response must not trigger duplicate media.
                             ledger.write(original.identity,receipt)
                             main.post{if(!closed)status.text="Uploading original · "+names[original.camera]}
@@ -364,7 +364,7 @@ internal class TelegramCloudLab(
                             }
                             else->throw IOException("Unknown receipt state")
                         }
-                        if(capsuleWifiNetwork(context)!=wifi)throw IOException("Wi-Fi changed")
+                        if(capsuleInternetNetwork(context)!=uplink)throw IOException("Internet connection changed")
                         if(approvePlayback){
                             // Only approve the verified test found in the selected camera's topic.
                             ledger.approve(destination)
@@ -402,7 +402,7 @@ internal class TelegramCloudLab(
     private fun openTelegramConnection(url:URL):HttpsURLConnection{
         require(url.protocol=="https"&&url.host=="api.telegram.org"&&url.port==-1&&url.userInfo==null)
         val network=transferNetwork
-        if(network!=null&&capsuleWifiNetwork(context)!=network)throw IOException("Wi-Fi changed")
+        if(network!=null&&capsuleInternetNetwork(context)!=network)throw IOException("Internet connection changed")
         return (if(network!=null)network.openConnection(url,Proxy.NO_PROXY) else url.openConnection(Proxy.NO_PROXY)) as HttpsURLConnection
     }
     private fun <T> connected(url:URL,work:(HttpsURLConnection)->T):T{
@@ -433,7 +433,7 @@ internal class TelegramCloudLab(
                 out.write(prefix)
                 original.file.inputStream().use{input->
                     val buffer=ByteArray(64*1024)
-                    while(true){if(closed||Thread.currentThread().isInterrupted||capsuleWifiNetwork(context)!=transferNetwork)throw IOException("cancelled");val n=input.read(buffer);if(n<0)break;out.write(buffer,0,n)}
+                    while(true){if(closed||Thread.currentThread().isInterrupted||capsuleInternetNetwork(context)!=transferNetwork)throw IOException("cancelled");val n=input.read(buffer);if(n<0)break;out.write(buffer,0,n)}
                 }
                 out.write(suffix)
             }
