@@ -27,10 +27,13 @@ class TimeCapsuleTransferTest {
             val clip=CapsuleOriginal(file,"a".repeat(32),1799999000,60,3,hash)
             assertTrue(clip.identity.isNotEmpty())
             val receipt=JSONObject().put("identity",clip.identity).put("sha256",hash).put("bytes",3)
-                .put("state","verified").put("verified_at",1L).put("chat",-100123L).put("thread",2)
+                .put("state","verified").put("verification","sha256").put("verified_at",1L).put("chat",-100123L).put("thread",2)
                 .put("message",3).put("bot",123456).put("file_id","synthetic")
             assertTrue(capsuleMayPurge(receipt,clip,true))
             assertFalse(capsuleMayPurge(receipt,clip,false))
+            receipt.put("verification","metadata");assertTrue(capsuleMayPurge(receipt,clip,true))
+            receipt.remove("verification");assertFalse(capsuleMayPurge(receipt,clip,true))
+            receipt.put("verification","sha256")
             for(state in listOf("uploading","remote","failed","unknown")){
                 receipt.put("state",state);assertFalse(capsuleMayPurge(receipt,clip,true))
             }
@@ -41,6 +44,47 @@ class TimeCapsuleTransferTest {
             receipt.put("verified_at",1L).put("message",0);assertFalse(capsuleMayPurge(receipt,clip,true))
             receipt.put("message",3);file.appendBytes(byteArrayOf(4));assertFalse(capsuleMayPurge(receipt,clip,true))
         }finally{file.delete()}
+    }
+    @Test fun samplingIsPerDestinationAndRequiresCompleteMetadata(){
+        for(count in 0L..2L)assertTrue(capsuleFullVerificationRequired(count,true,true))
+        assertFalse(capsuleFullVerificationRequired(3,true,true))
+        assertFalse(capsuleFullVerificationRequired(98,true,true))
+        assertTrue(capsuleFullVerificationRequired(99,true,true))
+        assertFalse(capsuleFullVerificationRequired(100,true,true))
+        assertTrue(capsuleFullVerificationRequired(199,true,true))
+        assertTrue(capsuleFullVerificationRequired(10,false,true))
+        assertTrue(capsuleFullVerificationRequired(10,true,false))
+    }
+    @Test fun metadataRejectsContradictionAndMissingSizeNeedsFullHash(){
+        val file=JSONObject().put("file_unique_id","same").put("file_size",10L)
+        assertTrue(capsuleMetadataMatches(10,"same",10,file))
+        assertTrue(capsuleCompleteMetadata(10,10,file))
+        assertFalse(capsuleMetadataMatches(10,"different",10,file))
+        assertFalse(capsuleMetadataMatches(10,"same",11,file))
+        assertFalse(capsuleMetadataMatches(11,"same",11,file))
+        file.remove("file_size")
+        assertTrue(capsuleMetadataMatches(10,"same",-1,file))
+        assertFalse(capsuleCompleteMetadata(10,-1,file))
+        file.put("file_size",10)
+        assertFalse(capsuleCompleteMetadata(10,-1,file))
+        file.remove("file_unique_id")
+        assertFalse(capsuleMetadataMatches(10,"same",10,file))
+    }
+    @Test fun verificationProgressIsDurableAndIdempotent(){
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val key="synthetic:"+java.util.UUID.randomUUID()
+        val value=JSONObject().put("state","verified").put("verification","sha256")
+        TimeCapsuleLedger(context).use{
+            it.write(key,JSONObject().put("state","remote"))
+            assertEquals(0L,it.verificationCount(key))
+            it.recordVerification(key,key,value)
+            it.recordVerification(key,key,value)
+        }
+        TimeCapsuleLedger(context).use{
+            assertEquals(1L,it.verificationCount(key))
+            assertEquals(0L,it.verificationCount(key+":other"))
+            assertEquals("sha256",it.read(key)?.optString("verification"))
+        }
     }
     @Test fun streamingHashIsBounded(){
         val bytes="abc".toByteArray()
