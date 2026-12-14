@@ -1,3 +1,3 @@
-• Explicit experimental RDT 11 one-hour compatibility test in Timeline for a selected completed recording (IST reference device). One documented read-only request, bounded response, no variants or automatic retry.
-• Sanitized response shape, timing, frame and candidate raw type counts; no raw payload or event timestamps. No event labels or thumbnails enabled before physical verification.
-• Preserve five distinct manual downloads, live priority, existing signed update identity, storage limits and no SD writes/cloud fallback. RDT 5 remains unverified.
+• Separate NAS Lab in Me / Performance & diagnostics: explicit local-only TCP 139/445/4450 and UDP 137/138 port-binding preflight and copyable sanitized report.
+• No SMB service, LAN listener, camera NAS configuration, camera traffic, root access or background transfers. Camera dialect and custom port support remain unverified.
+• Retains Alpha58 RDT11 test and existing archive/live safeguards.
