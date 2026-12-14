@@ -1,3 +1,3 @@
-• SD gallery automatically loads missing hour/clip JPEG previews on entering Recordings and selecting cameras, dates or folders. Cached images appear first; new thumbnails fill individual tiles as they arrive.
-• Expand independent foreground RDT5 allowance to 96 distinct previews per catalogue, serial and cancellable. Prioritize navigation and playback at operation boundaries; stop on failure or expiry, no automatic retry or background camera work.
-• Private 320×180 JPEG cache up to 384 files / 48 MiB. Existing 640×360 camera response, original video quota, live arbitration, authentication and signing unchanged.
+• Remove the experimental aggregate video cache quota. Manual downloads now use actual free phone storage (64 MiB reserve plus one bounded 16 MiB transfer). Existing originals retained; no automatic deletion.
+• Time Capsule native Telegram setup: validate a dedicated bot, securely save its token using a separate Android Keystore encrypted vault, and explicitly pair existing private forum topics to registered camera identities.
+• Setup only: no video uploads or automatic backup yet. Existing camera protocol, transfer validation, live priority, preview cache and signing unchanged.
