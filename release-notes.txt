@@ -1,3 +1,3 @@
-• Manual SD recording test: up to five distinct completed recordings per camera per fresh catalogue, one explicit transfer at a time; no automatic retry or background archive.
-• Sanitized RDT command and index shape diagnostics, rejected-entry counts, native elapsed time and persisted byte count supplement existing transfer speed, SHA-256 and phone resource samples.
-• Keep live priority, original recording bytes, signed update compatibility and existing 16 MiB clip/128 MiB local staging limits. RDT 5/11 remain unverified and disabled; test three then five only while stable.
+• Explicit experimental RDT 11 one-hour compatibility test in Timeline for a selected completed recording (IST reference device). One documented read-only request, bounded response, no variants or automatic retry.
+• Sanitized response shape, timing, frame and candidate raw type counts; no raw payload or event timestamps. No event labels or thumbnails enabled before physical verification.
+• Preserve five distinct manual downloads, live priority, existing signed update identity, storage limits and no SD writes/cloud fallback. RDT 5 remains unverified.

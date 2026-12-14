@@ -229,7 +229,7 @@ type homeCamRDTLabFake struct {
     body []byte
     mode string
     stats HomeCamRDTStats
-    indexCalls,fileCalls,closeCalls int
+    indexCalls,fileCalls,closeCalls,eventCalls int
     file func(context.Context)([]byte,string,error)
     closeHook func()
 }
@@ -238,6 +238,10 @@ func(f *homeCamRDTLabFake) File(ctx context.Context,_ HomeCamRDTClip)([]byte,str
     f.fileCalls++
     if f.file!=nil{return f.file(ctx)}
     return f.body,f.mode,nil
+}
+func(f *homeCamRDTLabFake) EventProbe(context.Context,HomeCamRDTClip)(HomeCamRDTEventShape,error){
+    f.eventCalls++
+    return HomeCamRDTEventShape{Format:"disk-shape-observed",Records:2,Raw0:1,Raw1:1},nil
 }
 func(f *homeCamRDTLabFake) Stats()HomeCamRDTStats{return f.stats}
 func(f *homeCamRDTLabFake) Close(){f.closeCalls++;if f.closeHook!=nil{f.closeHook()}}
@@ -379,4 +383,39 @@ func TestHomeCamRDTIndexShape(t *testing.T) {
     if err!=nil||!empty.Parsed||empty.Records!=0{t.Fatal("valid empty index")}
     _,invalid,err:=parseHomeCamRDTIndexObserved([]byte{1,0,0,0},now)
     if err==nil||invalid.Parsed{t.Fatal("invalid index represented as parsed")}
+}
+
+func TestHomeCamRDTEventShape(t *testing.T){
+    hour:=homeCamRDTEventLocalHour(HomeCamRDTClip{Start:1800000000})
+    if hour.Minute()!=0||hour.Unix()>1800000000||hour.Add(time.Hour).Unix()<=1800000000{t.Fatal("local hour")}
+    b:=make([]byte,128+3*32)
+    copy(b,[]byte("IMIEVENT"));binary.LittleEndian.PutUint32(b[8:],1)
+    for i,typ:=range []uint32{0,1,17}{
+        binary.LittleEndian.PutUint32(b[128+i*32:],uint32(hour.Unix()+60))
+        binary.LittleEndian.PutUint32(b[136+i*32:],typ)
+    }
+    header:=binary.LittleEndian.AppendUint32(nil,rdtEventCommand)
+    header=binary.LittleEndian.AppendUint32(header,uint32(len(b)))
+    chunks:=[][]byte{append(header,b[:50]...),b[50:]}
+    shape,e:=readHomeCamRDTEvent(func()([]byte,error){if len(chunks)==0{return nil,io.EOF};c:=chunks[0];chunks=chunks[1:];return c,nil},hour,time.Now())
+    if e!=nil||shape.Format!="disk-shape-observed"||shape.Records!=3||shape.Raw0!=1||shape.Raw1!=1||shape.UnknownType!=1||shape.OutsideHour!=0{t.Fatal(shape,e)}
+    raw,_:=json.Marshal(shape)
+    if strings.Contains(string(raw),"IMIEVENT")||strings.Contains(string(raw), "1800000000"){t.Fatal("raw data in report")}
+    shape=HomeCamRDTEventShape{Format:"unrecognized-response"}
+    observeHomeCamEventDiskShape(b[:len(b)-1],hour,&shape)
+    if shape.Records!=0||shape.Format!="unrecognized-response"{t.Fatal("partial record accepted")}
+    oversize:=binary.LittleEndian.AppendUint32(nil,rdtEventCommand)
+    oversize=binary.LittleEndian.AppendUint32(oversize,rdtEventLimit+1)
+    shape,e=readHomeCamRDTEvent(func()([]byte,error){return oversize,nil},hour,time.Now())
+    if e!=nil||shape.Format!="oversize-response"{t.Fatal("size guard",shape,e)}
+}
+func TestHomeCamRDTEventAdmission(t *testing.T){
+    l,f,resolves,_:=homeCamRDTLabFixture()
+    ctx:=context.Background()
+    cat:=l.Catalogue(ctx,"a")
+    token:=cat.Catalogue[0].Token
+    if l.EventProbe(ctx,"b",token).Report.Outcome!="invalid-selection"||*resolves!=1{t.Fatal("cross-camera probe")}
+    if got:=l.EventProbe(ctx,"a",token);got.Report.Outcome!="disk-shape-observed"||len(got.Body)!=0||got.Selection!=""||got.Report.EventShape.Records!=2{t.Fatal("event report",got.Report)}
+    if l.EventProbe(ctx,"a",token).Report.Outcome!="invalid-selection"||f.eventCalls!=1{t.Fatal("probe replay")}
+    if l.Download(ctx,"a",token).Report.Outcome!="ok"||f.fileCalls!=1{t.Fatal("probe consumed download")}
 }

@@ -26,6 +26,8 @@ const rdtLimit=16<<20
 const rdtIndexLimit=2<<20
 const rdtIndexCommand uint32=6
 const rdtFileCommand uint32=1
+const rdtEventCommand uint32=11
+const rdtEventLimit=256<<10
 
 type HomeCamRDT struct{
     conn *cs2.HomeCamRDTConn
@@ -553,6 +555,7 @@ type homeCamRDTCatalogue struct {
     source [32]byte
     clips map[string]HomeCamRDTClip
     remaining int
+    eventProbed bool
 }
 type HomeCamRDTLabReport struct {
     Schema int
@@ -562,6 +565,7 @@ type HomeCamRDTLabReport struct {
     LocalTeardown, TransferMode string
     Stats HomeCamRDTStats
     Candidate HomeCamRDTCandidate
+    EventShape HomeCamRDTEventShape
 }
 // Private result fields are never serialized into a diagnostic report.
 // Body is an original candidate, not yet persisted or playback-verified.
@@ -583,17 +587,22 @@ func NewHomeCamRDTLab(gate *HomeCamArchiveGate,resolve func(context.Context,stri
 // One explicit index only; never fetch footage. Returns an opaque one-use
 // selection for the newest completed clip, valid for five minutes.
 func(l *HomeCamRDTLab) Index(ctx context.Context,camera string)HomeCamRDTLabResult{
-    return l.run(ctx,camera,"",false,false)
+    return l.run(ctx,camera,"",false,false,false)
 }
 // One separately requested clip, same registered identity and selection.
 // The cached source is re-resolved; no catalogue refresh or arbitrary time.
 func(l *HomeCamRDTLab) Download(ctx context.Context,camera,selection string)HomeCamRDTLabResult{
-    return l.run(ctx,camera,selection,true,false)
+    return l.run(ctx,camera,selection,true,false,false)
 }
 // Explicit index-only catalogue, no media read. Snapshots are bounded,
  // camera-bound, short-lived and allow at most five distinct attempts.
 func(l *HomeCamRDTLab) Catalogue(ctx context.Context,camera string)HomeCamRDTLabResult{
-    return l.run(ctx,camera,"",false,true)
+    return l.run(ctx,camera,"",false,true,false)
+}
+// Explicit one-hour compatibility test. The selected completed clip is
+// camera-bound, and the separate event allowance does not consume a download.
+func(l *HomeCamRDTLab) EventProbe(ctx context.Context,camera,selection string)HomeCamRDTLabResult{
+    return l.run(ctx,camera,selection,false,false,true)
 }
 func homeCamRDTLabOutcome(ctx context.Context,err error)string{
     if errors.Is(ctx.Err(),context.Canceled)||errors.Is(err,context.Canceled){return "cancelled"}
@@ -609,10 +618,10 @@ func homeCamRDTLabOutcome(ctx context.Context,err error)string{
     if err==nil{return "ok"}
     return "failed"
 }
-func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,catalogue bool)(out HomeCamRDTLabResult){
+func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,catalogue,eventProbe bool)(out HomeCamRDTLabResult){
     started:=time.Now()
     op:="index"
-    if download{op="download"}else if catalogue{op="catalogue"}
+    if eventProbe{op="event-probe"}else if download{op="download"}else if catalogue{op="catalogue"}
     out.Report=HomeCamRDTLabReport{Schema:1,Operation:op,Stage:"admission",Outcome:"unavailable",
         TeardownMS:-1,BytesPerSecond:-1,IndexCount:-1,CompletedCount:-1,LocalTeardown:"not-started",TransferMode:"none",
         Stats:HomeCamRDTStats{Timing:unknownHomeCamRDTTiming()}}
@@ -664,7 +673,16 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
     }()
     report.Stage="selection"
     var clip HomeCamRDTClip
-    if download{
+    if eventProbe{
+        snapshot,exists:=l.catalogues[camera]
+        selected,found:=snapshot.clips[token]
+        if !exists||!found||snapshot.eventProbed||!l.now().Before(snapshot.expires){report.Outcome="invalid-selection";return}
+        clip=selected
+        expectedSource=snapshot.source
+        if clip.Duration==0||int64(clip.Start)+int64(clip.Duration)>l.now().Add(-5*time.Minute).Unix(){report.Outcome="invalid-selection";return}
+        snapshot.eventProbed=true
+        l.catalogues[camera]=snapshot
+    }else if download{
         saved:=l.selection
         if token!=""&&token==saved.token&&camera==saved.camera&&l.now().Before(saved.expires){
             l.selection=homeCamRDTLabSelection{}
@@ -696,7 +714,7 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
     if err!=nil||raw==""{report.Outcome="source-unavailable";return}
     if ctx.Err()!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,ctx.Err());return}
     source:=sha256.Sum256([]byte(raw))
-    if download&&source!=expectedSource{report.Outcome="source-changed";return}
+    if (download||eventProbe)&&source!=expectedSource{report.Outcome="source-changed";return}
     session,report.Stats,report.Stage,err=l.open(ctx,raw)
     if err!=nil||session==nil{
         if report.Stage=="handshake"||report.Stage=="auth"{report.LocalTeardown="local-closed"}
@@ -704,7 +722,16 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
         if err==nil{report.Outcome="failed"}
         return
     }
-    if download{
+    if eventProbe{
+        report.Stage="event-response"
+        probe,ok:=session.(interface{ EventProbe(context.Context,HomeCamRDTClip)(HomeCamRDTEventShape,error) })
+        if !ok{report.Outcome="unavailable";return}
+        report.EventShape,err=probe.EventProbe(ctx,clip)
+        if err!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,err);return}
+        report.Stage="complete"
+        report.Outcome=report.EventShape.Format
+        return
+    }else if download{
         report.Stage="file"
         body,mode,err:=session.File(ctx,clip)
         if mode=="declared-length"||mode=="idle-unverified"{report.TransferMode=mode}
@@ -750,3 +777,82 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
     report.Outcome="ok"
     return
 }
+
+ // Aggregate-only observation of the documented CW400-family command 11
+ // request. The 029b06 wire reply is NOT established; never publish events
+ // or interpret a zero-length reply as "no detections".
+ type HomeCamRDTEventShape struct {
+     Format string
+     Declared, Received, Frames, Skipped int
+     ElapsedMS, FirstMS int64
+     Records, Raw0, Raw1, UnknownType, OutsideHour, ReservedNonzero int
+ }
+ // The owner-provided directory sample corroborates IST local hour naming.
+ // Explicit reference-device test only; no UTC/offset guessing or fallback.
+ // Truncate on a wall-clock hour, not a UTC hour (IST is +05:30).
+ func homeCamRDTEventLocalHour(clip HomeCamRDTClip)time.Time{
+     t:=time.Unix(int64(clip.Start),0).In(time.FixedZone("IST",19800))
+     return time.Date(t.Year(),t.Month(),t.Day(),t.Hour(),0,0,0,t.Location())
+ }
+ func(p *HomeCamRDT) EventProbe(ctx context.Context,clip HomeCamRDTClip)(shape HomeCamRDTEventShape,err error){
+     started:=time.Now()
+     shape.FirstMS=-1
+     defer func(){shape.ElapsedMS=time.Since(started).Milliseconds()}()
+     if err=ctx.Err();err!=nil{return}
+     hour:=homeCamRDTEventLocalHour(clip)
+     p.commandAttempted=rdtEventCommand
+     // Related firmware's read-only hourly JSON; encrypted LE RDT framing
+     // already used by this model for commands 1 and 6. No variant sweep.
+     if err=p.send(rdtEventCommand,[]byte(`{"time":"`+hour.Format("2006010215")+`"}`));err!=nil{return}
+     until:=started.Add(12*time.Second)
+     shape,err=readHomeCamRDTEvent(func()([]byte,error){return p.chunk(ctx,until)},hour,started)
+     return
+ }
+ func readHomeCamRDTEvent(next func()([]byte,error),hour,started time.Time)(shape HomeCamRDTEventShape,err error){
+     shape.FirstMS=-1
+     var body []byte
+     header:=false
+     for shape.Frames<128 {
+         b,e:=next()
+         if e!=nil{
+             if !header&&errors.Is(e,errRDTShortEncrypted){shape.Frames++;shape.Skipped++;continue}
+             return shape,e
+         }
+         shape.Frames++
+         if shape.FirstMS<0{shape.FirstMS=time.Since(started).Milliseconds()}
+         if !header{
+             if len(b)<8||binary.LittleEndian.Uint32(b)!=rdtEventCommand{shape.Skipped++;continue}
+             header=true
+             declared:=binary.LittleEndian.Uint32(b[4:])
+             if declared>rdtEventLimit{shape.Format="oversize-response";return shape,nil}
+             shape.Declared=int(declared)
+             b=b[8:]
+         }
+         shape.Received+=len(b)
+         if shape.Received>shape.Declared{shape.Format="length-mismatch";return shape,nil}
+         body=append(body,b...)
+         if shape.Received==shape.Declared{
+             if len(body)==0{shape.Format="empty-envelope";return shape,nil}
+             shape.Format="unrecognized-response"
+             observeHomeCamEventDiskShape(body,hour,&shape)
+             return shape,nil
+         }
+     }
+     shape.Format="frame-limit"
+     return shape,nil
+ }
+ // A disk signature match is evidence only, not a verified RDT decoder.
+ // No raw bytes, event timestamps or images leave this function.
+ func observeHomeCamEventDiskShape(body []byte,hour time.Time,shape *HomeCamRDTEventShape){
+     if len(body)<128||len(body)>rdtEventLimit||(len(body)-128)%32!=0||
+        !bytes.Equal(body[:8],[]byte("IMIEVENT"))||binary.LittleEndian.Uint32(body[8:])!=1{return}
+     shape.Format="disk-shape-observed"
+     shape.Records=(len(body)-128)/32
+     for i:=128;i<len(body);i+=32{
+         ts:=int64(binary.LittleEndian.Uint32(body[i:]))
+         typ:=binary.LittleEndian.Uint32(body[i+8:])
+         if ts<hour.Unix()||ts>=hour.Add(time.Hour).Unix(){shape.OutsideHour++}
+         switch typ{case 0:shape.Raw0++;case 1:shape.Raw1++;default:shape.UnknownType++}
+         if !bytes.Equal(body[i+4:i+8],make([]byte,4))||!bytes.Equal(body[i+12:i+32],make([]byte,20)){shape.ReservedNonzero++}
+     }
+ }

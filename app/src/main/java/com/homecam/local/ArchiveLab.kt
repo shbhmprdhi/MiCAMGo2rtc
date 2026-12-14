@@ -80,6 +80,8 @@ internal class ArchiveLab(
     private val timeFormat = java.text.SimpleDateFormat("HH:mm:ss",java.util.Locale.getDefault())
     private val dateKey = java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.ROOT)
     private val remaining = mutableMapOf<String,Int>()
+    private val eventProbed = mutableSetOf<String>()
+    private lateinit var eventProbeButton: Button
     private var sync: ArchiveLocalSync? = null
     private lateinit var syncButton: Button
     private var dateKeys = emptyList<String>()
@@ -167,7 +169,12 @@ internal class ArchiveLab(
         }
         download = button(if(timelineMode)"Download selected original" else "2 · Download one completed clip") { run(true) }
         stop = button(if(timelineMode)"Cancel" else "Cancel camera operation") { cancel() }
-        if(timelineMode)compactRow(download,stop)
+        if(timelineMode){
+            compactRow(download,stop)
+            eventProbeButton=button("RDT 11 · Test selected hour (IST)") {
+                AlertDialog.Builder(context).setTitle("Experimental read-only event test").setMessage("One documented RDT 11 request for the selected completed recording hour in IST. Compatibility unverified. No automatic retry; stop if camera becomes unstable.").setNegativeButton("Cancel",null).setPositiveButton("Test once"){_,_->run(false,true)}.show()
+            }
+        }
         status = label("Loading registered cameras…")
         status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         label(if(timelineMode)"Saved on this phone" else "Local original candidates (not a verified archive)")
@@ -414,6 +421,7 @@ internal class ArchiveLab(
         if(timelineMode && ::dates.isInitialized){dates.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty();clips.isEnabled=!busy&&!playing&&visibleEntries.isNotEmpty();track.isEnabled=!busy&&!playing}
         index.isEnabled = !busy && !playing && camera != null
         download.isEnabled = !busy && !playing && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || ((remaining[camera.id] ?: 0)>0&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()))
+        if(timelineMode&&::eventProbeButton.isInitialized)eventProbeButton.isEnabled=!busy&&!playing&&camera!=null&&camera.id==selectionCamera&&selection!=null&&camera.id !in eventProbed&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()
         if(timelineMode&&::calendarButton.isInitialized)calendarButton.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty()
         if(timelineMode&&::zoomBar.isInitialized)for(i in 0 until zoomBar.childCount)zoomBar.getChildAt(i).isEnabled=!busy&&!playing
         if(timelineMode&&::dateStrip.isInitialized)for(i in 0 until dateStrip.childCount)dateStrip.getChildAt(i).isClickable=!busy&&!playing
@@ -450,10 +458,11 @@ internal class ArchiveLab(
         history.put(event)
         prefs.edit().putString("history",history.toString()).apply()
     }
-    private fun run(file: Boolean) {
+    private fun run(file: Boolean,eventProbe: Boolean = false) {
         if (closed || busy || playing) return
         val camera = cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
-        val token = if (file) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
+        val token = if (file||eventProbe) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
+        if(eventProbe&&(!timelineMode||file||camera.id in eventProbed||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()))return
         if(timelineMode&&file&&((expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||(remaining[camera.id] ?: 0)<=0)){status.text="Catalogue selection expired or exhausted. Refresh explicitly.";updateButtons();return}
         if (file && (dir.usableSpace < 64L*1024*1024 || (dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: Long.MAX_VALUE) > 112L*1024*1024)) {
             status.text = "Local storage budget reached. Export or explicitly delete a phone copy first."; return
@@ -462,7 +471,7 @@ internal class ArchiveLab(
         val entry=if(timelineMode&&file)visibleEntries.firstOrNull{it.token==token} else null
         if(timelineMode&&file&&entry==null){cameraOperation.set(false);return}
         if(timelineMode&&file){catalogues[camera.id]=catalogues[camera.id].orEmpty().map{if(it.token==token)it.copy(token="") else it};remaining[camera.id]=maxOf(0,(remaining[camera.id] ?: 0)-1)}
-        selection = null
+        if(eventProbe)eventProbed.add(camera.id) else selection = null
         val part = if (file) File(dir,"sample-${UUID.randomUUID()}.part") else null
         val requestId = UUID.randomUUID().toString().replace("-","")
         val diagnosticId = UUID.randomUUID().toString()
@@ -470,7 +479,7 @@ internal class ArchiveLab(
         val active = LocalSocket()
         val flag = AtomicBoolean(false)
         synchronized(cancelLock) { socket = active; cancelled = flag }
-        busy = true; status.text = if (file) "Downloading one completed clip…" else "Reading catalogue…"; updateButtons()
+        busy = true; status.text = if(eventProbe) "Testing one RDT 11 hour…" else if (file) "Downloading one completed clip…" else "Reading catalogue…"; updateButtons()
         val requestStarted = SystemClock.elapsedRealtime()
         worker.execute {
             val telemetry = LabTelemetry(context,control)
@@ -483,13 +492,13 @@ internal class ArchiveLab(
                 telemetry.start()
                 val response = active.use {
                     if (flag.get()) throw IOException("cancelled")
-                    control.archive(it,camera.id,token,part,flag,requestId,timelineMode&&!file)
+                    control.archive(it,camera.id,token,part,flag,requestId,timelineMode&&!file&&!eventProbe,eventProbe)
                 }
                 val engineReport = response.getJSONObject("report")
                 report = engineReport
                 next = response.optString("selection").takeIf { it.matches(Regex("[0-9a-f]{32}")) }
                 outcome = engineReport.getString("Outcome")
-                if(timelineMode&&!file&&outcome=="ok"){
+                if(timelineMode&&!file&&!eventProbe&&outcome=="ok"){
                     val array=response.getJSONArray("catalogue")
                     entries=(0 until array.length()).map{ i -> val e=array.getJSONObject(i);Entry(e.getLong("start"),e.getLong("duration"),e.getLong("flags"),e.getString("token"),dayOf(e.getLong("start"))) }
                     // Cache contains metadata only, never private selection tokens.
@@ -527,7 +536,7 @@ internal class ArchiveLab(
             }
             val metrics = try { telemetry.finish() } catch (_: Exception) { JSONObject().put("outcome","unavailable") }
             cameraOperation.set(false)
-            val event = JSONObject().put("event",if(file)"download" else if(timelineMode)"catalogue" else "index").put("operationId",diagnosticId)
+            val event = JSONObject().put("event",if(eventProbe)"event-probe" else if(file)"download" else if(timelineMode)"catalogue" else "index").put("operationId",diagnosticId)
                 .put("nativeOutcome",outcome).put("cameraSlot",cameras.indexOf(camera)+1)
                 .put("engine",report ?: JSONObject.NULL).put("phone",metrics).put("persisted",saved!=null)
                 .put("nativeElapsedMs",SystemClock.elapsedRealtime()-requestStarted)
@@ -538,8 +547,8 @@ internal class ArchiveLab(
                 synchronized(cancelLock) { if (socket === active) socket = null }
                 if (!closed) {
                     busy = false
-                    if (outcome == "ok" && !file) { selection = next; selectionCamera = camera.id }
-                    if(timelineMode){
+                    if (outcome == "ok" && !file&&!eventProbe) { selection = next; selectionCamera = camera.id }
+                    if(timelineMode&&!eventProbe){
                         if(!file){
                             if(outcome=="ok"){
                                 // Engine keeps only two fresh capability snapshots. Preserve other metadata as offline coverage.
@@ -548,11 +557,13 @@ internal class ArchiveLab(
                                 catalogues[camera.id]=entries.orEmpty();cachedAt[camera.id]=System.currentTimeMillis();expiresAt[camera.id]=SystemClock.elapsedRealtime()+15*60*1000
                             }else{expiresAt.remove(camera.id);catalogues[camera.id]=catalogues[camera.id].orEmpty().map{it.copy(token="")}}
                             remaining[camera.id]=if(outcome=="ok")CATALOGUE_ATTEMPTS else 0
+                            if(outcome=="ok")eventProbed.remove(camera.id)
                         }
                         if(file&&outcome!="ok"){catalogues[camera.id]=catalogues[camera.id].orEmpty().map{it.copy(token="")};expiresAt.remove(camera.id);remaining[camera.id]=0}
                         refreshDates()
                     }
                     status.text = when {
+                        eventProbe -> "RDT 11: $outcome. Copy diagnostic report. No event labels enabled yet."
                         outcome == "ok" && file -> if(timelineMode)"Original saved. ${remaining[camera.id] ?: 0} distinct attempts left in this catalogue." else "Original candidate saved. Play and seek before export."
                         outcome == "ok" && timelineMode -> "Catalogue: ${entries?.size ?: 0} selectable recordings. Up to $CATALOGUE_ATTEMPTS distinct manual attempts, valid 15 minutes; stop if unstable."
                         outcome == "ok" -> "Index read: ${report?.optInt("IndexCount")} entries, ${report?.optInt("CompletedCount")} completed. Selection expires in 5 minutes."

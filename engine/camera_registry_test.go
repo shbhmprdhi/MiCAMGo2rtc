@@ -168,3 +168,22 @@ func TestHomeCamRegistryArchiveCataloguePrivateFrame(t *testing.T){
     if w.Code!=200||strings.Contains(w.Body.String(),token)||strings.Contains(w.Body.String(),"1799999000"){t.Fatal("catalogue leaked into report")}
     if w=call("op=catalogue&camera="+id+"&request="+req+"&start=1799999000");w.Code!=400{t.Fatal("arbitrary timestamp accepted")}
 }
+
+func TestHomeCamRegistryArchiveEventProbe(t *testing.T){
+    id:=strings.Repeat("a",32);token:=strings.Repeat("b",32);req:=strings.Repeat("c",32)
+    calls:=0
+    index:=func(context.Context,string)miss.HomeCamRDTLabResult{t.Fatal("index");return miss.HomeCamRDTLabResult{}}
+    download:=func(context.Context,string,string)miss.HomeCamRDTLabResult{t.Fatal("download");return miss.HomeCamRDTLabResult{}}
+    probe:=func(_ context.Context,c,s string)miss.HomeCamRDTLabResult{
+        calls++;if c!=id||s!=token{t.Fatal("selection")}
+        return miss.HomeCamRDTLabResult{Report:miss.HomeCamRDTLabReport{Schema:1,Operation:"event-probe",Outcome:"disk-shape-observed"}}
+    }
+    for _,extra:=range []string{"&hour=2020010101",""}{
+        r:=httptest.NewRequest("POST","/archive",strings.NewReader("op=event-probe&camera="+id+"&selection="+token+"&request="+req+extra))
+        r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+        w:=httptest.NewRecorder();serveHomeCamArchiveLabWithProbe(w,r,index,download,probe)
+        want:=200;if extra!=""{want=400}
+        if w.Code!=want{t.Fatal(w.Code,want)}
+    }
+    if calls!=1{t.Fatal("unexpected probe calls")}
+}

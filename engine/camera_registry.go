@@ -285,23 +285,27 @@ func archiveLabRequest(r *http.Request)(op,id,selection,request string,ok bool){
     if !validArchiveHex(id){return}
     switch op{
     case "index","catalogue":ok=len(q)==3
-    case "download":selection=q.Get("selection");ok=len(q)==4&&len(q["selection"])==1&&validArchiveHex(selection)
+    case "download","event-probe":selection=q.Get("selection");ok=len(q)==4&&len(q["selection"])==1&&validArchiveHex(selection)
     }
     return
 }
 func apiHomeCamArchiveLab(w http.ResponseWriter,r *http.Request){
-    serveHomeCamArchiveLab(w,r,homeCamArchiveLab.Index,homeCamArchiveLab.Download,homeCamArchiveLab.Catalogue)
+    serveHomeCamArchiveLabWithProbe(w,r,homeCamArchiveLab.Index,homeCamArchiveLab.Download,homeCamArchiveLab.EventProbe,homeCamArchiveLab.Catalogue)
 }
 func serveHomeCamArchiveLab(w http.ResponseWriter,r *http.Request,index func(context.Context,string)miss.HomeCamRDTLabResult,download func(context.Context,string,string)miss.HomeCamRDTLabResult,catalogue ...func(context.Context,string)miss.HomeCamRDTLabResult){
+    serveHomeCamArchiveLabWithProbe(w,r,index,download,nil,catalogue...)
+}
+func serveHomeCamArchiveLabWithProbe(w http.ResponseWriter,r *http.Request,index func(context.Context,string)miss.HomeCamRDTLabResult,download,probe func(context.Context,string,string)miss.HomeCamRDTLabResult,catalogue ...func(context.Context,string)miss.HomeCamRDTLabResult){
     op,id,selection,request,ok:=archiveLabRequest(r)
     if !ok{http.Error(w,"invalid archive lab request",400);return}
     if op=="report"{archiveReportRead(w,request);return}
+    if op=="event-probe"&&probe==nil{http.Error(w,"unavailable",400);return}
     if op=="catalogue"&&len(catalogue)!=1{http.Error(w,"unavailable",400);return}
     select{case archiveReplySlot<-struct{}{}:default:http.Error(w,"archive lab busy",409);return}
     defer func(){<-archiveReplySlot}()
     archiveReportStart(request)
     var result miss.HomeCamRDTLabResult
-    if op=="index"{result=index(r.Context(),id)}else if op=="catalogue"{result=catalogue[0](r.Context(),id)}else{result=download(r.Context(),id,selection)}
+    if op=="index"{result=index(r.Context(),id)}else if op=="catalogue"{result=catalogue[0](r.Context(),id)}else if op=="event-probe"{result=probe(r.Context(),id,selection)}else{result=download(r.Context(),id,selection)}
     archiveReportFinish(request,result.Report)
     if r.Context().Err()!=nil{return}
     if len(result.Body)>16<<20||len(result.Body)!=result.Report.Candidate.Bytes||len(result.Body)>0&&(op!="download"||result.Report.Outcome!="ok"){http.Error(w,"invalid archive result",500);return}

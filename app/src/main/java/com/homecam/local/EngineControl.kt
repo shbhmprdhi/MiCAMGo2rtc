@@ -82,16 +82,16 @@ internal class EngineControl(private val socketPath: String, private val base: S
 
     // Dedicated binary endpoint is deliberately NOT in generic methods.
     // Caller owns socket and can close it on cancel/background.
-    fun archive(socket: LocalSocket, camera: String, selection: String?, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean, requestId: String, catalogue: Boolean = false): org.json.JSONObject {
+    fun archive(socket: LocalSocket, camera: String, selection: String?, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean, requestId: String, catalogue: Boolean = false, eventProbe: Boolean = false): org.json.JSONObject {
         require(camera.matches(Regex("[0-9a-f]{32}")))
         require(requestId.matches(Regex("[0-9a-f]{32}")))
         require(selection == null || selection.matches(Regex("[0-9a-f]{32}")))
-        require((selection == null) == (part == null))
+        require(if(eventProbe) selection != null && part == null && !catalogue else (selection == null) == (part == null))
         socket.connect(LocalSocketAddress(socketPath, LocalSocketAddress.Namespace.FILESYSTEM))
         if (cancelled.get()) throw IOException("Cancelled archive request")
         socket.soTimeout = 70_000
         require(!catalogue || selection == null)
-        val body = ("op=" + if (catalogue) "catalogue" else if (selection == null) "index" else "download") + "&camera=" + camera +
+        val body = ("op=" + if (eventProbe) "event-probe" else if (catalogue) "catalogue" else if (selection == null) "index" else "download") + "&camera=" + camera +
             (selection?.let { "&selection=" + it } ?: "") + "&request=" + requestId
         val request = "POST $base/api/homecam/archive-lab HTTP/1.0\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: ${body.length}\r\n\r\n$body"
         socket.outputStream.write(request.toByteArray(Charsets.US_ASCII))
@@ -112,7 +112,7 @@ internal class EngineControl(private val socketPath: String, private val base: S
             }
         }
         if (!ended || length !in 5..(16 * 1024 * 1024 + 2 * 1024 * 1024 + 4)) throw IOException("Invalid archive frame")
-        return decodeArchiveFrame(input,length,part,cancelled,catalogue)
+        return decodeArchiveFrame(input,length,part,cancelled,catalogue,eventProbe)
     }
 
     // Native-only, no generic request allowlist entry. A bounded report read
@@ -145,7 +145,7 @@ internal class EngineControl(private val socketPath: String, private val base: S
         }
     }
 
-    internal fun decodeArchiveFrame(input: java.io.InputStream, length: Int, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean, catalogue: Boolean = false): org.json.JSONObject {
+    internal fun decodeArchiveFrame(input: java.io.InputStream, length: Int, part: java.io.File?, cancelled: java.util.concurrent.atomic.AtomicBoolean, catalogue: Boolean = false, eventProbe: Boolean = false): org.json.JSONObject {
         val metaLimit = if(catalogue) 2 * 1024 * 1024 else 32768
         if (length !in 5..(16 * 1024 * 1024 + metaLimit + 4)) throw IOException("Invalid archive frame")
         val data = java.io.DataInputStream(input)
@@ -172,7 +172,8 @@ internal class EngineControl(private val socketPath: String, private val base: S
                 if(!token.matches(tokenPattern) || !tokens.add(token) || e.getLong("start") !in 1577836800L..4294967295L || e.getLong("duration") !in 1L..4294967295L || e.getLong("flags") !in 0L..4294967295L) throw IOException("Invalid catalogue entry")
             }
         }
-        if (report.getString("Outcome") == "ok" && ((catalogue && entries == null) || (!catalogue && part == null && selection.isEmpty()) || (part != null && bytes == 0))) throw IOException("Missing archive result")
+        if(eventProbe && (report.getString("Operation")!="event-probe" || bytes!=0 || selection.isNotEmpty() || entries!=null)) throw IOException("Invalid event probe report")
+        if (!eventProbe && report.getString("Outcome") == "ok" && ((catalogue && entries == null) || (!catalogue && part == null && selection.isEmpty()) || (part != null && bytes == 0))) throw IOException("Missing archive result")
         if (bytes > 0) {
             if (part == null || report.getString("Outcome") != "ok") throw IOException("Unexpected candidate")
             val digest = java.security.MessageDigest.getInstance("SHA-256")
