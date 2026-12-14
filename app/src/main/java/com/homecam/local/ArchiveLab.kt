@@ -628,7 +628,7 @@ internal class ArchiveLab(
         if(saved!=null){playingHour=true;startPlayback(saved,true);return}
         // Explicit foreground Play hour may continue only within the current snapshot.
         // Never refresh, retry or renew credentials automatically at a clip boundary.
-        if(!engineBlocked&&selectionCamera==id&&!selection.isNullOrEmpty()&&(remaining[id] ?: 0)>0&&(expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()){
+        if(archiveCanContinueSD(engineBlocked,selectionCamera==id&&!selection.isNullOrEmpty(),remaining[id] ?: 0,expiresAt[id] ?: 0,SystemClock.elapsedRealtime())){
             playingHour=true;run(true,playKey=thumbKey(id,next));return
         }
         status.text="Hour paused at SD-only clip. Current camera batch exhausted or expired."
@@ -1420,6 +1420,9 @@ internal fun archiveThumbnailKey(camera:String,start:Long,duration:Long,flags:Lo
 internal fun archiveClipsTouch(start:Long,duration:Long,next:Long):Boolean =
     start>=0&&duration>0&&start<=Long.MAX_VALUE-duration&&next>start&&next<=start+duration
 
+internal fun archiveCanContinueSD(blocked:Boolean,exactToken:Boolean,remaining:Int,expiresAt:Long,now:Long):Boolean =
+    !blocked&&exactToken&&remaining>0&&expiresAt>now
+
 /** Private derived preview cache; no video bytes or reusable capabilities. */
 internal fun archivePreviewFile(dir:File,key:String):File?{
     if(!key.matches(Regex("[0-9a-f]{32}:[0-9]{1,10}:[0-9]{1,10}:[0-9]{1,10}")))return null
@@ -1432,7 +1435,7 @@ internal fun readArchivePreview(dir:File,key:String):android.graphics.Bitmap?{
     return try{
         val bounds=android.graphics.BitmapFactory.Options().apply{inJustDecodeBounds=true}
         android.graphics.BitmapFactory.decodeFile(file.absolutePath,bounds)
-        if(bounds.outWidth!=320||bounds.outHeight!=180){file.delete();null} else android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.also{} ?: run{file.delete();null}
+        if(bounds.outWidth!=320||bounds.outHeight!=180){file.delete();null} else android.graphics.BitmapFactory.decodeFile(file.absolutePath) ?: run{file.delete();null}
     }catch(_:Exception){null}
 }
 internal fun writeArchivePreview(dir:File,key:String,bitmap:android.graphics.Bitmap){
