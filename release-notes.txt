@@ -1,3 +1,3 @@
-• Remove the experimental aggregate video cache quota. Manual downloads now use actual free phone storage (64 MiB reserve plus one bounded 16 MiB transfer). Existing originals retained; no automatic deletion.
-• Time Capsule native Telegram setup: validate a dedicated bot, securely save its token using a separate Android Keystore encrypted vault, and explicitly pair existing private forum topics to registered camera identities.
-• Setup only: no video uploads or automatic backup yet. Existing camera protocol, transfer validation, live priority, preview cache and signing unchanged.
+• Time Capsule: foreground one-by-one WLAN backup pilot for a selected camera (up to five new originals). Send original MP4 using Telegram sendVideo, verify remote bytes and persist receipt, then automatically delete the verified phone copy. No 12-hour or other retention window. First native playback test per camera must be confirmed before automatic deletion.
+• Back up existing saved originals; retain failed, mismatched or uncertain uploads and avoid automatic duplicate sends. Bind Telegram transfers to Wi-Fi. No background scheduler or document fallback yet.
+• Restore expiring encrypted pairing challenge after switching to Telegram. Existing camera/live protocol and signing unchanged.
