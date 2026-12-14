@@ -25,6 +25,7 @@ import java.util.concurrent.Executors
 internal class TelegramCloudLab(
     private val context:Context,
     private val cameras:List<Pair<String,String>>,
+    private val fetchOriginal:((String,Long,Set<String>,Boolean,(Boolean,String)->Unit)->Unit)?=null,
     private val finished:()->Unit
 ){
     private val vault=CredentialVault(File(context.noBackupFilesDir,"telegram-credentials.v1"),"homecam.telegram.credentials.v1")
@@ -51,7 +52,9 @@ internal class TelegramCloudLab(
     private lateinit var command:TextView
     private lateinit var backup:Button
     private lateinit var playbackConfirmed:Button
-    private var awaitingPlayback=false
+    private lateinit var wlanBackup:Button
+    private var pilotCamera:String?=null
+    private var pilotCount=0
     private data class Challenge(val camera:String,val text:String,val expiry:Long,var offset:Long=0)
     private data class Candidate(val camera:String,val chat:Long,val thread:Long,val title:String)
 
@@ -86,8 +89,10 @@ internal class TelegramCloudLab(
         status=text("")
         text("Rolling storage: verified originals are removed from the phone after native playback is approved for that camera. Failed or uncertain uploads are retained.")
         backup=button("Back up saved originals"){startBackup(false)}
-        playbackConfirmed=button("Confirm Telegram video plays"){startBackup(true)}
-        text("Foreground backup of existing phone copies only. Keep this screen open while transferring.")
+        playbackConfirmed=button("Confirm selected camera’s test video plays"){startBackup(true)}
+        wlanBackup=button("Start WLAN backup"){startPilot()}
+        wlanBackup.visibility=if(fetchOriginal!=null)View.VISIBLE else View.GONE
+        text("No time-based retention. WLAN pilot: selected camera, up to five new originals, one download then upload/verify/delete. Keep this screen open. No background scheduling yet.")
         val scroll=ScrollView(context).apply{addView(panel)}
         val d=AlertDialog.Builder(context).setTitle("Time Capsule · Telegram").setView(scroll).setNegativeButton("Close",null).create()
         dialog=d;d.setOnDismissListener{close()}
@@ -108,7 +113,8 @@ internal class TelegramCloudLab(
         selector.isEnabled=!busy
         pair.isEnabled=!busy&&c!=null&&cameras.isNotEmpty()&&cameras.getOrNull(selector.selectedItemPosition)?.let{!topics.has(it.first)}==true
         backup.isEnabled=!busy&&c!=null&&topics.length()>0
-        playbackConfirmed.isEnabled=!busy&&c!=null&&topics.length()>0
+        playbackConfirmed.isEnabled=!busy&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
+        wlanBackup.isEnabled=!busy&&fetchOriginal!=null&&c!=null&&cameras.getOrNull(selector.selectedItemPosition)?.let{topics.has(it.first)}==true
         val valid=challenge?.let{SystemClock.elapsedRealtime()<it.expiry}==true
         copy.isEnabled=!busy&&valid
         check.isEnabled=!busy&&valid
@@ -122,7 +128,7 @@ internal class TelegramCloudLab(
                 val result=work()
                 main.post{if(!closed){busy=false;done(result);refresh()}}
             }catch(_:Exception){
-                main.post{if(!closed){busy=false;status.text="Setup request failed or was rejected. Check bot, network and group permissions. No automatic retry.";refresh()}}
+                main.post{if(!closed){busy=false;pilotCamera=null;status.text="Request failed or was rejected. Unverified phone originals retained. No automatic retry.";refresh()}}
             }
         }
     }
@@ -248,33 +254,68 @@ internal class TelegramCloudLab(
             return reply.get("result")
         }finally{synchronized(lock){if(active===conn)active=null};conn.disconnect()}
     }
+    private fun startPilot(){
+        val c=config?:return;val camera=cameras.getOrNull(selector.selectedItemPosition)?:return
+        if(busy||fetchOriginal==null||!c.getJSONObject("topics").has(camera.first))return
+        if(!capsuleOnWifi(context)){status.text="Connect to home Wi-Fi first.";return}
+        AlertDialog.Builder(context).setTitle("Start WLAN backup · "+camera.second)
+            .setMessage("Back up saved originals for this camera, then retrieve the oldest missing completed recordings one by one (up to five new originals per pilot). Verify Telegram bytes and automatically delete each approved original before downloading the next. No retention window. Stop on failure or lost Wi-Fi.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Start"){_,_->
+                if(!closed&&!busy&&capsuleOnWifi(context)){
+                    pilotCamera=camera.first;pilotCount=0
+                    backupTask(c,c.getJSONObject("topics"),cameras.toMap(),false)
+                }
+            }.show()
+    }
+    private fun fetchPilot(excluded:Set<String>){
+        val camera=pilotCamera?:return
+        val fetch=fetchOriginal?:return
+        if(closed||!capsuleOnWifi(context)||pilotCount>=5){pilotCamera=null;status.text="WLAN pilot stopped or batch finished.";refresh();return}
+        busy=true;status.text="Reading next original from camera…";refresh()
+        fetch(camera,0L,excluded,pilotCount==0){ok,message->
+            if(!closed){
+                busy=false
+                if(ok){
+                    pilotCount++
+                    val c=config
+                    if(c!=null&&capsuleOnWifi(context))backupTask(c,c.getJSONObject("topics"),cameras.toMap(),false)
+                    else{pilotCamera=null;status.text="WLAN lost; saved original retained.";refresh()}
+                }else{pilotCamera=null;status.text=message;refresh()}
+            }
+        }
+    }
     private fun startBackup(approvePlayback:Boolean){
         val c=config?:return
         if(busy)return
         // A dedicated bot may upload only to the saved private forum and camera topic.
         val topics=c.getJSONObject("topics")
         val cameraNames=cameras.toMap()
+        val selected=cameras.getOrNull(selector.selectedItemPosition)
+        pilotCamera=null
         if(approvePlayback){
-            AlertDialog.Builder(context).setTitle("Confirm native Telegram playback")
+            if(selected==null||!topics.has(selected.first))return
+            AlertDialog.Builder(context).setTitle("Confirm playback · "+selected.second)
                 .setMessage("Only confirm after opening the test video in the correct Telegram topic and checking picture, audio and seeking. The verified phone copy will then be deleted automatically.")
-                .setNegativeButton("Cancel",null).setPositiveButton("I checked playback"){_,_->backupTask(c,topics,cameraNames,true)}.show()
+                .setNegativeButton("Cancel",null).setPositiveButton("I checked playback"){_,_->backupTask(c,topics,cameraNames,true,selected.first)}.show()
         }else{
             AlertDialog.Builder(context).setTitle("Back up saved originals")
                 .setMessage("Send existing verified phone recordings one at a time to their linked private topics. After native playback is approved and the remote SHA-256 matches, delete the local copy automatically. Unverified recordings are retained.")
                 .setNegativeButton("Cancel",null).setPositiveButton("Start"){_,_->backupTask(c,topics,cameraNames,false)}.show()
         }
     }
-    private fun backupTask(c:JSONObject,topics:JSONObject,names:Map<String,String>,approvePlayback:Boolean){
+    private fun backupTask(c:JSONObject,topics:JSONObject,names:Map<String,String>,approvePlayback:Boolean,approvalCamera:String?=null){
+        val pilot=pilotCamera
         task("Checking saved originals…",{
             if(!CapsuleTransferGate.active.compareAndSet(false,true))throw IOException("Another transfer closing")
             try{
                 TimeCapsuleLedger(context).use{ledger->
                     val secret=c.getString("token");val chat=c.getLong("chat");val bot=c.getLong("bot")
-                    val originals=capsuleOriginals(context).filter{topics.has(it.camera)&&names.containsKey(it.camera)}
+                    val originals=capsuleOriginals(context).filter{topics.has(it.camera)&&names.containsKey(it.camera)&&(pilot==null||it.camera==pilot)&&(!approvePlayback||it.camera==approvalCamera)}
+                    var continuePilot=true
                     var removed=0
                     var result="No eligible saved originals."
                     for(original in originals){
-                        if(closed||Thread.currentThread().isInterrupted)throw IOException("cancelled")
+                        if(closed||Thread.currentThread().isInterrupted||(pilot!=null&&!capsuleOnWifi(context)))throw IOException("cancelled")
                         val thread=topics.getLong(original.camera)
                         val destination="$bot:$chat:$thread:${original.camera}:video"
                         val previous=ledger.read(original.identity)
@@ -293,6 +334,7 @@ internal class TelegramCloudLab(
                         require(receipt.getString("sha256")==original.hash&&receipt.getLong("bytes")==length&&receipt.getLong("chat")==chat&&receipt.getLong("thread")==thread&&receipt.getLong("bot")==bot)
                         if(previous==null){
                             if(approvePlayback)continue
+                            if(pilot!=null&&!capsuleOnWifi(context))throw IOException("WLAN lost")
                             // Persist intent before POST. A lost response must not trigger duplicate media.
                             ledger.write(original.identity,receipt)
                             main.post{if(!closed)status.text="Uploading original · "+names[original.camera]}
@@ -304,11 +346,11 @@ internal class TelegramCloudLab(
                             ledger.write(original.identity,receipt)
                         }
                         when(receipt.getString("state")){
-                            "uploading"->{result="An earlier upload has an uncertain result. Phone original retained; no duplicate sent.";break}
+                            "uploading"->{continuePilot=false;result="An earlier upload has an uncertain result. Phone original retained; no duplicate sent.";break}
                             "remote"->{
                                 main.post{if(!closed)status.text="Verifying Telegram bytes…"}
                                 val remote=remoteDigest(secret,receipt.getString("file_id"),length)
-                                if(remote.first!=length||remote.second!=original.hash){result="Remote file differs. Original retained; no automatic duplicate or conversion.";break}
+                                if(remote.first!=length||remote.second!=original.hash){continuePilot=false;result="Remote file differs. Original retained; no automatic duplicate or conversion.";break}
                                 receipt.put("state","verified").put("verified_at",System.currentTimeMillis())
                                 ledger.write(original.identity,receipt)
                             }
@@ -320,6 +362,7 @@ internal class TelegramCloudLab(
                             ledger.approve(destination)
                         }
                         if(!ledger.approved(destination)){
+                            continuePilot=false
                             result="Verified test in "+names[original.camera]+". Open the video in Telegram, then return and confirm native playback. Phone copy retained until confirmation."
                             break
                         }
@@ -340,10 +383,13 @@ internal class TelegramCloudLab(
                         // Stay below the documented group message-rate limit.
                         Thread.sleep(4000)
                     }
-                    result
+                    Triple(result,continuePilot,ledger.identities())
                 }
             }finally{CapsuleTransferGate.active.set(false)}
-        }){status.text=it;awaitingPlayback=it.startsWith("Verified test")}
+        }){(result,canContinue,excluded)->
+            status.text=result
+            if(pilot!=null&&canContinue&&!approvePlayback)fetchPilot(excluded) else pilotCamera=null
+        }
     }
     private fun <T> connected(url:URL,work:(HttpsURLConnection)->T):T{
         require(url.protocol=="https"&&url.host=="api.telegram.org"&&url.port==-1&&url.userInfo==null)
