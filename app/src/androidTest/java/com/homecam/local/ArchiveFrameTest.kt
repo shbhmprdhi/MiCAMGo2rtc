@@ -50,6 +50,17 @@ class ArchiveFrameTest {
         assertNull(archiveOverlap(1000,1000,2000,1000))
         assertNull(archiveOverlap(Long.MAX_VALUE-10,20,0,2000))
     }
+    @Test fun selectedRecordingTimeIsHalfOpenAndOverflowSafe(){
+        assertEquals(0L,archivePlaybackOffsetMs(100,60,100000))
+        assertEquals(23500L,archivePlaybackOffsetMs(100,60,123500))
+        assertEquals(59999L,archivePlaybackOffsetMs(100,60,159999))
+        assertNull(archivePlaybackOffsetMs(100,60,99999))
+        assertNull(archivePlaybackOffsetMs(100,60,160000))
+        assertNull(archivePlaybackOffsetMs(100,0,100000))
+        assertNull(archivePlaybackOffsetMs(-1,60,0))
+        assertNull(archivePlaybackOffsetMs(Long.MAX_VALUE,60,Long.MAX_VALUE))
+        assertNull(archivePlaybackOffsetMs(Long.MAX_VALUE/1000,1,Long.MAX_VALUE))
+    }
     @Test fun catalogueCacheContainsMetadataOnly(){
         val cache=archiveCatalogueCache(listOf(Triple(1799999000L,60L,3L)),123456L)
         assertEquals(1,cache.getInt("schema"))
