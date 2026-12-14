@@ -55,6 +55,7 @@ internal class TelegramCloudLab(
     private lateinit var wlanBackup:Button
     private var pilotCamera:String?=null
     private var pilotCount=0
+    @Volatile private var transferNetwork:android.net.Network?=null
     private data class Challenge(val camera:String,val text:String,val expiry:Long,var offset:Long=0)
     private data class Candidate(val camera:String,val chat:Long,val thread:Long,val title:String)
 
@@ -235,7 +236,7 @@ internal class TelegramCloudLab(
     private fun call(secret:String,method:String,args:JSONObject):Any{
         require(telegramTokenValid(secret))
         require(method in setOf("getMe","getWebhookInfo","getUpdates","getChat","getChatMember","getFile"))
-        val conn=URL("https://api.telegram.org/bot"+secret+"/"+method).openConnection(Proxy.NO_PROXY) as HttpsURLConnection
+        val conn=openTelegramConnection(URL("https://api.telegram.org/bot"+secret+"/"+method))
         synchronized(lock){if(closed){conn.disconnect();throw IOException("closed")};active=conn}
         try{
             conn.instanceFollowRedirects=false;conn.connectTimeout=10000;conn.readTimeout=15000
@@ -287,6 +288,7 @@ internal class TelegramCloudLab(
     private fun startBackup(approvePlayback:Boolean){
         val c=config?:return
         if(busy)return
+        if(!capsuleOnWifi(context)){status.text="Connect to Wi-Fi before backup.";return}
         // A dedicated bot may upload only to the saved private forum and camera topic.
         val topics=c.getJSONObject("topics")
         val cameraNames=cameras.toMap()
@@ -305,9 +307,11 @@ internal class TelegramCloudLab(
     }
     private fun backupTask(c:JSONObject,topics:JSONObject,names:Map<String,String>,approvePlayback:Boolean,approvalCamera:String?=null){
         val pilot=pilotCamera
+        val wifi=capsuleWifiNetwork(context)?:run{pilotCamera=null;status.text="Wi-Fi disconnected.";return}
         task("Checking saved originals…",{
             if(!CapsuleTransferGate.active.compareAndSet(false,true))throw IOException("Another transfer closing")
             try{
+                transferNetwork=wifi
                 TimeCapsuleLedger(context).use{ledger->
                     val secret=c.getString("token");val chat=c.getLong("chat");val bot=c.getLong("bot")
                     val originals=capsuleOriginals(context).filter{topics.has(it.camera)&&names.containsKey(it.camera)&&(pilot==null||it.camera==pilot)&&(!approvePlayback||it.camera==approvalCamera)}
@@ -315,7 +319,7 @@ internal class TelegramCloudLab(
                     var removed=0
                     var result="No eligible saved originals."
                     for(original in originals){
-                        if(closed||Thread.currentThread().isInterrupted||(pilot!=null&&!capsuleOnWifi(context)))throw IOException("cancelled")
+                        if(closed||Thread.currentThread().isInterrupted||capsuleWifiNetwork(context)!=wifi)throw IOException("cancelled")
                         val thread=topics.getLong(original.camera)
                         val destination="$bot:$chat:$thread:${original.camera}:video"
                         val previous=ledger.read(original.identity)
@@ -354,9 +358,13 @@ internal class TelegramCloudLab(
                                 receipt.put("state","verified").put("verified_at",System.currentTimeMillis())
                                 ledger.write(original.identity,receipt)
                             }
-                            "verified","purged"->{}
+                            "verified","purged"->{
+                                val remote=remoteDigest(secret,receipt.getString("file_id"),length)
+                                require(remote.first==length&&remote.second==original.hash)
+                            }
                             else->throw IOException("Unknown receipt state")
                         }
+                        if(capsuleWifiNetwork(context)!=wifi)throw IOException("Wi-Fi changed")
                         if(approvePlayback){
                             // Only approve the verified test found in the selected camera's topic.
                             ledger.approve(destination)
@@ -385,15 +393,20 @@ internal class TelegramCloudLab(
                     }
                     Triple(result,continuePilot,ledger.identities())
                 }
-            }finally{CapsuleTransferGate.active.set(false)}
+            }finally{transferNetwork=null;CapsuleTransferGate.active.set(false)}
         }){(result,canContinue,excluded)->
             status.text=result
             if(pilot!=null&&canContinue&&!approvePlayback)fetchPilot(excluded) else pilotCamera=null
         }
     }
-    private fun <T> connected(url:URL,work:(HttpsURLConnection)->T):T{
+    private fun openTelegramConnection(url:URL):HttpsURLConnection{
         require(url.protocol=="https"&&url.host=="api.telegram.org"&&url.port==-1&&url.userInfo==null)
-        val conn=url.openConnection(Proxy.NO_PROXY) as HttpsURLConnection
+        val network=transferNetwork
+        if(network!=null&&capsuleWifiNetwork(context)!=network)throw IOException("Wi-Fi changed")
+        return (if(network!=null)network.openConnection(url,Proxy.NO_PROXY) else url.openConnection(Proxy.NO_PROXY)) as HttpsURLConnection
+    }
+    private fun <T> connected(url:URL,work:(HttpsURLConnection)->T):T{
+        val conn=openTelegramConnection(url)
         synchronized(lock){if(closed){conn.disconnect();throw IOException("closed")};active=conn}
         try{
             conn.instanceFollowRedirects=false;conn.connectTimeout=15000;conn.readTimeout=60000
@@ -420,7 +433,7 @@ internal class TelegramCloudLab(
                 out.write(prefix)
                 original.file.inputStream().use{input->
                     val buffer=ByteArray(64*1024)
-                    while(true){if(closed||Thread.currentThread().isInterrupted)throw IOException("cancelled");val n=input.read(buffer);if(n<0)break;out.write(buffer,0,n)}
+                    while(true){if(closed||Thread.currentThread().isInterrupted||capsuleWifiNetwork(context)!=transferNetwork)throw IOException("cancelled");val n=input.read(buffer);if(n<0)break;out.write(buffer,0,n)}
                 }
                 out.write(suffix)
             }
