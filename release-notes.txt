@@ -1,3 +1,4 @@
 • Light iOS-inspired interface across Home, Recordings and Me: white cards, blue accents, matching icon navigation and light system bars.
 • Compact grouped Me settings; developer tests collapsed; update check remains visible.
 • Tap an hour to open its focused recording controls and preview, with All hours to return. Existing local playback and safeguards unchanged.
+• Place existing synchronized local playback in the visible Local section and use Android's standard playback controls for saved clips.

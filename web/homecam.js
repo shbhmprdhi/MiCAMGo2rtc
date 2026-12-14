@@ -20,7 +20,7 @@ function nativeCall(kind,fields={},timeout=6000){
     });
 }
 const event=t=>nativeCall('event',{event:t}).catch(()=>{});
-const setupStatus=t=>{$('setupStatus').textContent=t;$('homeStatus').textContent=t;updateHomeStatus();};
+const setupStatus=t=>{$('setupStatus').textContent=t;$('homeStatus').textContent=t;if(t&&page==='settings')$('accountGroup').open=true;updateHomeStatus();};
 function updateHomeStatus(){const allLive=sessions.size>0&&[...sessions.values()].every(s=>s.first!=null);$('homeStatus').hidden=allLive||!$('homeStatus').textContent;}
 function cloudError(r){
     const seconds=Math.max(1,Number(r.headers.get('Retry-After')||0));

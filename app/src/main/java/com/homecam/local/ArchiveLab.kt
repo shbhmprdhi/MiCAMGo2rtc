@@ -218,9 +218,10 @@ internal class ArchiveLab(
             layout.addView(sdSection)
         }
         val localStart=layout.childCount
+        if(timelineMode){sdSection.removeView(syncHost);layout.addView(syncHost,LinearLayout.LayoutParams(-1,-2))}
         label(if(timelineMode)"Saved on this phone" else "Local original candidates (not a verified archive)")
         files = Spinner(ui); layout.addView(files)
-        if(timelineMode){localPreview=ImageView(ui).apply{adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER;visibility=View.GONE;contentDescription="Preview of saved recording"};layout.addView(localPreview,LinearLayout.LayoutParams(-1,dp(132)))}
+        if(timelineMode){localPreview=ImageView(ui).apply{adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER;visibility=View.GONE;contentDescription="Preview of saved recording"};layout.addView(localPreview,LinearLayout.LayoutParams(-1,dp(180)))}
         play = button(if(timelineMode)"Play original" else "Play local candidate") { startPlayback() }
         if(timelineMode){syncButton=button("Sync two cameras") { startSync() };compactRow(play,syncButton)}
         seek = button("Seek to middle") {
@@ -234,6 +235,8 @@ internal class ArchiveLab(
             visibility = View.GONE
             layout.addView(this, LinearLayout.LayoutParams(-1,(220 * resources.displayMetrics.density).toInt()))
         }
+        if(timelineMode){video.setMediaController(MediaController(ui).apply{setAnchorView(video)})}
+        if(timelineMode){layout.removeView(video);layout.addView(video,layout.indexOfChild(localPreview)+1,LinearLayout.LayoutParams(-1,dp(220)))}
         video.setOnPreparedListener { player ->
             if (!playing || closed) return@setOnPreparedListener
             player.setOnSeekCompleteListener {
@@ -262,7 +265,7 @@ internal class ArchiveLab(
             if (!closed) { record(JSONObject().put("event","playback-complete")); stopPlayback() }
         }
         val stopPlaybackButton=button("Stop playback") { stopPlayback() }
-        if(timelineMode)compactRow(seek,stopPlaybackButton)
+        if(timelineMode){compactRow(seek,stopPlaybackButton);seek.visibility=View.GONE}
         export = button(if(timelineMode)"Export original" else "Export original to Mi Cam Archives") { exportOriginal() }
         remove = button(if(timelineMode)"Delete phone copy" else "Delete selected LOCAL candidate") {
             val f = selectedFile ?: return@button
@@ -395,7 +398,7 @@ internal class ArchiveLab(
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: ""
         if(galleryCamera!=id){galleryCamera=id;selectedDay=null;selectedHour=null;selectedStart=null;hourDetailOpen=false}
         dateKeys=catalogues[id].orEmpty().map{it.day}.distinct().sortedDescending()
-        if(selectedDay==null||dateKeys.none{it==selectedDay}){selectedDay=dateKeys.firstOrNull();selectedHour=null;selectedStart=null}
+        if(selectedDay==null||dateKeys.none{it==selectedDay}){selectedDay=dateKeys.firstOrNull();selectedHour=null;selectedStart=null;hourDetailOpen=false}
         dates.visibility=View.GONE
         refreshClips()
     }
@@ -456,6 +459,7 @@ internal class ArchiveLab(
             repeat(3-group.size){row.addView(View(hourGrid.context),LinearLayout.LayoutParams(0,dp(116),1f))}
             hourGrid.addView(row)
         }
+        if(chosen==null)hourDetailOpen=false
         hourGrid.visibility=if(hourDetailOpen)View.GONE else View.VISIBLE
         hourDetail.visibility=if(hourDetailOpen&&chosen!=null)View.VISIBLE else View.GONE
         val detailBitmap=chosen?.let{cameraThumbs.get(thumbKey(id,it)) ?: localThumbs.get(thumbKey(id,it))}
@@ -781,10 +785,10 @@ internal class ArchiveLab(
                     }
                     status.text = when {
                         outcome == "live-closure-unconfirmed" -> "Live connection closure uncertain. Force stop app or use engine Stop notification; reopen and refresh SD. Do not retry until restarted."
-                        thumbnailProbe -> "RDT 5: $outcome. Copy diagnostic report; historical identity not yet verified."
+                        thumbnailProbe -> if(outcome=="jpeg-observed")"Preview received. Check the recording time." else "Thumbnail unavailable · $outcome"
                         eventProbe -> "RDT 11: $outcome. Copy diagnostic report. No event labels enabled yet."
                         outcome == "ok" && file -> if(timelineMode)"Original saved. ${remaining[camera.id] ?: 0} distinct attempts left in this catalogue." else "Original candidate saved. Play and seek before export."
-                        outcome == "ok" && timelineMode -> "Catalogue: ${entries?.size ?: 0} selectable recordings. Up to $CATALOGUE_ATTEMPTS distinct manual attempts, valid 15 minutes; stop if unstable."
+                        outcome == "ok" && timelineMode -> "${entries?.size ?: 0} recordings available."
                         outcome == "ok" -> "Index read: ${report?.optInt("IndexCount")} entries, ${report?.optInt("CompletedCount")} completed. Selection expires in 5 minutes."
                         outcome == "busy" -> "Live or archive work still active. No camera request started; try explicitly after it stops."
                         else -> "Archive Lab: $outcome. Copy the report for details."
@@ -1053,7 +1057,7 @@ private class ArchiveLocalSync(
     }
     fun show(){
         val layout=LinearLayout(host.context).apply{orientation=LinearLayout.VERTICAL;setPadding(8,8,8,8);setBackgroundColor(0xffffffff.toInt())}
-        val font=try{Typeface.createFromAsset(context.assets,"player/sn-pro.ttf")}catch(_:Exception){Typeface.DEFAULT}
+        val font=archiveFont(context,500)
         fun label(s:String)=TextView(host.context).apply{text=s;typeface=font;setTextColor(0xff1c1c1e.toInt());layout.addView(this)}
         for(i in sources.indices){
             label("Camera "+sources[i].slot+" · saved original")
@@ -1256,6 +1260,7 @@ internal fun archiveOpeningFrame(file:File,expectedHash:String):android.graphics
 private fun archiveNavIcon(context:Context,target:String,color:Int):android.graphics.drawable.Drawable{
     val size=(23*context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
     val bitmap=android.graphics.Bitmap.createBitmap(size,size,android.graphics.Bitmap.Config.ARGB_8888)
+    bitmap.density=context.resources.displayMetrics.densityDpi
     val canvas=android.graphics.Canvas(bitmap)
     canvas.scale(size/24f,size/24f)
     val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{this.color=color;style=android.graphics.Paint.Style.STROKE;strokeWidth=1.8f;strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND}

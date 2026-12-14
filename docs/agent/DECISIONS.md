@@ -30,3 +30,5 @@ Owner explicitly prefers one prompt, one scoped implementation, one signed updat
 
 ## 14 December 2026 IST — consumer light UI
 Maintainer selected supplied iOS-style light reference as the visual standard. Use off-white canvas, inset white cards, blue accents, grouped settings and consistent icon navigation across WebView/native. Only expose actual implemented capabilities: no invented subscriptions, remote storage, detection or security features. Keep fullscreen video dark. Alpha66 first layout pass separates hour grid from selected-hour controls, collapses developer settings, and retains explicit camera operations. Dedicated video-first playback and synchronized timeline polish remain later steps. No changes to auth, protocol, storage or signing boundaries.
+
+The existing synchronized local player is hosted in the visible Local section, rather than the hidden SD section. Existing single local playback uses the platform MediaController for touch seek/pause. No new playback backend or automatic camera work.
