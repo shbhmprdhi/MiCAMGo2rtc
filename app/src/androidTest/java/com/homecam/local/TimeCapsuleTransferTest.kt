@@ -11,6 +11,13 @@ import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class TimeCapsuleTransferTest {
+    @Test fun internetAdmissionSupportsHotspotHostCellularAndRouterWifi(){
+        assertTrue(capsuleInternetAllowed(true,true,false,true))
+        assertTrue(capsuleInternetAllowed(true,true,true,false))
+        assertFalse(capsuleInternetAllowed(true,false,false,true))
+        assertFalse(capsuleInternetAllowed(false,true,true,false))
+        assertFalse(capsuleInternetAllowed(true,true,false,false))
+    }
     @Test fun deletionNeedsVerifiedExactReceiptAndPlaybackApproval(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val file=File.createTempFile("capsule-test-",".mp4",context.cacheDir)
