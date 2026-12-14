@@ -143,6 +143,7 @@ internal class ArchiveLab(
     private var seekStart = -1L
     private var dialog: AlertDialog? = null
     private var thumbnailDialog: AlertDialog? = null
+    private var telegramLab: TelegramCloudLab? = null
     private var pageView: LinearLayout? = null
     private var destination = "home"
     private var rangeHours = 24
@@ -338,6 +339,14 @@ internal class ArchiveLab(
             while(layout.childCount>localStart){val child=layout.getChildAt(localStart);layout.removeView(child);localSection.addView(child)}
             layout.addView(localSection)
             showGalleryTab(false)
+        }
+        button("Time Capsule · Telegram setup") {
+            browseGallery{
+                if(telegramLab==null&&!closed){
+                    val lab=TelegramCloudLab(context,cameras.map{it.id to it.name}){telegramLab=null}
+                    telegramLab=lab;lab.show()
+                }
+            }
         }
         val reportButton=button(if(timelineMode)"Copy diagnostic report" else "Copy sanitized Archive Lab report") {
             val report = JSONObject().put("schema",1).put("appVersion",BuildConfig.VERSION_NAME).put("events",history())
@@ -755,7 +764,7 @@ internal class ArchiveLab(
         }else if(!busy)action()
     }
     private fun autoGalleryPreviews(){
-        if(closed||busy||playing||engineBlocked||!timelineMode||sdSection.visibility!=View.VISIBLE)return
+        if(closed||busy||playing||engineBlocked||telegramLab!=null||!timelineMode||sdSection.visibility!=View.VISIBLE)return
         val camera=cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
         val view="${camera.id}:${selectedDay ?: ""}:${if(hourDetailOpen)selectedHour else -1}"
         if(autoPreviewView==view||camera.id in previewFailed)return
@@ -946,8 +955,10 @@ internal class ArchiveLab(
         if(thumbnailProbe&&(!timelineMode||file||eventProbe||thumbnailProbed[camera.id].orEmpty().size>=THUMBNAIL_ATTEMPTS||(token!=null&&token in thumbnailProbed[camera.id].orEmpty())||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime())){previewQueue.clear();return}
         if(eventProbe&&(!timelineMode||file||camera.id in eventProbed||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()))return
         if(timelineMode&&file&&((expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||(remaining[camera.id] ?: 0)<=0)){status.text="Catalogue selection expired or exhausted. Refresh explicitly.";updateButtons();return}
-        if (file && (dir.usableSpace < 64L*1024*1024 || (dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: Long.MAX_VALUE) > 112L*1024*1024)) {
-            status.text = "Local storage budget reached. Export or explicitly delete a phone copy first."; return
+        // No aggregate Lab quota for manually requested originals. Reserve actual disk
+        // headroom plus the bounded maximum transfer; never silently delete footage.
+        if (file && !archiveHasDownloadSpace(dir.usableSpace)) {
+            status.text = "Phone storage is low. Free space or delete a phone copy first."; return
         }
         if (!cameraOperation.compareAndSet(false,true)) { previewQueue.clear();status.text = "Previous camera operation still closing."; return }
         val entry=if(timelineMode&&(file||thumbnailProbe))catalogues[camera.id].orEmpty().firstOrNull{it.token==token} else null
@@ -1235,6 +1246,7 @@ internal class ArchiveLab(
         cancel()
         if (::video.isInitialized) stopPlayback()
         closed = true
+        telegramLab?.close();telegramLab=null
         thumbnailDialog?.dismiss()
         dialog?.dismiss()
         cameraThumbs.evictAll();localThumbs.evictAll();hourPreviewTiles.clear();clipPreviewTiles.clear()
@@ -1634,3 +1646,6 @@ private fun archiveNavIcon(context:Context,target:String,color:Int):android.grap
     }
     return android.graphics.drawable.BitmapDrawable(context.resources,bitmap).apply{setBounds(0,0,size,size)}
 }
+
+/** Actual free disk only: 64 MiB reserve plus one maximum-size RDT original. */
+internal fun archiveHasDownloadSpace(available:Long):Boolean = available >= 80L*1024*1024
