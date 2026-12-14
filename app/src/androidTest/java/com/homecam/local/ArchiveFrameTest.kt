@@ -115,6 +115,19 @@ class ArchiveFrameTest {
         rejected{control.decodeArchiveFrame(ByteArrayInputStream(bad),bad.size,null,AtomicBoolean(false),thumbnailProbe=true,thumbnailPreview={throw AssertionError("bad checksum delivered")})}
         rejected{control.decodeArchiveFrame(ByteArrayInputStream(good),good.size,null,AtomicBoolean(true),thumbnailProbe=true,thumbnailPreview={throw AssertionError("cancelled delivered")})}
     }
+    @Test fun thumbnailIdentityAndLocalFallbackRejectsUnverified(){
+        val id="a".repeat(32)
+        val key=archiveThumbnailKey(id,1700000000L,60L,256L)
+        assertTrue(key.isNotEmpty())
+        assertNotEquals(key,archiveThumbnailKey("b".repeat(32),1700000000L,60L,256L))
+        assertNotEquals(key,archiveThumbnailKey(id,1700000060L,60L,256L))
+        assertNotEquals(key,archiveThumbnailKey(id,1700000000L,61L,256L))
+        assertNotEquals(key,archiveThumbnailKey(id,1700000000L,60L,0L))
+        assertEquals("",archiveThumbnailKey("bad",1700000000L,60L,256L))
+        val context=InstrumentationRegistry.getInstrumentation().targetContext
+        val f=File.createTempFile("thumb-test",".mp4",context.cacheDir)
+        try{f.writeBytes(byteArrayOf(1,2,3,4));assertNull(archiveOpeningFrame(f,"0".repeat(64)));assertNull(archiveOpeningFrame(f,""))}finally{f.delete()}
+    }
     @Test fun boundedOriginalBytesAndHash(){
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val file=File.createTempFile("archive-test",".part",context.cacheDir)

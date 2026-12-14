@@ -84,6 +84,14 @@ internal class ArchiveLab(
     private val thumbnailProbed=mutableSetOf<String>()
     private lateinit var thumbnailProbeButton: Button
     private lateinit var eventProbeButton: Button
+    // Session-only bounded thumbnails; never fetch camera images implicitly.
+    private val cameraThumbs=android.util.LruCache<String,android.graphics.Bitmap>(12)
+    private val localThumbs=android.util.LruCache<String,android.graphics.Bitmap>(12)
+    private val failedThumbs=linkedSetOf<String>()
+    private var fallbackBusy=false
+    private lateinit var detailsButton: Button
+    private lateinit var details: LinearLayout
+    private var detailsOpen=false
     private lateinit var hourGrid: LinearLayout
     private lateinit var minuteButton: Button
     private lateinit var previousClip: Button
@@ -147,7 +155,7 @@ internal class ArchiveLab(
             for(v in views)row.addView(v,LinearLayout.LayoutParams(0,dp(44),1f).apply{marginEnd=dp(4)})
             layout.addView(row,at)
         }
-        label(if(timelineMode) "Original recordings · local time" else "Read-only camera compatibility. No automatic archiving. One index, then one completed clip. Keep camera WAN disabled during physical testing.")
+        label(if(timelineMode) "Recordings · local time" else "Read-only camera compatibility. No automatic archiving. One index, then one completed clip. Keep camera WAN disabled during physical testing.")
         cameraPicker = Spinner(ui); layout.addView(cameraPicker)
         if(timelineMode){
             localTab=button("Local"){showGalleryTab(true)}
@@ -174,7 +182,7 @@ internal class ArchiveLab(
             previousClip.contentDescription="Previous recording";nextClip.contentDescription="Next recording"
             previousClip.layoutParams=LinearLayout.LayoutParams(dp(44),dp(44))
             nextClip.layoutParams=LinearLayout.LayoutParams(dp(44),dp(44))
-            label("Selected hour coverage")
+            label("Selected hour coverage").visibility=View.GONE
             track=ArchiveTimelineStrip(context){at ->
                 val chosen=visibleEntries.firstOrNull{at>=it.start*1000&&at<(it.start+it.duration)*1000}
                 if(chosen!=null){selectedStart=chosen.start;refreshClips()} else status.text="No completed recording at that time."
@@ -191,7 +199,7 @@ internal class ArchiveLab(
         stop = button(if(timelineMode)"Cancel" else "Cancel camera operation") { cancel() }
         if(timelineMode){
             compactRow(download,stop)
-            thumbnailProbeButton=button("Preview thumbnail · selected time (RDT 5)") { requestThumbnailTest() }
+            thumbnailProbeButton=button("Load thumbnail") { requestThumbnailTest() }
             eventProbeButton=button("Test events · selected hour (RDT 11)") { requestEventTest() }
         }
         if(timelineMode){
@@ -259,10 +267,20 @@ internal class ArchiveLab(
             layout.addView(localSection)
             showGalleryTab(false)
         }
-        button(if(timelineMode)"Copy diagnostic report" else "Copy sanitized Archive Lab report") {
+        val reportButton=button(if(timelineMode)"Copy diagnostic report" else "Copy sanitized Archive Lab report") {
             val report = JSONObject().put("schema",1).put("appVersion",BuildConfig.VERSION_NAME).put("events",history())
             context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Archive Lab report",report.toString(2)))
             Toast.makeText(context,"Archive Lab report copied",Toast.LENGTH_SHORT).show()
+        }
+        if(timelineMode){
+            detailsButton=button("Diagnostics & tests"){detailsOpen=!detailsOpen;updateDetails()}
+            details=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL}
+            (eventProbeButton.parent as? LinearLayout)?.removeView(eventProbeButton)
+            layout.removeView(reportButton)
+            details.addView(eventProbeButton,LinearLayout.LayoutParams(-1,dp(46)))
+            details.addView(reportButton,LinearLayout.LayoutParams(-1,dp(46)))
+            layout.addView(details)
+            updateDetails()
         }
         val scroll = ScrollView(ui).apply { isFillViewport=true;addView(layout) }
         if(timelineMode && pageHost!=null){
@@ -351,6 +369,7 @@ internal class ArchiveLab(
         sdSection.visibility=if(local)View.GONE else View.VISIBLE
         localSection.visibility=if(local)View.VISIBLE else View.GONE
         localTab.isSelected=local;sdTab.isSelected=!local
+        updateDetails()
     }
     private fun refreshDates(){
         if(!timelineMode||!::dates.isInitialized)return
@@ -392,20 +411,38 @@ internal class ArchiveLab(
         }else for(group in hours.entries.chunked(3)){
             val row=LinearLayout(hourGrid.context).apply{orientation=LinearLayout.HORIZONTAL}
             for((hour,starts) in group){
-                val tile=archiveButton(hourGrid.context,String.format(java.util.Locale.ROOT,"%02d:00\n%d clips",hour,starts.size)){
-                    if(!busy&&!playing){selectedHour=hour;selectedStart=null;refreshClips()}
-                }.apply{isSelected=hour==selectedHour;contentDescription=String.format(java.util.Locale.ROOT,"%02d:00, %d recordings; thumbnail unavailable",hour,starts.size)}
-                row.addView(tile,LinearLayout.LayoutParams(0,dp(66),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
+                val candidates=dayEntries.filter{archiveHour(it.start,zone)==hour}.sortedByDescending{it.start}
+                val representative=candidates.firstOrNull{cameraThumbs.get(thumbKey(id,it))!=null}
+                    ?:candidates.firstOrNull{localThumbs.get(thumbKey(id,it))!=null}
+                    ?:candidates.firstOrNull()
+                val key=representative?.let{thumbKey(id,it)}
+                val bitmap=key?.let{cameraThumbs.get(it) ?: localThumbs.get(it)}
+                val label=String.format(java.util.Locale.ROOT,"%02d:00 · %d clips",hour,starts.size)
+                val tile=LinearLayout(hourGrid.context).apply{
+                    orientation=LinearLayout.VERTICAL;isClickable=true;isFocusable=true
+                    background=android.graphics.drawable.GradientDrawable().apply{cornerRadius=dp(8).toFloat();setColor(0xff243344.toInt());setStroke(dp(if(hour==selectedHour)2 else 1).coerceAtLeast(1),if(hour==selectedHour)0xffff8c60.toInt() else 0xff304050.toInt())}
+                    setPadding(dp(3),dp(3),dp(3),dp(3))
+                    contentDescription=label+if(bitmap!=null)", preview at "+timeFormat.format(java.util.Date(representative!!.start*1000)) else ", no preview"
+                    setOnClickListener{if(!busy&&!playing){selectedHour=hour;selectedStart=representative?.start;refreshClips()}}
+                }
+                tile.addView(ImageView(hourGrid.context).apply{
+                    setBackgroundColor(0xff101923.toInt());scaleType=if(bitmap!=null)ImageView.ScaleType.CENTER_CROP else ImageView.ScaleType.CENTER_INSIDE
+                    if(bitmap!=null)setImageBitmap(bitmap) else setImageResource(android.R.drawable.ic_media_play)
+                    importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                },LinearLayout.LayoutParams(-1,dp(64)))
+                tile.addView(TextView(hourGrid.context).apply{text=label;textSize=12f;setTextColor(0xfff1f5f9.toInt());gravity=android.view.Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(24)))
+                tile.addView(TextView(hourGrid.context).apply{text=if(bitmap!=null)timeFormat.format(java.util.Date(representative!!.start*1000)) else "No preview";textSize=10f;setTextColor(0xffb8c5d3.toInt());gravity=android.view.Gravity.CENTER},LinearLayout.LayoutParams(-1,dp(18)))
+                row.addView(tile,LinearLayout.LayoutParams(0,dp(116),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
             }
-            repeat(3-group.size){row.addView(View(hourGrid.context),LinearLayout.LayoutParams(0,dp(66),1f))}
+            repeat(3-group.size){row.addView(View(hourGrid.context),LinearLayout.LayoutParams(0,dp(116),1f))}
             hourGrid.addView(row)
         }
         minuteButton.text=chosen?.let{"Time  "+timeFormat.format(java.util.Date(it.start*1000))+"  ·  "+it.duration+"s"} ?: "Choose time"
         cacheStatus.text=when{
             engineBlocked->"Engine recovery required. Stop the engine, reopen app, then Refresh SD."
             cachedAt[id]==null->"No cached recordings"
-            (expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()&&(remaining[id] ?: 0)>0->"${remaining[id]} download attempts left · thumbnails unavailable"
-            else->"Offline catalogue · Refresh SD before download or event test"
+            (expiresAt[id] ?: 0)>SystemClock.elapsedRealtime()&&(remaining[id] ?: 0)>0->"SD recordings available"
+            else->"Saved catalogue · refresh to access SD files"
         }
         val date=day?.let{java.time.LocalDate.parse(it)}
         if(date!=null&&selectedHour!=null){
@@ -416,6 +453,9 @@ internal class ArchiveLab(
             renderCoverage(chosen?.start?.times(1000) ?: -1L)
         }else{dayStartMs=0;dayEndMs=0;dayRows=emptyList();renderCoverage(-1)}
         updateButtons()
+        if(chosen!=null && ::sdSection.isInitialized && sdSection.visibility==View.VISIBLE && !busy && !playing && cameraThumbs.get(thumbKey(id,chosen))==null && localThumbs.get(thumbKey(id,chosen))==null){
+            localFiles().firstOrNull{localRecordKey(it)==thumbKey(id,chosen)}?.let{requestLocalThumbnail(it)}
+        }
     }
     private fun stepClip(direction:Int){
         if(busy||playing)return
@@ -443,14 +483,46 @@ internal class ArchiveLab(
         if(selectedHour==null)return null
         return catalogues[id].orEmpty().firstOrNull{it.day==selectedDay&&archiveHour(it.start,java.time.ZoneId.systemDefault())==selectedHour&&it.token.isNotEmpty()}?.token
     }
+    private fun updateDetails(){
+        if(!::details.isInitialized)return
+        details.visibility=if(detailsOpen)View.VISIBLE else View.GONE
+        detailsButton.text=if(detailsOpen)"Hide diagnostics & tests" else "Diagnostics & tests"
+        if(::eventProbeButton.isInitialized)eventProbeButton.visibility=if(::sdSection.isInitialized&&sdSection.visibility==View.VISIBLE)View.VISIBLE else View.GONE
+    }
+    private fun thumbKey(camera:String,entry:Entry)=archiveThumbnailKey(camera,entry.start,entry.duration,entry.flags)
+    private fun localRecordKey(file:File):String?{
+        val meta=metadata(file)
+        if(!meta.optString("sha256").matches(Regex("[0-9a-f]{64}")))return null
+        return archiveThumbnailKey(meta.optString("camera"),meta.optLong("start",-1),meta.optLong("duration",-1),meta.optLong("flags",-1)).takeIf{it.isNotEmpty()}
+    }
+    private fun requestLocalThumbnail(file:File){
+        if(closed||busy||playing||fallbackBusy)return
+        val key=localRecordKey(file) ?: return
+        if(cameraThumbs.get(key)!=null||localThumbs.get(key)!=null||key in failedThumbs)return
+        val hash=metadata(file).optString("sha256")
+        fallbackBusy=true
+        worker.execute{
+            val bitmap=archiveOpeningFrame(file,hash)
+            context.runOnUiThread{
+                fallbackBusy=false
+                if(closed){bitmap?.recycle();return@runOnUiThread}
+                if(bitmap!=null)localThumbs.put(key,bitmap)
+                else{if(failedThumbs.size>=48)failedThumbs.remove(failedThumbs.first());failedThumbs.add(key)}
+                if(!busy&&!playing&&sdSection.visibility==View.VISIBLE)refreshClips()
+            }
+        }
+    }
     private fun requestThumbnailTest(){
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return
+        val entry=visibleEntries.firstOrNull{it.start==selectedStart} ?: return
+        val cached=cameraThumbs.get(thumbKey(id,entry))
+        if(cached!=null){val camera=cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return;val copy=cached.copy(android.graphics.Bitmap.Config.ARGB_8888,false) ?: return;showThumbnailPreview(camera,entry,copy);return}
         if(engineBlocked){status.text="Engine recovery required. Copy report.";return}
         if(id in thumbnailProbed){status.text="Thumbnail already tested. Copy report.";return}
         if((expiresAt[id] ?: 0)<=SystemClock.elapsedRealtime()||selectionCamera!=id||selection.isNullOrEmpty()){status.text="Refresh SD and choose a completed clip first.";return}
-        AlertDialog.Builder(context).setTitle("Test historical thumbnail")
-            .setMessage("One experimental read-only RDT 5 request for the selected recording time. No video download, no retry. Copy report after test.")
-            .setNegativeButton("Cancel",null).setPositiveButton("Test once"){_,_->run(false,thumbnailProbe=true)}.show()
+        AlertDialog.Builder(context).setTitle("Load recording thumbnail")
+            .setMessage("Read one image from the selected recording. No video download.")
+            .setNegativeButton("Cancel",null).setPositiveButton("Load"){_,_->run(false,thumbnailProbe=true)}.show()
     }
     private fun requestEventTest(){
         val id=cameras.getOrNull(cameraPicker.selectedItemPosition)?.id ?: return
@@ -526,7 +598,7 @@ internal class ArchiveLab(
         }
         if(timelineMode&&::localTab.isInitialized){localTab.isEnabled=!busy&&!playing;sdTab.isEnabled=!busy&&!playing}
         download.isEnabled = !busy && !playing && !engineBlocked && camera != null && camera.id == selectionCamera && selection != null && (!timelineMode || ((remaining[camera.id] ?: 0)>0&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()))
-        if(timelineMode&&::thumbnailProbeButton.isInitialized){thumbnailProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedStart!=null;thumbnailProbeButton.text=when{engineBlocked->"Thumbnail · engine recovery required";camera==null->"Test thumbnail";camera.id in thumbnailProbed->"Thumbnail tested · copy report";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||selection.isNullOrEmpty()->"Thumbnail · refresh SD first";else->"Preview thumbnail · selected time (RDT 5)"}}
+        if(timelineMode&&::thumbnailProbeButton.isInitialized){thumbnailProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedStart!=null;thumbnailProbeButton.text=when{camera!=null&&visibleEntries.firstOrNull{it.start==selectedStart}?.let{cameraThumbs.get(thumbKey(camera.id,it))!=null}==true->"View thumbnail";engineBlocked->"Thumbnail · engine recovery required";camera==null->"Test thumbnail";camera.id in thumbnailProbed->"Refresh SD for another thumbnail";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||selection.isNullOrEmpty()->"Thumbnail · refresh SD first";else->"Load thumbnail"}}
         if(timelineMode&&::eventProbeButton.isInitialized){eventProbeButton.isEnabled=!busy&&!playing&&camera!=null&&selectedHour!=null;eventProbeButton.text=when{engineBlocked->"Events · engine recovery required";camera==null->"Test events";camera.id in eventProbed->"Events tested · copy report";(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||eventToken(camera.id)==null->"Events · refresh SD first";else->"Test events · selected hour (RDT 11)"}}
         if(timelineMode&&::calendarButton.isInitialized)calendarButton.isEnabled=!busy&&!playing&&dateKeys.isNotEmpty()
         if(timelineMode&&::zoomBar.isInitialized)for(i in 0 until zoomBar.childCount)zoomBar.getChildAt(i).isEnabled=!busy&&!playing
@@ -701,7 +773,17 @@ internal class ArchiveLab(
         val view=ImageView(context).apply{setImageBitmap(bitmap);adjustViewBounds=true;scaleType=ImageView.ScaleType.FIT_CENTER;contentDescription="Camera thumbnail returned for selected time"}
         val label="${camera.name} · ${dateFormat.format(java.util.Date(entry.start*1000))} ${timeFormat.format(java.util.Date(entry.start*1000))}"
         val panel=LinearLayout(context).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(12),dp(8),dp(12),dp(8));addView(TextView(context).apply{text=label+"\nCheck this matches the selected recording."});addView(view,LinearLayout.LayoutParams(-1,-2))}
-        val d=AlertDialog.Builder(context).setTitle("RDT 5 thumbnail preview").setView(panel).setPositiveButton("Close",null).create()
+        val d=AlertDialog.Builder(context).setTitle("Recording thumbnail").setView(panel).setNegativeButton("Close",null)
+            .setPositiveButton("Matches · use in gallery"){_,_->
+                val copy=bitmap.copy(android.graphics.Bitmap.Config.ARGB_8888,false)
+                val key=thumbKey(camera.id,entry)
+                if(copy!=null&&key.isNotEmpty()&&!closed){
+                    cameraThumbs.put(key,copy)
+                    record(JSONObject().put("event","thumbnail-match").put("outcome","user-confirmed"))
+                    status.text="Thumbnail added for this session."
+                    refreshClips()
+                }else copy?.recycle()
+            }.create()
         thumbnailDialog=d
         d.setOnDismissListener{view.setImageDrawable(null);bitmap.recycle();if(thumbnailDialog===d)thumbnailDialog=null}
         try{d.show()}catch(_:Exception){view.setImageDrawable(null);if(!bitmap.isRecycled)bitmap.recycle();thumbnailDialog=null}
@@ -807,6 +889,7 @@ internal class ArchiveLab(
         closed = true
         thumbnailDialog?.dismiss()
         dialog?.dismiss()
+        cameraThumbs.evictAll();localThumbs.evictAll()
         val hadPage=pageView!=null
         pageView?.let{pageHost?.removeView(it)};pageView=null
         worker.shutdown()
@@ -1102,3 +1185,35 @@ internal fun archiveCoverageWindow(dayStart:Long,dayEnd:Long,marker:Long,hours:I
 
 internal fun archiveHour(start:Long,zone:java.time.ZoneId):Int=java.time.Instant.ofEpochSecond(start).atZone(zone).hour
 internal fun archiveHourGroups(starts:List<Long>,zone:java.time.ZoneId):Map<Int,List<Long>> = starts.groupBy{archiveHour(it,zone)}.toSortedMap(compareByDescending{it})
+
+/** No network or new dependency. Never match across cameras, times, durations or flags. */
+internal fun archiveThumbnailKey(camera:String,start:Long,duration:Long,flags:Long):String{
+    if(!camera.matches(Regex("[0-9a-f]{32}"))||start !in 1577836800L..4294967295L||duration !in 1L..4294967295L||flags !in 0L..4294967295L)return ""
+    return "$camera:$start:$duration:$flags"
+}
+/** Derived UI frame only, from a bounded locally verified original. */
+internal fun archiveOpeningFrame(file:File,expectedHash:String):android.graphics.Bitmap?{
+    if(!expectedHash.matches(Regex("[0-9a-f]{64}"))||!file.isFile||file.length() !in 1L..(16L*1024*1024))return null
+    return try{
+        val digest=java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use{input->
+            val buf=ByteArray(65536);var total=0L
+            while(true){val n=input.read(buf);if(n<0)break;total+=n;if(total>16L*1024*1024)throw IOException("thumbnail source too large");digest.update(buf,0,n)}
+        }
+        val actual=digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
+        if(actual!=expectedHash)return null
+        val reader=MediaMetadataRetriever()
+        try{
+            reader.setDataSource(file.absolutePath)
+            val raw=if(Build.VERSION.SDK_INT>=27)reader.getScaledFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,640,360)
+                else reader.getFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            raw?.let{
+                if(it.width<=640&&it.height<=360)it
+                else{
+                    val scale=minOf(640f/it.width,360f/it.height)
+                    android.graphics.Bitmap.createScaledBitmap(it,(it.width*scale).toInt().coerceAtLeast(1),(it.height*scale).toInt().coerceAtLeast(1),true).also{out->if(out!==it)it.recycle()}
+                }
+            }
+        }finally{reader.release()}
+    }catch(_:Exception){null}
+}

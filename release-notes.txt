@@ -1,2 +1,3 @@
-• RDT5 physically returned two validated historical-thumbnail candidates on camera 1. Add manual in-memory preview for the selected recording, verified length and hash over dedicated private IPC.
-• No automatic thumbnail downloads or persistent JPEG cache yet. Existing camera gate and one-request-per-catalogue limit unchanged.
+• Visual three-column recording hour cards with manually confirmed camera thumbnails for the current session.
+• Opening-frame fallback from verified local MP4 using Android's built-in decoder; no new dependency or camera download.
+• Collapse protocol diagnostics and event testing, keeping manual SD retrieval and existing safeguards unchanged.
