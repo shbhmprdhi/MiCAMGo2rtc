@@ -951,24 +951,27 @@ internal class ArchiveLab(
         history.put(event)
         prefs.edit().putString("history",history.toString()).apply()
     }
-    private fun fetchCapsuleOriginal(cameraId:String,cutoff:Long,excluded:Set<String>,fresh:Boolean,done:(Boolean,String)->Unit){
+    private fun fetchCapsuleOriginal(cameraId:String,cutoff:Long,excluded:Set<String>,fresh:Boolean,done:(Boolean,String,String?)->Unit){
         if(closed||telegramLab==null||busy||playing||engineBlocked||!timelineMode||!capsuleHasInternet(context)){
-            done(false,"Internet or camera operation unavailable.");return
+            done(false,"Internet or camera operation unavailable.",null);return
         }
-        val camera=cameras.firstOrNull{it.id==cameraId}?:run{done(false,"Camera unavailable.");return}
+        val camera=cameras.firstOrNull{it.id==cameraId}?:run{done(false,"Camera unavailable.",null);return}
         if(fresh){
+            telegramLab?.cameraStage("Reading camera SD catalogue",null)
             run(false,capsuleCamera=camera,capsuleDone={ok->
-                if(ok)fetchCapsuleOriginal(cameraId,cutoff,excluded,false,done) else done(false,"Catalogue request stopped; no automatic retry.")
+                if(ok)fetchCapsuleOriginal(cameraId,cutoff,excluded,false,done) else done(false,"Catalogue request stopped; no automatic retry.",null)
             })
-            if(!busy)done(false,"Catalogue request not admitted.")
+            if(!busy)done(false,"Catalogue request not admitted.",null)
             return
         }
-        if((expiresAt[cameraId]?:0)<=SystemClock.elapsedRealtime()||(remaining[cameraId]?:0)<=0){done(false,"Current five-original catalogue batch finished.");return}
+        if((expiresAt[cameraId]?:0)<=SystemClock.elapsedRealtime()||(remaining[cameraId]?:0)<=0){done(false,"Current five-original catalogue batch finished.",null);return}
         val existing=localFiles().mapNotNull(::localRecordKey).toSet()
         val entry=catalogues[cameraId].orEmpty().filter{it.start>=cutoff&&it.token.isNotEmpty()&&thumbKey(cameraId,it) !in excluded&&thumbKey(cameraId,it) !in existing}.minByOrNull{it.start}
-        if(entry==null){done(false,"No additional eligible recordings in this catalogue.");return}
-        run(true,capsuleCamera=camera,capsuleEntry=entry,capsuleDone={ok->done(ok,if(ok)"Original saved." else "Camera download stopped; no automatic retry.")})
-        if(!busy)done(false,"Original download not admitted.")
+        if(entry==null){done(false,"No additional eligible recordings in this catalogue.",null);return}
+        val key=thumbKey(cameraId,entry)
+        telegramLab?.cameraStage("Downloading fresh camera SD recording",entry.start)
+        run(true,capsuleCamera=camera,capsuleEntry=entry,capsuleDone={ok->done(ok,if(ok)"Original saved from camera." else "Camera download stopped; no automatic retry.",if(ok)key else null)})
+        if(!busy)done(false,"Original download not admitted.",null)
     }
     private fun run(file: Boolean,eventProbe: Boolean = false,thumbnailProbe: Boolean = false,previewEntry:Entry?=null,playKey:String?=null,loadPreviews:Boolean=false,capsuleCamera:Camera?=null,capsuleEntry:Entry?=null,capsuleDone:((Boolean)->Unit)?=null) {
         if (closed || busy || playing || engineBlocked || CapsuleTransferGate.active.get()) return
@@ -1100,6 +1103,7 @@ internal class ArchiveLab(
                     if (saved != null) refreshFiles()
                     updateButtons()
                     if(capsuleDone!=null){
+                        telegramLab?.cameraResult(file,outcome,report,saved?.length() ?: 0L,SystemClock.elapsedRealtime()-requestStarted)
                         capsuleDone(!flag.get()&&outcome=="ok"&&report?.optString("LocalTeardown")=="local-closed"&&(!file||saved!=null))
                     }else if(thumbnailProbe){
                         val success=outcome=="jpeg-observed"&&!flag.get()&&entry!=null&&preview!=null&&report?.optString("LocalTeardown")=="local-closed"
