@@ -86,6 +86,34 @@ class TimeCapsuleTransferTest {
             assertEquals("sha256",it.read(key)?.optString("verification"))
         }
     }
+    @Test fun captionUsesRecordingDayAndSafeRichText(){
+        val zone=java.time.ZoneId.of("Asia/Kolkata")
+        val start=java.time.LocalDateTime.of(2026,12,13,16,28,7).atZone(zone).toEpochSecond()
+        val clip=CapsuleOriginal(File("unused"),"a".repeat(32),start,60,3,"b".repeat(64))
+        val caption=capsuleCaption(clip,"Ground & <Floor>",zone)
+        assertTrue(caption.html.contains("<b>Ground &amp; &lt;Floor&gt;</b>"))
+        assertTrue(caption.html.contains("Sun, 13 Dec 2026"))
+        assertTrue(caption.html.contains("16:28:07 – 16:29:07"))
+        assertTrue(caption.html.contains("UTC+05:30"))
+        assertTrue(caption.html.contains("#D20261213 #H16 #D20261213_H16 #D20261213_T1628"))
+        assertTrue(caption.html.contains("<tg-spoiler>Source SHA-256: "+clip.hash))
+        assertFalse(caption.html.contains(clip.camera))
+        assertTrue(caption.filename.matches(Regex("MC_20261213T105807Z_60s_[0-9a-f]{16}\\.mp4")))
+        assertEquals(caption.filename,capsuleCaption(clip,"Renamed",java.time.ZoneOffset.UTC).filename)
+        assertNotEquals(caption.filename,capsuleCaption(clip.copy(flags=4),"Renamed",zone).filename)
+        val midnight=clip.copy(start=java.time.LocalDateTime.of(2026,12,13,23,59,45).atZone(zone).toEpochSecond())
+        assertTrue(capsuleCaption(midnight,"Camera",zone).html.contains("23:59:45 – 14 Dec 2026 00:00:45"))
+    }
+    @Test fun monitorRatesAndStreamProgressAreMeasured(){
+        assertEquals(2000000L,capsuleRate(1000000,500))
+        assertNull(capsuleRate(1000000,0))
+        assertNull(capsuleRate(-1,10))
+        val progress=mutableListOf<Long>()
+        val result=capsuleDigest(ByteArrayInputStream(ByteArray(100000)),100000){progress.add(it)}
+        assertEquals(100000L,result.first)
+        assertEquals(100000L,progress.last())
+        assertTrue(progress.zipWithNext().all{it.first<it.second})
+    }
     @Test fun streamingHashIsBounded(){
         val bytes="abc".toByteArray()
         assertEquals(3L to "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",capsuleDigest(ByteArrayInputStream(bytes),3))
