@@ -84,6 +84,7 @@ internal class ArchiveLab(
     private val eventProbed = mutableSetOf<String>()
     private val thumbnailProbed=mutableMapOf<String,MutableSet<String>>()
     private val previewQueue=java.util.ArrayDeque<Entry>()
+    private lateinit var galleryCancel: Button
     private lateinit var sdPlay: Button
     private lateinit var sdStopPlayback: Button
     private lateinit var sdVideoHost: LinearLayout
@@ -174,6 +175,7 @@ internal class ArchiveLab(
         }
         status=label("Loading registered cameras…")
         status.accessibilityLiveRegion=View.ACCESSIBILITY_LIVE_REGION_POLITE
+        if(timelineMode){galleryCancel=button("Cancel camera request"){cancel()};galleryCancel.visibility=View.GONE}
         val sdStart=layout.childCount
         index = button(if(timelineMode)"Refresh SD" else "1 · Retrieve index") { run(false,loadPreviews=timelineMode) }
         if(timelineMode){
@@ -577,7 +579,9 @@ internal class ArchiveLab(
         val zone=java.time.ZoneId.systemDefault()
         val attempted=thumbnailProbed[camera.id].orEmpty()
         val limit=(THUMBNAIL_ATTEMPTS-attempted.size).coerceAtLeast(0)
-        val candidates=entries.groupBy{archiveHour(it.start,zone)}.toSortedMap(compareByDescending{it}).values
+        val grouped=entries.groupBy{archiveHour(it.start,zone)}
+        val orderedHours=grouped.keys.sortedWith(compareByDescending<Int>{hourDetailOpen&&it==selectedHour}.thenByDescending{it})
+        val candidates=orderedHours.mapNotNull{grouped[it]}
             .mapNotNull{hour->if(hour.any{cameraThumbs.get(thumbKey(camera.id,it))!=null||localThumbs.get(thumbKey(camera.id,it))!=null})null
                 else hour.filter{it.token !in attempted}.maxByOrNull{it.start}}
             .take(limit)
@@ -587,6 +591,7 @@ internal class ArchiveLab(
     private fun nextGalleryPreview(camera:Camera){
         if(closed||busy||playing||engineBlocked||sdSection.visibility!=View.VISIBLE||cameras.getOrNull(cameraPicker.selectedItemPosition)?.id!=camera.id){previewQueue.clear();return}
         val entry=previewQueue.pollFirst() ?: return
+        if(entry.token.isEmpty()||!catalogues[camera.id].orEmpty().contains(entry)||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()){previewQueue.clear();return}
         run(false,thumbnailProbe=true,previewEntry=entry)
     }
     private fun requestThumbnailTest(){
@@ -685,7 +690,7 @@ internal class ArchiveLab(
         }
         if(timelineMode&&::thumbnailProbeButton.isInitialized){
             val entry=visibleEntries.firstOrNull{it.start==selectedStart}
-            val attempted=thumbnailProbed[camera?.id].orEmpty()
+            val attempted=camera?.let{thumbnailProbed[it.id]}.orEmpty()
             val cached=camera!=null&&entry!=null&&cameraThumbs.get(thumbKey(camera.id,entry))!=null
             thumbnailProbeButton.isEnabled=!busy&&!playing&&camera!=null&&entry!=null&&!cached&&!engineBlocked&&entry.token.isNotEmpty()&&entry.token !in attempted&&attempted.size<THUMBNAIL_ATTEMPTS&&(expiresAt[camera.id] ?: 0)>SystemClock.elapsedRealtime()
             thumbnailProbeButton.text=if(cached)"Preview available" else "Load preview"
@@ -697,6 +702,7 @@ internal class ArchiveLab(
         if(timelineMode&&::dateStrip.isInitialized)for(i in 0 until dateStrip.childCount)dateStrip.getChildAt(i).isClickable=!busy&&!playing
         if(timelineMode&&::syncButton.isInitialized)syncButton.isEnabled=!busy&&!playing&&selectedFile?.let(::syncSource)?.let(::peer)!=null
         stop.isEnabled = busy && socket != null
+        if(timelineMode&&::galleryCancel.isInitialized){galleryCancel.isEnabled=stop.isEnabled;galleryCancel.visibility=if(busy)View.VISIBLE else View.GONE}
         play.isEnabled = !busy && !playing && selectedFile != null
         seek.isEnabled = playing && video.duration > 0
         export.isEnabled = !busy && !playing && selectedFile != null && Build.VERSION.SDK_INT >= 29
@@ -732,13 +738,13 @@ internal class ArchiveLab(
         if (closed || busy || playing || engineBlocked) return
         val camera = cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
         val token = if(eventProbe) eventToken(camera.id) ?: return else if(thumbnailProbe&&previewEntry!=null)previewEntry.token.takeIf{it.isNotEmpty()&&catalogues[camera.id].orEmpty().contains(previewEntry)} ?: return else if (file||thumbnailProbe) selection?.takeIf { selectionCamera == camera.id && it.isNotEmpty() } ?: return else null
-        if(thumbnailProbe&&(!timelineMode||file||eventProbe||thumbnailProbed[camera.id].orEmpty().size>=THUMBNAIL_ATTEMPTS||token in thumbnailProbed[camera.id].orEmpty()||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime())){previewQueue.clear();return}
+        if(thumbnailProbe&&(!timelineMode||file||eventProbe||thumbnailProbed[camera.id].orEmpty().size>=THUMBNAIL_ATTEMPTS||(token!=null&&token in thumbnailProbed[camera.id].orEmpty())||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime())){previewQueue.clear();return}
         if(eventProbe&&(!timelineMode||file||camera.id in eventProbed||(expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()))return
         if(timelineMode&&file&&((expiresAt[camera.id] ?: 0)<=SystemClock.elapsedRealtime()||(remaining[camera.id] ?: 0)<=0)){status.text="Catalogue selection expired or exhausted. Refresh explicitly.";updateButtons();return}
         if (file && (dir.usableSpace < 64L*1024*1024 || (dir.listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: Long.MAX_VALUE) > 112L*1024*1024)) {
             status.text = "Local storage budget reached. Export or explicitly delete a phone copy first."; return
         }
-        if (!cameraOperation.compareAndSet(false,true)) { status.text = "Previous camera operation still closing."; return }
+        if (!cameraOperation.compareAndSet(false,true)) { previewQueue.clear();status.text = "Previous camera operation still closing."; return }
         val entry=if(timelineMode&&(file||thumbnailProbe))catalogues[camera.id].orEmpty().firstOrNull{it.token==token} else null
         if(timelineMode&&(file||thumbnailProbe)&&(entry==null||(file&&playKey!=null&&thumbKey(camera.id,entry)!=playKey))){cameraOperation.set(false);previewQueue.clear();status.text="Recording no longer available. Choose it again.";return}
         if(timelineMode&&file){catalogues[camera.id]=catalogues[camera.id].orEmpty().map{if(it.token==token)it.copy(token="") else it};remaining[camera.id]=maxOf(0,(remaining[camera.id] ?: 0)-1)}
