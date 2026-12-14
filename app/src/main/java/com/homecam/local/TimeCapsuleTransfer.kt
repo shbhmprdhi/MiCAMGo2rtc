@@ -61,7 +61,7 @@ internal fun capsuleDigest(input:java.io.InputStream,limit:Long):Pair<Long,Strin
     return count to digest.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
 }
 internal fun capsuleMayPurge(receipt:JSONObject,original:CapsuleOriginal,approved:Boolean):Boolean=
-    approved&&receipt.optString("state") in setOf("verified","purged")&&receipt.optString("identity")==original.identity&&
+    approved&&original.identity.isNotEmpty()&&receipt.optLong("verified_at")>0&&receipt.optString("state") in setOf("verified","purged")&&receipt.optString("identity")==original.identity&&
         receipt.optString("sha256")==original.hash&&receipt.optLong("bytes")==original.file.length()&&
         receipt.optLong("chat")<0&&receipt.optLong("thread")>1&&receipt.optLong("message")>0&&
         receipt.optLong("bot")>0&&receipt.optString("file_id").isNotEmpty()
@@ -69,8 +69,9 @@ internal fun capsuleMayPurge(receipt:JSONObject,original:CapsuleOriginal,approve
 /** Separate from camera operations: one native Telegram transfer across dialog lifetimes. */
 internal object CapsuleTransferGate{val active=AtomicBoolean(false)}
 
-internal fun capsuleOnWifi(context:Context):Boolean = try{
+internal fun capsuleWifiNetwork(context:Context):android.net.Network? = try{
     val manager=context.getSystemService(android.net.ConnectivityManager::class.java)
     val network=manager?.activeNetwork
-    network!=null&&manager.getNetworkCapabilities(network)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true
-}catch(_:Exception){false}
+    network?.takeIf{manager.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true}
+}catch(_:Exception){null}
+internal fun capsuleOnWifi(context:Context):Boolean = capsuleWifiNetwork(context)!=null
