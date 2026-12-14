@@ -136,17 +136,58 @@ internal fun capsuleCaption(original:CapsuleOriginal,name:String,zone:java.time.
     val start=java.time.Instant.ofEpochSecond(original.start).atZone(zone)
     val end=start.plusSeconds(original.duration)
     val day=fmt(start,"yyyyMMdd");val hour=fmt(start,"HH");val minute=fmt(start,"HHmm")
-    val endLabel=if(start.toLocalDate()==end.toLocalDate())fmt(end,"HH:mm:ss")else fmt(end,"dd MMM yyyy HH:mm:ss")
+    val endLabel=if(start.toLocalDate()==end.toLocalDate())fmt(end,"hh:mm:ss a")else fmt(end,"dd MMM yyyy, hh:mm:ss a")
     val offset=start.offset.id
-    val zoneLabel=if(offset=="Z")"UTC" else "UTC"+offset
+    val zoneLabel=if(zone.id in setOf("Asia/Kolkata","Asia/Calcutta")&&offset=="+05:30")"IST" else if(offset=="Z")"UTC" else "UTC"+offset
     val id=MessageDigest.getInstance("SHA-256").digest(original.identity.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it.toInt() and 255)}.take(16)
     val utc=fmt(start.withZoneSameInstant(java.time.ZoneOffset.UTC),"yyyyMMdd'T'HHmmss'Z'")
     val safeName=escape(name.take(80).replace(Regex("[\\p{Cntrl}]")," "))
     val html="<b>"+safeName+"</b> · "+fmt(start,"EEE, dd MMM yyyy")+"\n"+
-        "<b>"+fmt(start,"HH:mm:ss")+" – "+endLabel+"</b> ("+zoneLabel+") · "+original.duration+"s\n"+
+        "<b>"+fmt(start,"hh:mm:ss a")+" – "+endLabel+"</b> ("+zoneLabel+") · "+original.duration+"s\n"+
         "#D"+day+" #H"+hour+" #D"+day+"_H"+hour+" #D"+day+"_T"+minute+"\n"+
         "<tg-spoiler>Source SHA-256: "+original.hash+" · Clip: "+id+"</tg-spoiler>"
     return CapsuleCaption(html,"MC_"+utc+"_"+original.duration+"s_"+id+".mp4")
 }
 internal fun capsuleRate(bytes:Long,elapsedMs:Long):Long? =
     if(bytes<0||elapsedMs<=0)null else (bytes.toDouble()*1000/elapsedMs).toLong()
+
+/** Measured from the local MP4, not guessed from the catalogue or camera model. */
+internal data class CapsuleVideoMetadata(val duration:Int,val width:Int,val height:Int,val thumbnail:ByteArray?)
+internal fun capsuleVideoDuration(ms:Long):Int? =
+    if(ms in 1L..86_400_000L)((ms+500)/1000).coerceAtLeast(1).toInt() else null
+internal fun capsuleVideoPresentationMatches(duration:Int,width:Int,height:Int,remote:JSONObject):Boolean{
+    val rd=remote.optInt("duration",0);val rw=remote.optInt("width",0);val rh=remote.optInt("height",0)
+    return duration>0&&width>0&&height>0&&rd>0&&kotlin.math.abs(rd.toLong()-duration)<=2L&&
+        ((rw==width&&rh==height)||(rw==height&&rh==width))
+}
+internal fun capsuleReadVideoMetadata(file:File):CapsuleVideoMetadata{
+    val reader=android.media.MediaMetadataRetriever()
+    try{
+        reader.setDataSource(file.absolutePath)
+        val duration=capsuleVideoDuration(reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:-1)
+            ?:throw IOException("Local video duration unavailable")
+        val w=reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull()?:0
+        val h=reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull()?:0
+        require(w in 1..8192&&h in 1..8192)
+        val rotation=reader.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION)?.toIntOrNull()?:0
+        val (width,height)=if(rotation==90||rotation==270)h to w else w to h
+        val thumbnail=try{
+            val scale=minOf(320.0/width,320.0/height,1.0)
+            val tw=(width*scale).toInt().coerceAtLeast(1);val th=(height*scale).toInt().coerceAtLeast(1)
+            val raw=if(android.os.Build.VERSION.SDK_INT>=27)
+                reader.getScaledFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,tw,th)
+            else reader.getFrameAtTime(0,android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            raw?.let{bitmap->
+                try{
+                    val ratio=minOf(320.0/bitmap.width,320.0/bitmap.height,1.0)
+                    val small=if(ratio<1.0)android.graphics.Bitmap.createScaledBitmap(bitmap,(bitmap.width*ratio).toInt().coerceAtLeast(1),(bitmap.height*ratio).toInt().coerceAtLeast(1),true)else bitmap
+                    try{
+                        val out=java.io.ByteArrayOutputStream()
+                        if(small.compress(android.graphics.Bitmap.CompressFormat.JPEG,75,out)&&out.size() in 1..199999)out.toByteArray()else null
+                    }finally{if(small!==bitmap)small.recycle()}
+                }finally{bitmap.recycle()}
+            }
+        }catch(_:Exception){null}
+        return CapsuleVideoMetadata(duration,width,height,thumbnail)
+    }finally{reader.release()}
+}
