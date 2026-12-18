@@ -14,8 +14,13 @@ def start():
     adb("shell","am","start","-W","-n",PACKAGE+"/lab.preview.Lab")
 
 def screen():
-    adb("shell","uiautomator","dump","/data/local/tmp/preview.xml")
-    return ET.fromstring(adb("exec-out","cat","/data/local/tmp/preview.xml").strip())
+    for _ in range(4):
+        adb("shell","rm","-f","/data/local/tmp/preview.xml")
+        result=adb("shell","uiautomator","dump","/data/local/tmp/preview.xml")
+        if "dumped" in result.lower():
+            return ET.fromstring(adb("exec-out","cat","/data/local/tmp/preview.xml").strip())
+        time.sleep(0.8)
+    raise AssertionError("No foreground XML available")
 
 def await_node(text):
     end=time.monotonic()+45
@@ -25,6 +30,7 @@ def await_node(text):
             if text in node.get("text",""):
                 return node
         time.sleep(0.5)
+    print("Last fixture state",[(n.get("package"),n.get("text","")[:80]) for n in root.iter("node") if n.get("text")][:10])
     raise RuntimeError("Missing UI state "+text)
 
 def press(label):
@@ -48,29 +54,39 @@ print("PASS synthetic grid, frame milestones and restart")
 adb("shell","wm","size","1080x2240")
 adb("shell","wm","density","240")
 adb("shell","am","force-stop",PACKAGE)
-adb("push","fresh/check/tiles.mp4","/sdcard/Download/tiles.mp4")
-adb("shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/tiles.mp4")
+adb("push","fresh/check/tiles.mp4","/sdcard/Download/known-grid.mp4")
+adb("shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/known-grid.mp4")
 start()
 press("Choose a recording")
 
 def bounds(node):
     return list(map(int,re.findall(r'[0-9]+',node.get("bounds"))))
 
+def hit(n):
+    left,top,right,bottom=bounds(n)
+    adb("shell","input","tap",(left+right)//2,(top+bottom)//2)
+    time.sleep(1)
+
 def find_tile():
-    for attempt in range(8):
+    time.sleep(1.5)
+    for attempt in range(10):
         root=screen()
         nodes=list(root.iter("node"))
-        for n in nodes:
-            if "tiles" in (n.get("text","")+" "+n.get("content-desc","")).lower():
-                left,top,right,bottom=bounds(n)
-                adb("shell","input","tap",(left+right)//2,(top+bottom)//2)
-                return
-        if attempt in (2,4):
-            for n in nodes:
-                if n.get("content-desc","")=="Show roots" or n.get("text","")=="Downloads":
-                    left,top,right,bottom=bounds(n)
-                    adb("shell","input","tap",(left+right)//2,(top+bottom)//2)
-                    break
+        print("Fixture picker",[(n.get("text","") or n.get("content-desc",""))[:55] for n in nodes if n.get("text") or n.get("content-desc")][:18],flush=True)
+        if any("Tap the centers" in n.get("text","") for n in nodes):
+            return
+        if any(n.get("text","")=="Choose a recording" for n in nodes):
+            press("Choose a recording")
+            continue
+        target=next((n for n in nodes if "known-grid" in (n.get("text","")+" "+n.get("content-desc","")).lower()),None)
+        if target is not None:
+            hit(target)
+            continue
+        for label in ("OPEN","Open","Downloads","Show roots"):
+            item=next((n for n in nodes if n.get("content-desc","")==label or n.get("text","")==label),None)
+            if item is not None:
+                hit(item)
+                break
     raise AssertionError("Local fixture missing in document picker")
 find_tile()
 await_node("Tap the centers")
