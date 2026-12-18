@@ -78,7 +78,7 @@ def find_tile():
         if any(n.get("text","")=="Choose a recording" for n in nodes):
             press("Choose a recording")
             continue
-        target=next((n for n in nodes if "known-grid" in (n.get("text","")+" "+n.get("content-desc","")).lower()),None)
+        target=next((n for n in nodes if n.get("text","").lower() in ("known-grid.mp4","known-grid")),None)
         if target is not None:
             hit(target)
             continue
