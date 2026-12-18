@@ -51,6 +51,10 @@ final class Checks {
         assert Experiment.model(24,100,30,false,false).contains("all 3120 ms");
         assert Experiment.model(60,100,30,true,true).contains("all 1900 ms");
         assert Experiment.model(60,100,30,true,true).contains("270 ms after jump");
+        float[][] grid=Experiment.centers(10,20,210,320,3,3);
+        assert grid.length==9 && grid[4][0]==110 && grid[4][1]==170;
+        assert Experiment.centers(0,0,200,700,5,20).length==0;
+        assert Experiment.centers(110,200,10,100,3,3).length==0;
         int[] x={0,0}, y={0xffffff,0xffffff};
         assert Experiment.settle(new int[][]{x,x,y,y,y}) == 2;
         assert Experiment.settle(new int[][]{x,y,x,y,y,y}) == 3;

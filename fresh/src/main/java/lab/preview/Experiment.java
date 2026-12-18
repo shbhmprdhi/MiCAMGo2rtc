@@ -118,6 +118,16 @@ final class Experiment {
             " ms\nLast nine ready " + (bottom - nine) + " ms after jump";
     }
 
+    static float[][] centers(float x0,float y0,float x1,float y1,int columns,int rows) {
+        if(columns<2 || columns>5 || rows<2 || rows>20 || columns*rows>60 ||
+            x1-x0<18*(columns-1) || y1-y0<18*(rows-1)) return new float[0][];
+        float[][] points=new float[columns*rows][2];
+        for(int i=0;i<points.length;i++) {
+            points[i][0]=x0+(x1-x0)*(i%columns)/(columns-1);
+            points[i][1]=y0+(y1-y0)*(i/columns)/(rows-1);
+        }
+        return points;
+    }
     /** Visual proxy. Reject unchanged patches, transient matches and unstable endings. */
     static int settle(int[][] series) {
         int last = series.length - 1;

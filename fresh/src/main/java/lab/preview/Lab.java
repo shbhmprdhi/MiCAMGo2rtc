@@ -24,6 +24,9 @@ public final class Lab extends Activity {
     private volatile int generation;
     private boolean running;
     private String selection;
+    private static final String[] SOURCES={"Xiaomi Home","Other viewer"};
+    private static final String[] GRIDS={"Hour grid","Clip grid"};
+    private static final String[] VISITS={"First visit","Reopen","After restart"};
     private final List<PointF> markers=new ArrayList<>();
     private final StringBuilder rows=new StringBuilder();
 
@@ -104,6 +107,13 @@ public final class Lab extends Activity {
         b.setLayoutParams(params);
         return b;
     }
+    private Spinner choices(String... labels) {
+        Spinner spinner=new Spinner(this);
+        spinner.setAdapter(new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item,labels));
+        spinner.setMinimumHeight(dp(48));
+        body.addView(spinner);
+        return spinner;
+    }
     private void home() {
         page("Preview Lab");
         status.setText("RESEARCH   /   OFFLINE   /   01");
@@ -112,8 +122,9 @@ public final class Lab extends Activity {
         if(state.contains("pending")) note("Disk survival will be checked once on the next new app process.");
         body.addView(text("Compare a real screen",19,INK));
         note("Choose a local screen recording, 1–20 s. Start at the empty grid, keep it still and end with pictures loaded for at least half a second. Images stay in memory.");
-        body.addView(button("Measure Xiaomi Home",()->pick("Xiaomi Home")));
-        body.addView(button("Measure another viewer",()->pick("Other viewer")));
+        Spinner source=choices(SOURCES), grid=choices(GRIDS), visit=choices(VISITS);
+        body.addView(button("Choose a recording",()->pick(
+            source.getSelectedItem()+" · "+grid.getSelectedItem()+" · "+visit.getSelectedItem())));
         body.addView(button("Explore session and queue costs",this::model));
         String report=report();
         if(!report.isEmpty()) {
@@ -127,7 +138,11 @@ public final class Lab extends Activity {
     }
     private String report() {
         StringBuilder s=new StringBuilder();
-        for(String k:new String[]{"phone","restart","Xiaomi Home","Other viewer","model"})
+        List<String> keys=new ArrayList<>(Arrays.asList("phone","restart"));
+        for(String source:SOURCES) for(String grid:GRIDS) for(String visit:VISITS)
+            keys.add(source+" · "+grid+" · "+visit);
+        keys.add("model");
+        for(String k:keys)
             if(state.contains(k)) s.append(state.getString(k,"")).append("\n\n");
         return s.length()==0?"":"Preview Lab 0.1 · API "+Build.VERSION.SDK_INT+"\n\n"+s.toString().trim();
     }
@@ -139,7 +154,8 @@ public final class Lab extends Activity {
     private void done(String key,String result) {
         state.edit().putString(key,result).apply();
         reset(); home(); status.setText("Complete · scroll down for results");
-        body.post(()->scroll.fullScroll(View.FOCUS_DOWN));
+        TextView latest=text(result,15,INK);
+        body.addView(latest,0);
     }
     private void fail(String problem) {
         reset(); home(); status.setText(problem);
@@ -203,7 +219,13 @@ public final class Lab extends Activity {
                     if(!b.compress(Bitmap.CompressFormat.JPEG,85,out)) throw new IOException();
                 } finally { b.recycle(); }
             }
-            ui(gen,()->grid(gen,0,null));
+            if(generation!=gen) return null;
+            long micros=replay();
+            ui(gen,()->{
+                rows.append("Synthetic RDT 5 · nine replies reassembled in ").append(micros)
+                    .append(" µs total, transport excluded\n");
+                grid(gen,0,null);
+            });
             return null;
         });
     }
@@ -212,6 +234,23 @@ public final class Lab extends Activity {
         Bitmap b=BitmapFactory.decodeFile(tile(i).getPath(),opts);
         if(b==null || b.getWidth()!=320 || b.getHeight()!=180) throw new IOException();
         return b;
+    }
+    private long replay() throws IOException {
+        long nanos=0;
+        for(int i=0;i<9;i++) {
+            byte[] jpeg=java.nio.file.Files.readAllBytes(tile(i).toPath());
+            byte[] fixture=java.nio.ByteBuffer.allocate(12+jpeg.length)
+                .order(java.nio.ByteOrder.LITTLE_ENDIAN).putInt(Experiment.PICTURE)
+                .putInt(jpeg.length).putInt(0).put(jpeg).array();
+            long start=SystemClock.elapsedRealtimeNanos();
+            Experiment.Reply reply=new Experiment.Reply(Experiment.PICTURE);
+            for(int pos=0;pos<fixture.length;pos+=2048)
+                reply.accept(Arrays.copyOfRange(fixture,pos,Math.min(fixture.length,pos+2048)));
+            byte[] reassembled=reply.finish();
+            nanos+=SystemClock.elapsedRealtimeNanos()-start;
+            if(!Arrays.equals(jpeg,reassembled)) throw new IOException();
+        }
+        return nanos/1000;
     }
     private void readAgain(int gen) {
         long start=SystemClock.elapsedRealtime();
@@ -249,7 +288,7 @@ public final class Lab extends Activity {
         }
         final int[] bound={0};
         View gridView=body;
-        gridView.getViewTreeObserver().addOnDrawListener(new ViewTreeObserver.OnDrawListener(){
+        getWindow().getDecorView().getViewTreeObserver().addOnDrawListener(new ViewTreeObserver.OnDrawListener(){
             int drawn=0;
             long first=-1,ninth=-1;
             public void onDraw(){
@@ -261,7 +300,9 @@ public final class Lab extends Activity {
                 if(drawn==count) {
                     rows.append(label).append(" · ").append(first).append(" / ").append(ninth)
                         .append(" / ").append(ms).append(" ms\n");
-                    gridView.post(()->{
+                    getWindow().getDecorView().post(()->{
+                        ViewTreeObserver observer=getWindow().getDecorView().getViewTreeObserver();
+                        if(observer.isAlive()) observer.removeOnDrawListener(this);
                         if(gen!=generation) return;
                         if(phase==1) measureScroll(gen,()->grid(gen,2,batch));
                         else if(phase==3) {
@@ -345,11 +386,21 @@ public final class Lab extends Activity {
         if(b==null) throw new IOException();
         return b;
     }
+    private void mark(PointF point,Bitmap overlay,ImageView target) {
+        markers.add(point);
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setColor(Color.WHITE);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(3);
+        new Canvas(overlay).drawCircle(point.x,point.y,10,p);
+        p.setStrokeWidth(1);p.setColor(INK);
+        new Canvas(overlay).drawCircle(point.x,point.y,13,p);
+        target.invalidate();
+        status.setText(markers.size()+" selected · check centers below");
+    }
     private void calibrate(Uri uri,Bitmap end,int last) {
         markers.clear();
         page(selection);
         status.setText("Tap the centers of loaded pictures on this last frame");
-        note("Mark up to 24 stationary tiles. Avoid clocks, animations and text. The first frame should show empty placeholders.");
+        note("For a regular grid, tap the centers of the top left and bottom right pictures. Then set columns and rows below. Or tap individual pictures. Avoid clocks and text.");
         ImageView target=new ImageView(this);
         target.setAdjustViewBounds(true);
         target.setScaleType(ImageView.ScaleType.FIT_CENTER);
@@ -358,7 +409,7 @@ public final class Lab extends Activity {
         target.setImageBitmap(marked);
         target.setContentDescription("Final frame · tap thumbnail centers");
         target.setOnTouchListener((v,e)->{
-            if(e.getAction()==MotionEvent.ACTION_UP && markers.size()<24) {
+            if(e.getAction()==MotionEvent.ACTION_UP && markers.size()<60) {
                 target.performClick();
                 Matrix inv=new Matrix();
                 if(!target.getImageMatrix().invert(inv)) return true;
@@ -366,16 +417,27 @@ public final class Lab extends Activity {
                 float x=pt[0], y=pt[1];
                 if(x<10 || y<10 || x>=end.getWidth()-10 || y>=end.getHeight()-10) return true;
                 for(PointF m:markers) if(Math.hypot(x-m.x,y-m.y)<18) return true;
-                markers.add(new PointF(x,y));
-                Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-                p.setColor(Color.WHITE);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(3);
-                new Canvas(marked).drawCircle(x,y,10,p);
-                target.invalidate();
-                status.setText(markers.size()+" selected · scroll down to analyze");
+                mark(new PointF(x,y),marked,target);
             }
             return true;
         });
         body.addView(target,new LinearLayout.LayoutParams(-1,-2));
+        Spinner columns=choices("2 columns","3 columns","4 columns","5 columns");
+        columns.setSelection(1);
+        String[] counts=new String[19];
+        for(int r=0;r<counts.length;r++) counts[r]=(r+2)+" rows";
+        Spinner lines=choices(counts);
+        lines.setSelection(1);
+        body.addView(button("Mark grid from two corners",()->{
+            if(markers.size()!=2) {status.setText("Mark only the two opposite centers to fill a grid.");return;}
+            int cols=columns.getSelectedItemPosition()+2, n=lines.getSelectedItemPosition()+2;
+            PointF a=markers.get(0),b=markers.get(1);
+            float[][] points=Experiment.centers(a.x,a.y,b.x,b.y,cols,n);
+            if(points.length==0) {status.setText("Check corner order, spacing and count (60 maximum).");return;}
+            markers.clear();
+            for(float[] pt:points) mark(new PointF(pt[0],pt[1]),marked,target);
+            scroll.scrollTo(0,0);
+        }));
         body.addView(button("Analyze selected tiles",()->{
             if(markers.isEmpty()) {status.setText("Choose one or more tiles first");return;}
             analyze(uri,last,end.getWidth(),end.getHeight(),new ArrayList<>(markers));
