@@ -2,14 +2,85 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: data:; connect-src 'self' ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>MiCamGo2RTC</title><style>
-:root{color-scheme:light dark;--bg:#f4f6f8;--panel:#fff;--text:#16212b;--muted:#596a78;--accent:#087e78;--onaccent:#fff;--line:#e0e6eb;--soft:#eaf0f3;--live:#087e78;--livebg:#dcf4ed;--video:#080e14;--onvideo:#f3f9fc}
-@media(prefers-color-scheme:dark){:root{--bg:#0c141c;--panel:#15212c;--text:#edf4f8;--muted:#a1b2c0;--accent:#74e2d2;--onaccent:#102c2d;--line:#293a47;--soft:#1e2e39;--live:#8af0cc;--livebg:#153f38}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,sans-serif;-webkit-tap-highlight-color:transparent}main{max-width:1120px;margin:0 auto;padding:16px 18px 28px}header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:4px 0 26px;min-height:48px}.brandmark{width:40px;height:40px;border-radius:13px;background:#102f39;color:#82ead7;display:grid;place-items:center;flex:none}.brandmark svg{width:27px;height:27px}.brandlock{display:flex;align-items:center;gap:11px}.wordmark{font-size:16px;font-weight:750;letter-spacing:-.35px}.eyebrow{font-size:11px;letter-spacing:.09em;text-transform:uppercase;font-weight:650;color:var(--muted);margin:0 0 6px}h1{font-size:30px;line-height:1.13;letter-spacing:-1.1px;margin:0;font-weight:740}h2{font-size:18px;letter-spacing:-.3px;margin:0;font-weight:700}p{line-height:1.5;margin:8px 0;overflow-wrap:anywhere}small,.muted{color:var(--muted)}.sectionhead{margin-bottom:14px}.sectionhead p{margin:6px 0 0}.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.between{justify-content:space-between}.connection{display:inline-flex;align-items:center;gap:6px;background:var(--soft);border-radius:24px;padding:8px 11px;font-size:12px;font-weight:650;color:var(--muted)}.connection:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
-button,input,select{font:inherit;border:1px solid var(--line);border-radius:13px;min-height:48px;padding:12px;color:var(--text);background:var(--panel);min-width:0}button{cursor:pointer;font-weight:600;touch-action:manipulation}button:disabled{opacity:.5}button.primary{background:var(--accent);color:var(--onaccent);border-color:transparent;font-weight:700}button.icon{width:48px;min-width:48px;padding:11px;display:grid;place-items:center;background:var(--panel);border:1px solid var(--line);border-radius:16px}svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}button:focus-visible,.view:focus-visible{outline:2px solid var(--accent);outline-offset:2px}.grid{display:grid;gap:18px;margin-top:16px;grid-template-columns:minmax(0,1fr)}@media(min-width:680px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}main{padding:24px 28px 36px}}
-.card{background:var(--panel);color:var(--text);border-radius:22px;overflow:hidden;border:1px solid var(--line);box-shadow:0 3px 12px #071c3010;min-width:0;position:relative}.view{aspect-ratio:16/9;background:var(--video);position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer}.view homecam-video{display:block;width:100%;height:100%}.view homecam-video.handoff-candidate{position:absolute;inset:0;opacity:0;pointer-events:none}.view video{object-fit:contain}.placeholder{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#a9becb;padding:18px;pointer-events:none;background:radial-gradient(ellipse at 50% 40%,#203341,#0d1822);font-size:14px}.placeholder:before{content:"";width:15px;height:15px;flex:none;margin-right:10px;border:2px solid #688493;border-top-color:#84e7d6;border-radius:50%;animation:spin .85s linear infinite}.placeholder.offline:before{animation:none;border-color:#82939d;border-radius:4px}@keyframes spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.placeholder:before{animation:none}}
-.meta{padding:13px 15px 12px}.name{font-size:18px;font-weight:700;letter-spacing:-.35px;overflow-wrap:anywhere}.state{font-size:11px;color:var(--muted);font-weight:700;display:inline-flex;gap:6px;align-items:center;max-width:50%}.state:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}.state.live{color:var(--live);background:var(--livebg);border-radius:18px;padding:6px 9px}.stats{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}.actions{display:flex;gap:7px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.actions button{background:var(--soft);border:0;font-size:12px;min-height:44px;padding:9px 12px;border-radius:14px}.actions button.primary{background:var(--accent);color:var(--onaccent)}.actions .expand-control{background:var(--accent);color:var(--onaccent)}.card .meta>.row+.row{margin-top:8px}.detail{font-size:12px;color:var(--muted)}
-.empty,.panel{padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:22px}.empty{text-align:center;color:var(--muted);margin-top:18px}.empty button{margin-top:8px}.panel{margin-top:15px}.panel h2{margin-bottom:14px}.panel>.muted{font-size:13px}.panelheading{display:flex;align-items:center;gap:11px;margin-bottom:10px}.panelheading h2{margin:0}.panelheading svg{color:var(--accent);width:22px;height:22px}.deviceRow{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid var(--line)}.deviceRow:last-child{border-bottom:0}.deviceRow strong{font-size:15px}.deviceRow p{margin:3px 0 0;font-size:12px}.deviceStatus{font-size:11px;color:var(--muted);font-weight:650;white-space:nowrap}.deviceStatus.ready{color:var(--live)}.settings-action{display:flex;width:100%;align-items:center;text-align:left;justify-content:space-between;gap:12px;min-height:52px;border:0;background:var(--soft);padding:12px 14px;margin-top:8px}.settings-action svg{width:19px;height:19px;flex:none}.settingLabel{font-size:13px;font-weight:650;margin-top:15px}form{display:grid;gap:12px;margin:14px 0}form input,form select,select{width:100%}label{display:grid;gap:7px;font-size:14px}.check{display:flex;align-items:center;gap:13px;margin:14px 0;min-height:48px;justify-content:space-between;cursor:pointer}.check input{appearance:none;width:48px;height:28px;min-height:28px;border:0;padding:0;flex:none;border-radius:30px;background:var(--line);position:relative;order:2;cursor:pointer}.check input:after{content:"";position:absolute;top:4px;left:4px;width:20px;height:20px;border-radius:50%;background:var(--panel)}.check input:checked{background:var(--accent)}.check input:checked:after{left:24px;background:var(--onaccent)}.setup-row{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}#captcha{max-width:100%}[hidden]{display:none!important}#setupStatus,#homeStatus{font-size:13px;color:var(--muted);background:var(--soft);border-radius:12px;padding:12px}#setupStatus:empty{display:none}footer{margin:24px 0 8px;color:var(--muted);font-size:12px;text-align:center}.loginIntro{margin-bottom:18px}.loginIntro h2{font-size:24px;letter-spacing:-.6px}.subtext{font-size:13px;color:var(--muted)}.signed{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}.signed button{font-size:12px;min-height:44px}.settings-page{max-width:720px;margin:auto}
+<title>MiCam</title><style>
+@font-face{font-family:SN;src:url('sn-pro.ttf') format('truetype');font-weight:200 900;font-display:swap}
+:root{color-scheme:light;--bg:#f3f6f7;--panel:white;--text:#122c37;--muted:#4c646e;--accent:#006c5b;--soft:#e5efed;--line:#dce5e7;--live:#006553;--video:#08181e}
+*{box-sizing:border-box}
+[hidden],#setupStatus:empty{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px SN,system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+main{max-width:1120px;margin:auto;padding:6px 14px 20px}
+h2,p{margin:0;overflow-wrap:anywhere}
+h2{font-weight:660;font-size:17px}
+p{line-height:1.45}
+button,input,select{font:inherit;border:0;border-radius:13px;min-height:48px;padding:10px 13px;min-width:0;background:var(--soft);color:var(--text)}
+button{cursor:pointer;font-weight:650;touch-action:manipulation;color:var(--accent)}
+button.primary{background:var(--accent);color:white}
+button:disabled{opacity:.52}
+button:active{filter:brightness(.92)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.row,.actions,.signed,.deviceRow,.settings-action,summary{display:flex;gap:8px;align-items:center}
+.row,.actions,.signed{flex-wrap:wrap}
+.between,.deviceRow,.signed,.settings-action{justify-content:space-between}
+.grid{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:650px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.card{min-width:0;overflow:hidden;position:relative;background:var(--panel);border-radius:19px;box-shadow:0 2px 6px #0e293709}
+.view{aspect-ratio:16/9;background:var(--video);position:relative;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer}
+.view:focus-visible{outline-offset:-4px}
+.view homecam-video{display:block;width:100%;height:100%}
+.view homecam-video.handoff-candidate{position:absolute;inset:0;opacity:0;pointer-events:none}
+.view video{object-fit:contain}
+.placeholder{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:12px;text-align:center;color:#daecec;padding:18px;pointer-events:none;background:#102832;font-size:15px}
+.placeholder:before{content:"";width:16px;height:16px;flex:none;border:2px solid #506e78;border-top-color:#91ead5;border-radius:50%;animation:spin .9s linear infinite}
+.placeholder.offline:before{animation:none;border-color:#b7c7cb;border-radius:5px}
+@keyframes spin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.placeholder:before{animation:none}}
+.meta{padding:8px 12px}
+.state{font-size:12px;font-weight:650;display:inline-flex;gap:6px;align-items:center;overflow-wrap:anywhere}
+.state:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+.name{font-size:17px;font-weight:700;letter-spacing:-.3px;overflow-wrap:anywhere}
+.card:not(.expanded) .state{position:absolute;top:12px;left:12px;pointer-events:none;color:#fff;background:#0c1d28cd;border-radius:14px;padding:5px 9px;max-width:85%}
+.card:not(.expanded) .state.live:before{background:#6df0ae}
+.card:not(.expanded) .meta{display:flex;align-items:center;gap:10px;justify-content:space-between;flex-wrap:wrap}
+.card:not(.expanded) .meta>.row:first-child{flex:1 1 108px;min-width:0}
+.card:not(.expanded) .stats{display:none}
+.stats{font-size:12px;font-variant-numeric:tabular-nums}
+.actions{gap:6px;justify-content:flex-end}
+.actions button{font-size:14px;padding:9px 13px;border-radius:14px}
+.card:not(.expanded) .audio-toggle{background:transparent}
+.panel,.empty,.timeline-card,.loginIntro{background:var(--panel);border-radius:16px;margin-bottom:12px;overflow:hidden}
+.empty,.timeline-card,.loginIntro{padding:20px}
+.empty,.timeline-card{text-align:center}
+.empty p,.loginIntro p,.timeline-card p{margin:8px auto 16px;color:var(--muted)}
+.brandmark{color:var(--accent);display:grid;place-items:center}
+.brandmark svg{width:38px;height:38px}
+.settings-page{max-width:680px;margin:auto}
+.settings-caption{margin:19px 4px 8px;color:var(--muted);font-weight:650;font-size:13px}
+.settings-caption:first-child{margin-top:0}
+summary{min-height:58px;padding:14px 16px;list-style:none;cursor:pointer}
+summary::-webkit-details-marker{display:none}
+summary svg{color:var(--accent)}
+summary:after{content:"";width:8px;height:8px;border-right:2px solid var(--muted);border-bottom:2px solid var(--muted);transform:rotate(45deg);margin-left:auto}
+details[open]>summary:after{transform:rotate(225deg)}
+.groupbody{padding:0 16px 6px}
+details .groupbody{border-top:1px solid var(--line)}
+.deviceRow,.signed{padding:14px 0}
+.deviceRow strong{overflow-wrap:anywhere}
+.deviceRow p,.muted,footer{color:var(--muted);font-size:14px}
+.groupbody>.muted{margin:6px 0 12px}
+.deviceStatus{font-size:13px;color:var(--muted)}
+.deviceStatus.ready{color:var(--live)}
+.settings-action,.deviceRow,.check{border-bottom:1px solid var(--line)}
+.settings-action:last-child,.deviceRow:last-child{border-bottom:0}
+.settings-action{width:100%;border-radius:0;text-align:left;background:transparent;padding:12px 0;min-height:54px}
+label,form{display:grid;gap:9px;margin:12px 0}
+input,select{width:100%;background:var(--bg)}
+.check{display:flex;gap:12px;align-items:center;min-height:54px;justify-content:space-between;padding:6px 0;margin:0}
+.check input{width:23px;min-height:24px;height:24px;accent-color:var(--accent);flex:none;order:2}
+#captcha{max-width:100%}
+#homeStatus,#setupStatus{padding:12px;margin-bottom:12px;background:var(--soft);border-radius:14px;overflow-wrap:anywhere}
+footer{text-align:center;margin:22px 0 10px}
+#benchmarkViews video{max-width:100%}
 .audio-receiver{position:absolute!important;width:1px!important;height:1px!important;opacity:0;pointer-events:none;overflow:hidden}
 body.focus-mode{overflow:hidden;background:#000}
 body.focus-mode .card.expanded{position:fixed;inset:0;z-index:50;border-radius:0;background:#000;overflow:hidden}
@@ -22,7 +93,7 @@ body.focus-mode .card.expanded.controls-hidden .meta,body.focus-mode .card.expan
 .dpad{position:absolute;z-index:4;right:max(34px,env(safe-area-inset-right));top:50%;transform:translateY(-60%);display:grid;grid-template-columns:repeat(3,44px);grid-template-rows:repeat(3,44px) auto;gap:2px;align-items:center;justify-items:center;border-radius:50%;padding:8px;background:rgba(0,0,0,.30);backdrop-filter:blur(4px);transition:opacity .18s}
 .dpad button{border:1px solid rgba(255,255,255,.28);background:rgba(0,0,0,.42);color:white;border-radius:50%;width:44px;min-height:44px;padding:0;font-size:25px;line-height:1;touch-action:manipulation}
 .dpad button:active{background:rgba(255,255,255,.32)}.dpad button:disabled{opacity:.35}.motor-up{grid-area:1/2}.motor-left{grid-area:2/1}.motor-right{grid-area:2/3}.motor-down{grid-area:3/2}.motor-notice{grid-area:4/1/5/4;font-size:11px;color:#fff;text-align:center;text-shadow:0 1px 3px #000;min-height:14px}.expanded .audio-toggle{background:rgba(0,0,0,.48);border:1px solid rgba(255,255,255,.25);border-radius:24px;min-width:76px}
-body.focus-mode .card:not(.expanded),body.focus-mode header,body.focus-mode .sectionhead,body.focus-mode #homeStatus{visibility:hidden}
+body.focus-mode .card:not(.expanded),body.focus-mode #homeStatus{visibility:hidden}
 
 body.focus-mode .card.expanded{border:0;box-shadow:none}
 body.focus-mode .card.expanded .meta{background:linear-gradient(transparent,rgba(0,0,0,.88));color:#fff}
@@ -34,89 +105,85 @@ body.focus-mode .card.expanded .actions .expand-control{background:#d8f7f0;color
 body.focus-mode .card.expanded .meta .row{gap:8px}
 body.focus-mode .card.expanded .meta>.row+.row{margin-top:6px}
 .dpad{right:max(24px,env(safe-area-inset-right));background:rgba(10,20,28,.45);border:1px solid #ffffff24}
-
-@font-face{font-family:SN Pro;src:url('sn-pro.ttf') format('truetype');font-weight:200 900;font-display:swap}
-:root{color-scheme:dark;--bg:#101923;--panel:#192532;--text:#f1f5f9;--muted:#a6b3c3;--accent:#ff8c60;--onaccent:#17212c;--line:#304050;--soft:#243344;--live:#79d9a8;--livebg:#203b35;--video:#090f16}
-body{font-family:"SN Pro",system-ui,sans-serif}.bottomnav[hidden],section[hidden]{display:none!important}main{padding:12px 13px 92px}.card,.panel,.empty{border-radius:12px;box-shadow:none}.grid{gap:12px;margin-top:12px}.meta{padding:11px 12px}.sectionhead h1{font-size:26px}header{margin-bottom:15px}.brandmark{background:#263648;color:var(--accent)}.settings-action{border-radius:8px}.bottomnav{position:fixed;bottom:0;left:0;right:0;z-index:50;display:grid;grid-template-columns:repeat(3,1fr);padding:6px 12px max(8px,env(safe-area-inset-bottom));background:#192532;border-top:1px solid var(--line)}.bottomnav button{min-height:53px;display:grid;justify-items:center;gap:3px;padding:5px;background:transparent;border:0;color:var(--muted);font-size:12px}.bottomnav button[aria-current=page]{color:var(--accent);font-weight:750}.bottomnav svg{width:21px;height:21px}.timeline-card{padding:18px;margin-top:14px;background:var(--panel);border:1px solid var(--line);border-radius:12px}.timeline-card .primary{width:100%;margin-top:12px}.timeline-card p{color:var(--muted)}.timeline-card h2{margin:0}.state.live{color:#fff;background:#b93036}
-/* Compact stacked camera cards; fullscreen retains its established controls. */
-@media(max-width:700px){
-#cameras .card:not(.expanded){display:flex;flex-direction:column;gap:0}
-#cameras .card:not(.expanded) .meta{display:contents}
-#cameras .card:not(.expanded) .meta>.row:first-child{order:0;padding:8px 10px;background:var(--panel)}
-#cameras .card:not(.expanded) .view{order:1}
-#cameras .card:not(.expanded) .dpad{order:2}
-#cameras .card:not(.expanded) .meta>.row:last-child{order:3;padding:6px 10px;margin:0}
-#cameras .card:not(.expanded) .name{font-size:15px}
-}
-body.focus-mode .bottomnav{display:none!important}
-
-/* Light consumer-camera design. Fullscreen video retains the dark overlay. */
-:root{color-scheme:light;--bg:#f2f2f7;--panel:#fff;--text:#1c1c1e;--muted:#62626c;--accent:#007aff;--onaccent:#fff;--line:#e5e5ea;--soft:#e9e9ef;--live:#208044;--livebg:#e5f6e9;--video:#0b1016}
-body{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Roboto",sans-serif}
-main{padding:14px 14px 90px}header{margin:0 0 20px;min-height:44px}
-.brandmark{background:#e2efff;color:#007aff;width:38px;height:38px;border-radius:12px}
-.brandlock{gap:10px}.wordmark{font-size:17px;letter-spacing:-.4px}.brandlock small{font-size:12px}
-button.icon{background:transparent;border:0;color:var(--accent);border-radius:50%;width:44px;min-width:44px;min-height:44px}
-.sectionhead{margin-bottom:12px}.sectionhead h1{font-size:30px;letter-spacing:-1px;font-weight:750}
-.eyebrow{font-size:10px;letter-spacing:.065em}.connection{background:transparent;padding:3px 0;font-size:12px;color:var(--muted)}
-#home .sectionhead .subtext{display:none}
-.grid{gap:13px;margin-top:12px}.card,.empty{border-radius:16px;border:0;box-shadow:0 2px 9px #2020300c}
-#cameras .card:not(.expanded){padding:8px}
-#cameras .card:not(.expanded) .view{border-radius:10px}
-#cameras .card:not(.expanded) .meta>.row:first-child{padding:4px 4px 9px}
-#cameras .card:not(.expanded) .meta>.row:last-child{padding:7px 4px 2px}
-#cameras .card:not(.expanded) .name{font-size:15px;font-weight:700}
-#cameras .card:not(.expanded) .state.live{color:white;background:#e43e43;padding:4px 7px;font-size:10px;letter-spacing:.03em}
-#cameras .card:not(.expanded) .stats{font-size:11px}
-#cameras .card:not(.expanded) .actions{gap:5px}
-#cameras .card:not(.expanded) .actions button{min-height:40px;border-radius:18px;padding:7px 10px;font-size:12px}
-#cameras .card:not(.expanded) .actions .expand-control{background:#e6f1ff;color:#0066d9}
-#cameras .card:not(.expanded) .placeholder{background:#e5e5ea;color:#62626c}
-#cameras .card:not(.expanded) .placeholder:before{border-color:#a0a0ac;border-top-color:var(--accent)}
-.bottomnav{background:#fff;border-top:1px solid #e5e5ea;padding:4px 12px max(5px,env(safe-area-inset-bottom))}
-.bottomnav button{font-size:10px;min-height:49px;color:#74747d;gap:2px;font-weight:550}
-.bottomnav button[aria-current=page]{color:#007aff;font-weight:700}.bottomnav svg{width:23px;height:23px}
-.settings-page{max-width:680px}.settings-page .sectionhead .subtext{display:none}
-.settings-page .panel{background:#fff;border:0;border-radius:12px;padding:0;margin-top:12px;overflow:hidden;box-shadow:0 1px 4px #20203006}
-.settings-page details>summary{display:flex;align-items:center;gap:10px;list-style:none;min-height:54px;padding:13px 14px;cursor:pointer;color:var(--text)}
-.settings-page details>summary::-webkit-details-marker{display:none}
-.settings-page details>summary:after{content:"";width:8px;height:8px;border-right:2px solid #9898a1;border-top:2px solid #9898a1;transform:rotate(45deg);margin-left:auto;flex:none}
-.settings-page details[open]>summary:after{transform:rotate(135deg)}
-.settings-page details .panelheading{margin:0}.settings-page details .panelheading h2{font-size:16px;font-weight:650}
-.settings-page .panelheading svg{color:var(--accent);width:21px;height:21px}
-.settings-page .groupbody{padding:0 14px 8px;border-top:1px solid var(--line)}
-.settings-page .deviceRow{padding:12px 0}.settings-page .deviceRow strong{font-size:14px}.settings-page .deviceRow p{font-size:11px;color:var(--muted)}
-.settings-page .deviceStatus{font-size:12px;font-weight:500}
-.settings-page .settings-action{background:transparent;border:0;border-bottom:1px solid var(--line);border-radius:0;margin:0;padding:12px 0;font-weight:550;color:var(--text);min-height:46px}
-.settings-page .settings-action:last-child{border-bottom:0}.settings-page .settings-action svg{color:#8e8e93}
-.settings-page .check{margin:0;min-height:47px;border-bottom:1px solid var(--line);font-size:14px}
-.settings-page .check input{width:46px;height:27px;background:#dedee5}.settings-page .check input:checked{background:#34c759}.settings-page .check input:after{background:white;box-shadow:0 1px 3px #0002}
-.settings-page .groupbody>.muted{font-size:12px;line-height:1.45;margin:8px 0 12px}
-.settings-page .signed{padding:10px 0}.settings-page .signed button{background:transparent;color:#007aff;border:0;padding:6px}
-.settings-page select,.settings-page input:not([type=checkbox]){background:#f5f5fa;border:0;border-radius:9px;min-height:44px}
-.settings-page .settingLabel{margin-top:10px}.settings-page form{margin:10px 0}.settings-page button.primary{border-radius:10px}
-.settings-page footer{font-size:11px;margin:22px 0 8px}.settings-caption{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:21px 3px 5px}
-.settings-caption+.panel{margin-top:0}
-body.focus-mode .card.expanded{padding:0}
 </style></head><body><main>
-<header><div class="brandlock"><button id="backHome" class="icon" aria-label="Back to cameras" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 5-7 7 7 7M5 12h14"/></svg></button><div id="brandmark" class="brandmark"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 12V8a2 2 0 0 1 2-2h4m8 0h4a2 2 0 0 1 2 2v4m0 8v4a2 2 0 0 1-2 2h-4m-8 0H8a2 2 0 0 1-2-2v-4" stroke-width="2.6"/><circle cx="16" cy="16" r="6.1" stroke-width="2.5"/><circle cx="16" cy="16" r="2.4" fill="currentColor" stroke="none"/></svg></div><div><div class="wordmark">MiCamGo2RTC</div><small>Private camera viewer</small></div></div><button id="settings" class="icon" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 3h4l.6 2.3 2 .9 2.1-1.2 2.3 2.8-1.5 1.9.3 2.2 2 1.4-.9 3.5-2.4.1-1.5 1.6.2 2.4-3.3 1.4-1.5-1.9-2.2-.1-1.5 1.9-3.3-1.4.2-2.4-1.5-1.6-2.4-.1-.9-3.5 2-1.4.3-2.2L3 7.8 5.3 5l2.1 1.2 2-.9z"/><circle cx="12" cy="12" r="3"/></svg></button></header>
-<section id="home"><div class="sectionhead"><p class="eyebrow">Live view</p><div class="row between"><h1>My home</h1><span id="connection" class="connection" role="status">Connecting…</span></div><p class="subtext">Tap a camera to view in full quality.</p></div>
+<section id="home">
 <p id="homeStatus" role="status" hidden></p>
 <div id="cameras" class="grid" aria-label="Saved cameras"></div>
-<div id="empty" class="empty"><div class="brandmark" style="margin:0 auto 12px"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><circle cx="12" cy="12" r="4"/></svg></div><h2>Your cameras</h2><p id="emptyMessage">Loading saved cameras…</p><button id="add" class="primary" hidden>Continue setup</button><button id="reload" hidden>Try again</button></div></section>
-<section id="setup" class="settings-page" hidden><div class="sectionhead"><h1 id="setupTitle">Me</h1><p class="subtext">Cameras, account, playback and app preferences.</p></div>
-<div id="intro" class="loginIntro" hidden><h2>See your home instantly.</h2><p class="muted">Sign in once to find your Xiaomi cameras. Video stays on your local network.</p></div>
-<p class="settings-caption">Cameras & account</p><details class="panel" id="cameraGroup"><summary class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><circle cx="12" cy="12" r="4"/></svg><h2>Cameras</h2></summary><div class="groupbody"><div id="devices"><p class="muted">No cameras registered yet.</p></div><button id="sync" class="settings-action" type="button" hidden>Sync cameras from Xiaomi <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button></div></details>
-<details class="panel" id="accountGroup"><summary class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><h2>Xiaomi account</h2></summary><div class="groupbody">
-<div id="signedIn" class="signed" hidden><span>Signed in</span><button id="reauth" type="button">Sign in again</button></div>
+<div id="empty" class="empty" hidden>
+<div class="brandmark" style="margin:0 auto 12px"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><circle cx="12" cy="12" r="4"/></svg></div><h2>Your cameras</h2>
+<p id="emptyMessage">Loading saved cameras…</p>
+<button id="add" class="primary" hidden>Continue setup</button>
+<button id="reload" hidden>Try again</button></div>
+</section>
+<section id="setup" class="settings-page" hidden>
+<div id="intro" class="loginIntro" hidden><h2>Connect your cameras</h2>
+<p class="muted">Sign in once to find your Xiaomi cameras. Video stays on your local network.</p></div>
+<p class="settings-caption">Cameras & account</p>
+<details class="panel" id="cameraGroup">
+<summary class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><circle cx="12" cy="12" r="4"/></svg><h2>Cameras</h2></summary>
+<div class="groupbody">
+<div id="devices">
+<p class="muted">No cameras registered yet.</p></div>
+<button id="sync" class="settings-action" type="button" hidden>Sync cameras from Xiaomi <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button></div>
+</details>
+<details class="panel" id="accountGroup">
+<summary class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="10" width="16" height="11" rx="3"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg><h2>Xiaomi account</h2></summary>
+<div class="groupbody">
+<div id="signedIn" class="signed" hidden><span>Signed in</span>
+<button id="reauth" type="button">Sign in again</button></div>
 <label class="settingLabel">Mi Home region<select id="region"><option value="i2">India</option><option value="cn">China</option><option value="sg">Singapore</option><option value="de">Europe</option><option value="us">US</option><option value="ru">Russia</option></select></label>
 <label class="check"><span>Connect automatically on Wi-Fi</span><input id="auto" type="checkbox" checked></label>
 <p class="muted">Saved local keys are tried first. Standard MISS credentials are retained encrypted for up to 7 days while we measure their real validity. Renewal uses Xiaomi cloud only when needed; account protection always applies.</p>
-<form id="login" hidden><label>Xiaomi email / phone<input name="username" required autocomplete="username"></label><label>Password<input name="password" type="password" required autocomplete="off"></label><button class="primary">Sign in</button></form>
-<form id="challenge" hidden><img id="captcha" alt="CAPTCHA" hidden><span id="hint"></span><label>Verification code<input id="code" required autocomplete="off"></label><button class="primary">Verify</button></form>
-<form id="discover" hidden><label>Saved account<select name="id" id="accounts" required></select></label><button class="primary">Sync all cameras</button></form>
-<p id="setupStatus" role="status"></p></div></details>
-<p class="settings-caption">Viewing</p><details class="panel" id="playbackGroup"><summary class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><circle cx="12" cy="12" r="4"/></svg><h2>Playback</h2></summary><div class="groupbody"><div class="deviceRow"><div><strong>Home previews</strong><p>Standard definition · faster, lighter viewing</p></div><span class="deviceStatus">SD</span></div><div class="deviceRow"><div><strong>Fullscreen</strong><p>Maximum verified quality · landscape</p></div><span class="deviceStatus">Auto</span></div><div class="deviceRow"><div><strong>Audio</strong><p>Muted until you choose Unmute</p></div><span class="deviceStatus">Muted</span></div></div></details>
-<p class="settings-caption">App & support</p><div class="panel"><div class="groupbody" style="border:0;padding:0 14px"><button id="engineNotifications" class="settings-action" type="button">Engine notification <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button><button id="updates" class="settings-action" type="button">Check for updates <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button></div></div><details id="advanced" class="panel"><summary class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><h2>Developer & diagnostics</h2></summary><div class="groupbody"><label class="check"><span>Detailed diagnostics</span><input id="verbose" type="checkbox"></label><p class="muted">Optional playback and protocol detail. Reports are local and sanitized.</p><label class="check"><span>Experimental smooth quality switching (this app session)</span><input id="runtimeHandoff" type="checkbox"></label><p class="muted">Off by default. One exact SD/2K transition at a time. On up to two cameras, retains selected SD for up to 5 seconds and the other SD for up to 10 seconds from fullscreen entry. Falls back to normal switching.</p><label class="check"><span>Extended 2K comparison (20-second samples)</span><input id="sustainedBenchmark" type="checkbox"></label><button id="benchmark" class="settings-action" type="button">Run full performance benchmark</button><p id="benchmarkStatus" class="muted" role="status">Tests WebView SD, 2K and overlapping profiles, then native 2K on up to two prepared cameras. Automatically samples and closes each player; no camera movement or cloud requests.</p><div id="benchmarkViews"></div><button id="benchmarkStop" class="settings-action" type="button" hidden>Stop benchmark</button><button id="archiveLab" class="settings-action" type="button">Archive Lab (read-only)</button><p class="muted">Manual index and one completed clip. Live viewing has priority; no automatic archiving.</p><button id="diagnostics" class="settings-action" type="button">View / copy performance report</button></div></details>
-<footer>MiCamGo2RTC · v@HOMECAM_VERSION@<br>Local-first · No automatic diagnostic uploads</footer></section><section id="timeline" hidden><div class="sectionhead"><p class="eyebrow">Recordings</p><h1>Recordings</h1><p class="subtext">Review original recordings from your cameras.</p></div><div class="timeline-card"><p id="timelineStatus" role="status">Opening recordings…</p><button id="openTimeline" class="primary">Open Recordings</button></div></section></main><nav class="bottomnav" aria-label="Main navigation"><button id="navHome" aria-current="page"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v10h-6v-6H9v6H3z"/></svg>Home</button><button id="navTimeline"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 10h18m-14 4h4m2 0h4m-10 4h4"/></svg>Recordings</button><button id="navMe"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg>Me</button></nav>
+<form id="login" hidden>
+<label>Xiaomi email / phone<input name="username" required autocomplete="username"></label>
+<label>Password<input name="password" type="password" required autocomplete="off"></label>
+<button class="primary">Sign in</button>
+</form>
+<form id="challenge" hidden><img id="captcha" alt="CAPTCHA" hidden><span id="hint"></span>
+<label>Verification code<input id="code" required autocomplete="off"></label>
+<button class="primary">Verify</button>
+</form>
+<form id="discover" hidden>
+<label>Saved account<select name="id" id="accounts" required></select></label>
+<button class="primary">Sync all cameras</button>
+</form>
+<p id="setupStatus" role="status"></p></div>
+</details>
+<p class="settings-caption">Viewing</p>
+<details class="panel" id="playbackGroup">
+<summary class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="4"/><circle cx="12" cy="12" r="4"/></svg><h2>Playback</h2></summary>
+<div class="groupbody">
+<div class="deviceRow"><div><strong>Home previews</strong><p>Standard definition · faster, lighter viewing</p></div><span class="deviceStatus">SD</span></div>
+<div class="deviceRow"><div><strong>Fullscreen</strong><p>Maximum verified quality · landscape</p></div><span class="deviceStatus">Auto</span></div>
+<div class="deviceRow"><div><strong>Audio</strong><p>Muted until you choose Unmute</p></div><span class="deviceStatus">Muted</span></div></div>
+</details>
+<p class="settings-caption">App & support</p>
+<div class="panel">
+<div class="groupbody" style="border:0;padding:0 14px">
+<button id="engineNotifications" class="settings-action" type="button">Engine notification <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
+<button id="updates" class="settings-action" type="button">Check for updates <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button></div></div>
+<details id="advanced" class="panel">
+<summary class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><h2>Developer & diagnostics</h2></summary>
+<div class="groupbody">
+<label class="check"><span>Detailed diagnostics</span><input id="verbose" type="checkbox"></label>
+<p class="muted">Optional playback and protocol detail. Reports are local and sanitized.</p>
+<label class="check"><span>Experimental smooth quality switching (this app session)</span><input id="runtimeHandoff" type="checkbox"></label>
+<p class="muted">Off by default. One exact SD/2K transition at a time. On up to two cameras, retains selected SD for up to 5 seconds and the other SD for up to 10 seconds from fullscreen entry. Falls back to normal switching.</p>
+<label class="check"><span>Extended 2K comparison (20-second samples)</span><input id="sustainedBenchmark" type="checkbox"></label>
+<button id="benchmark" class="settings-action" type="button">Run full performance benchmark</button>
+<p id="benchmarkStatus" class="muted" role="status">Compares live and native playback on up to two prepared cameras. This test does not move the cameras or request new credentials.</p>
+<div id="benchmarkViews"></div>
+<button id="benchmarkStop" class="settings-action" type="button" hidden>Stop benchmark</button>
+<button id="archiveLab" class="settings-action" type="button">Archive Lab (read-only)</button>
+<p class="muted">Manual index and one completed clip. Live viewing has priority; no automatic archiving.</p>
+<button id="diagnostics" class="settings-action" type="button">View / copy performance report</button></div>
+</details>
+<footer>MiCam · v@HOMECAM_VERSION@<br>Local-first · No automatic diagnostic uploads</footer>
+</section>
+<section id="timeline" hidden>
+<div class="timeline-card">
+<p id="timelineStatus" role="status">Opening recordings…</p>
+<button id="openTimeline" class="primary">Open Recordings</button></div>
+</section>
+</main>
 <script type="module" src="homecam.js"></script></body></html>

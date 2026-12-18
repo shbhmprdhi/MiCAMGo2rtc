@@ -373,17 +373,12 @@ internal class ArchiveLab(
             val header=TextView(ui).apply{text="Recordings";textSize=28f;typeface=archiveFont(context,700);setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(8),dp(12),dp(6))}
             screen.addView(header,LinearLayout.LayoutParams(-1,dp(55)))
             screen.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
-            val nav=LinearLayout(ui).apply{orientation=LinearLayout.HORIZONTAL;setBackgroundColor(0xffffffff.toInt());setPadding(dp(6),dp(5),dp(6),dp(5))}
-            for((title,target) in listOf("Home" to "home","Recordings" to "timeline","Me" to "settings")){
-                nav.addView(TextView(ui).apply{
-                    text=title;textSize=10f;gravity=android.view.Gravity.CENTER;typeface=archiveFont(context,if(target=="timeline")700 else 500)
-                    val color=if(target=="timeline")0xff007aff.toInt() else 0xff74747d.toInt()
-                    setTextColor(color);setCompoundDrawablesWithIntrinsicBounds(null,archiveNavIcon(context,target,color),null,null)
-                    compoundDrawablePadding=dp(2);setPadding(dp(6),dp(4),dp(6),dp(3))
-                    isSelected=target=="timeline";isClickable=true;isFocusable=true
-                    setOnClickListener{if(target!="timeline"){destination=target;close()}}
-                },LinearLayout.LayoutParams(0,dp(50),1f))
-            }
+            val nav = PhoneNavigation(ui) { target ->
+                if (target != "timeline") {
+                    destination = target
+                    close()
+                }
+            }.apply { select("timeline") }
             screen.addView(nav);pageView=screen;pageHost.addView(screen,FrameLayout.LayoutParams(-1,-1));screen.requestFocus()
         }else{
             dialog = AlertDialog.Builder(context,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle(if(timelineMode)"Calendar & Timeline" else "Archive Lab").setView(scroll)
@@ -1656,23 +1651,6 @@ internal fun archiveOpeningFrame(file:File,expectedHash:String):android.graphics
             }
         }finally{reader.release()}
     }catch(_:Exception){null}
-}
-
-/** Matches the web navigation without a bundled icon library. */
-private fun archiveNavIcon(context:Context,target:String,color:Int):android.graphics.drawable.Drawable{
-    val size=(23*context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
-    val bitmap=android.graphics.Bitmap.createBitmap(size,size,android.graphics.Bitmap.Config.ARGB_8888)
-    bitmap.density=context.resources.displayMetrics.densityDpi
-    val canvas=android.graphics.Canvas(bitmap)
-    canvas.scale(size/24f,size/24f)
-    val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{this.color=color;style=android.graphics.Paint.Style.STROKE;strokeWidth=1.8f;strokeCap=android.graphics.Paint.Cap.ROUND;strokeJoin=android.graphics.Paint.Join.ROUND}
-    val path=android.graphics.Path()
-    when(target){
-        "home"->{path.moveTo(3f,10f);path.lineTo(12f,3f);path.lineTo(21f,10f);path.lineTo(21f,21f);path.lineTo(15f,21f);path.lineTo(15f,14f);path.lineTo(9f,14f);path.lineTo(9f,21f);path.lineTo(3f,21f);path.close();canvas.drawPath(path,paint)}
-        "timeline"->{canvas.drawRoundRect(3f,5f,21f,21f,3f,3f,paint);canvas.drawLine(7f,3f,7f,8f,paint);canvas.drawLine(17f,3f,17f,8f,paint);canvas.drawLine(3f,10f,21f,10f,paint);for(y in listOf(14f,18f))for(x in listOf(7f,13f))canvas.drawLine(x,y,x+3f,y,paint)}
-        else->{canvas.drawCircle(12f,7f,4f,paint);canvas.drawArc(4f,13f,20f,27f,180f,180f,false,paint)}
-    }
-    return android.graphics.drawable.BitmapDrawable(context.resources,bitmap).apply{setBounds(0,0,size,size)}
 }
 
 /** Actual free disk only: 64 MiB reserve plus one maximum-size RDT original. */

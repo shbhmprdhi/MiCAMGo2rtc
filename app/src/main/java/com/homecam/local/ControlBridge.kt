@@ -30,6 +30,7 @@ internal class ControlBridge(
     private val dashboardReady: (Int) -> Unit,
     private val firstFrame: () -> Unit,
     private val startupFrames: (Int, Int) -> Unit,
+    private val destinationChanged: (String, Int) -> Unit,
     private val stopNativeBenchmark: () -> Unit,
     private val archiveLab: (Boolean) -> Boolean,
     private val nativeVideo: (String, Int, Boolean, Long, (String) -> Unit) -> Boolean
@@ -161,6 +162,14 @@ internal class ControlBridge(
                     } catch (_: java.util.concurrent.RejectedExecutionException) {
                         send(reply,id,EngineControl.Reply(503,"Local control busy",null))
                     }
+                }
+                "phone-screen" -> {
+                    val screen = obj.opt("screen") as? String
+                    val count = obj.opt("count") as? Int
+                    val valid = (screen == "home" || screen == "timeline" || screen == "settings") &&
+                        count != null && count in 0..16 && diagnosticGeneration == Diagnostics.currentEngineGeneration()
+                    if (valid) destinationChanged(checkNotNull(screen), checkNotNull(count))
+                    send(reply, id, EngineControl.Reply(if (valid) 200 else 400, "", null))
                 }
                 "dashboard-ready" -> {
                     val count = (obj.opt("cameraCount") as? Int)?.takeIf { it in 0..16 } ?: -1

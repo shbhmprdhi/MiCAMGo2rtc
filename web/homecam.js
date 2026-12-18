@@ -139,7 +139,7 @@ class CameraSession {
         this.stats=el('div','stats');const actions=el('div','actions');
         this.retry=el('button',null,'Retry');this.retry.onclick=()=>{if(canRestoreConnection(this.card)){restoreConnection(this);return;}this.localRecovery.reset();this.resetPlan();this.recheck();};
         this.audio=el('button','audio-toggle','Unmute');this.audio.onclick=()=>{this.toggleAudio();if(this.expanded)this.showControls();};
-        this.full=el('button','expand-control','Fullscreen');this.full.onclick=()=>this.fullscreen();
+        this.full=el('button','expand-control','Expand');this.full.onclick=()=>this.fullscreen();
         this.fitButton=el('button',null,'Fill');this.fitButton.hidden=true;this.fitButton.onclick=()=>{this.fill=!this.fill;this.fitButton.textContent=this.fill?'Fit':'Fill';this.resetZoom();this.showControls();};
         this.resetButton=el('button',null,'Reset zoom');this.resetButton.hidden=true;this.resetButton.onclick=()=>{this.resetZoom();this.showControls();};
         this.nativeButton=el('button',null,'Native');this.nativeButton.hidden=true;this.nativeButton.onclick=()=>this.nativeTest();
@@ -202,7 +202,7 @@ class CameraSession {
         this.expanded=value;this.policy.reset();this.retryMode=null;
         this.plan=nextPlan;this.probeObserved=false;this.qualityProbeAt=performance.now();
         this.trace("switch "+old+" to "+profileName(this.plan.source)+" "+(value?"fullscreen":"home"));
-        this.full.textContent=value?'Close':'Fullscreen';this.full.hidden=false;
+        this.full.textContent=value?'Close':'Expand';this.full.hidden=false;
         this.node.classList.toggle('expanded',value);
         this.motorCheck++;this.motorState='inactive';this.motorNotice.textContent='Connecting…';this.updateMotorControls(false);
         this.fitButton.hidden=this.resetButton.hidden=this.nativeButton.hidden=!value;
@@ -930,7 +930,7 @@ function renderCards(cards){
     $('empty').hidden=safe.length>0;
     $('emptyMessage').textContent='No cameras found yet. Sign in to sync your Xiaomi cameras.';
     $('add').hidden=false;$('reload').hidden=true;
-    $('connection').textContent=safe.length+' '+(safe.length===1?'camera':'cameras')+' · Local';
+    if(window.homecamReady)publishScreen();
     $('devices').replaceChildren(...(safe.length?safe.map(card=>{
         const row=el('div','deviceRow'),info=el('div');info.append(el('strong',null,card.name),el('p','muted',card.model||'Xiaomi camera'));
         row.append(info,el('span','deviceStatus'+(card.ready?' ready':''),card.ready?'Prepared':card.sessionState==='unreachable'?'Unavailable':'Connecting'));return row;
@@ -942,7 +942,7 @@ async function refreshCards(){
     if(refreshing)return;refreshing=true;
     startupFrames.cancel();
     try{renderCards(await(await api('homecam/cameras')).json());window.homecamReady=true;if(sessions.size)automaticRenewal();else if(!onboardingAttempted)resumeOnboarding();return true;}
-    catch(e){$('connection').textContent='Unavailable';$('empty').hidden=false;$('emptyMessage').textContent=e.message;$('reload').hidden=false;return false;}
+    catch(e){$('empty').hidden=false;$('emptyMessage').textContent=e.message;$('reload').hidden=false;return false;}
     finally{refreshing=false;}
 }
 
@@ -1205,6 +1205,9 @@ async function runBenchmark(){
     }
 }
 function releaseWarm(){return controlFetch('homecam/warm',{release:'all'},{method:'POST'}).catch(()=>null);}
+function publishScreen(){
+    nativeCall('phone-screen',{screen:page,count:sessions.size}).catch(()=>{});
+}
 function showPage(next){
     if(next!=='home')startupFrames.cancel();
     if(!['home','settings','timeline'].includes(next))return;
@@ -1214,8 +1217,7 @@ function showPage(next){
     if(focused&&next!=='home')exitFullscreen();
     if(next!=='home')releaseWarm();
     syncPlaybackTicker();$('home').hidden=next!=='home';$('setup').hidden=next!=='settings';$('timeline').hidden=next!=='timeline';
-    for(const [id,name] of [['navHome','home'],['navTimeline','timeline'],['navMe','settings']]){if(next===name)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');}
-    $('settings').hidden=next==='settings';$('backHome').hidden=next==='home';$('brandmark').hidden=next==='settings';
+    publishScreen();
     $('intro').hidden=!firstLogin;
     for(const s of sessions.values()) {if(s.eligible())s.start();else s.suspend();}
     window.scrollTo(0,0);
@@ -1249,15 +1251,16 @@ async function resumeOnboarding(){
         finally{cloudBusy=false;}
     }
 }
-$('settings').onclick=openSetup;
-$('navHome').onclick=()=>showPage('home');
-$('navMe').onclick=openSetup;
 let timelineOpening=false;
 async function openTimelinePage(){if(timelineOpening||cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='timeline')return;timelineOpening=true;try{await releaseWarm();if(page!=='timeline'||!active||document.hidden)return;const r=await nativeCall('archive-timeline');$('timelineStatus').textContent=r.status===200?'':'Archive unavailable while other work is active.';}catch{$('timelineStatus').textContent='Archive unavailable.';}finally{timelineOpening=false;}}
-$('navTimeline').onclick=()=>{showPage('timeline');openTimelinePage();};
+window.homecamNavigate=target=>{
+    if(!window.homecamReady||!active||document.hidden||focused||nativeTesting)return;
+    if(target==='home')showPage('home');
+    else if(target==='settings')openSetup();
+    else if(target==='timeline'){showPage('timeline');openTimelinePage();}
+};
 $('openTimeline').onclick=openTimelinePage;
 window.homecamArchiveNavigate=destination=>{if(destination==='settings')openSetup();else showPage('home');};
-$('backHome').onclick=()=>showPage('home');
 $('add').onclick=openSetup;
 $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};
 $('archiveLab').onclick=async()=>{if(cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='settings')return;await releaseWarm();nativeCall('archive-lab').catch(()=>{});};
@@ -1422,7 +1425,7 @@ window.homecamStart=async()=>{
         nativeCall('dashboard-ready',{cameraCount}).catch(()=>{});
         if(active&&!document.hidden){if(sessions.size)automaticRenewal();else if(!onboardingAttempted)resumeOnboarding();}
     }catch{
-        $('connection').textContent='Unavailable';$('empty').hidden=false;
+        $('empty').hidden=false;
         $('emptyMessage').textContent='Local connection unavailable';$('reload').hidden=false;
         if(bootAttempts<3)setTimeout(()=>window.homecamStart(),250*bootAttempts);
     }finally{bootBusy=false;}

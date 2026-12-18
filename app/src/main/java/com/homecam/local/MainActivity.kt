@@ -27,6 +27,13 @@ import java.io.ByteArrayInputStream
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Suppress("DEPRECATION")
 class MainActivity : ComponentActivity() {
+    private companion object {
+        val firstActivity = java.util.concurrent.atomic.AtomicBoolean(true)
+    }
+    private var home: PhoneHome? = null
+    private lateinit var trial: LaunchTrial
+    private var sheet: AlertDialog? = null
+
     @Volatile private var root: String? = null
     private var bridge: ControlBridge? = null
     private val engineObserver: (EngineService.State) -> Unit = { state ->
@@ -43,6 +50,7 @@ class MainActivity : ComponentActivity() {
             EngineService.State.Starting -> showStarting("Starting MiCamGo2RTC…")
             is EngineService.State.Retrying -> showStarting("Restarting camera engine…")
             EngineService.State.Failed -> {
+                trial.failEngine()
                 discardPreparedWeb()
                 showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
             }
@@ -89,6 +97,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        trial = LaunchTrial(activityStart, firstActivity.getAndSet(false), launchNetwork())
         Diagnostics.initialize(noBackupFilesDir, BuildConfig.VERSION_NAME)
         updater = AppUpdater(this)
         Diagnostics.setVerbose(getSharedPreferences("diagnostics", MODE_PRIVATE).getBoolean("verbose", false))
@@ -132,6 +141,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         resumed = false
+        trial.interrupt()
+        sheet?.dismiss()
         finishStartup()
         cancelUpdateSchedule()
         updater.paused()
@@ -153,6 +164,7 @@ class MainActivity : ComponentActivity() {
         try {
             startForegroundService(android.content.Intent(this, EngineService::class.java))
         } catch (e: Exception) {
+            trial.failEngine()
             Diagnostics.add("Engine service start failed: " + Diagnostics.classify(e.message))
             discardPreparedWeb()
             showEngineMessage("Engine could not start. Tap Retry or open Diagnostics.")
@@ -199,7 +211,12 @@ class MainActivity : ComponentActivity() {
 
     private fun releaseWeb() {
         cancelUpdateSchedule()
-        if (web != null) finishStartup()
+        if (web != null) {
+            trial.interrupt()
+            finishStartup()
+        }
+        home = null
+        sheet?.dismiss()
         archiveLab?.close()
         nativeBenchmark?.close()
         setPlaybackFullscreen(false)
@@ -217,7 +234,7 @@ class MainActivity : ComponentActivity() {
 
     private fun applySystemColors() {
         window.statusBarColor = getColor(R.color.app_background)
-        window.navigationBarColor = Color.WHITE
+        window.navigationBarColor = getColor(R.color.app_panel)
         val flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
         window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or flags
     }
@@ -269,6 +286,7 @@ class MainActivity : ComponentActivity() {
                 override fun onDraw() {
                     if (!firstDrawLogged) {
                         firstDrawLogged = true
+                        trial.drawn(SystemClock.elapsedRealtime())
                         firstDrawMs = SystemClock.elapsedRealtime() - activityStart
                         Log.i("HomeCam", "Native shell first draw " + firstDrawMs + " ms")
                     }
@@ -336,6 +354,13 @@ class MainActivity : ComponentActivity() {
         val controlBridge = ControlBridge(player, pageRoot, control, mediaTicket, ::showDiagnostics, { updater.check(true) }, ::manageEngineNotification, ::onboardingPreferences, ::setPlaybackFullscreen, ::setVerboseDiagnostics, playbackHints::request,
             playbackHints::snapshot, { resumed }, { count -> onDashboardReady(player, count) },
             { onFirstCameraFrame(player) }, { ready, total -> onStartupFrames(player, ready, total) },
+            { screen, count ->
+                if (web === player) {
+                    if (screen != "home") interruptTrial()
+                    home?.cameras(count)
+                    home?.display(screen)
+                }
+            },
             { nativeBenchmark?.cancelAutomated() }, { timelineMode ->
                 if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || priorOrientation != null) false
                 else {
@@ -444,7 +469,21 @@ class MainActivity : ComponentActivity() {
             }
             override fun onHideCustomView() = hideFull()
         }
-        frame.addView(player, FrameLayout.LayoutParams(-1, -1))
+        val content = PhoneHome(this, player, ::showLaunchTest) { target ->
+            if (web === player && resumed && archiveLab == null && nativeBenchmark == null &&
+                priorOrientation == null && full == null && allowed(Uri.parse(player.url ?: ""))) {
+                // Only these three constants cross from the Android nav bar.
+                val action = when (target) {
+                    "home" -> "window.homecamNavigate?.('home')"
+                    "timeline" -> "window.homecamNavigate?.('timeline')"
+                    "settings" -> "window.homecamNavigate?.('settings')"
+                    else -> null
+                }
+                if (action != null) player.evaluateJavascript(action, null)
+            }
+        }
+        home = content
+        frame.addView(content, FrameLayout.LayoutParams(-1, -1))
         frame.setPadding(0, 0, 0, 0)
         if (Build.VERSION.SDK_INT >= 30) {
             frame.setOnApplyWindowInsetsListener { view, insets ->
@@ -459,6 +498,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun beginStartup(timing: EngineService.StartupTiming) {
+        trial.engineReady(SystemClock.elapsedRealtime())
         if (!startupAllowed || startupSample != null) return
         val kind = if (timing.startAt < activityStart) "existing-engine"
             else if (timing.retry) "retry" else "fresh-engine"
@@ -500,7 +540,9 @@ class MainActivity : ComponentActivity() {
         if (closed || !resumed || view !== web || dashboardView !== view ||
             sample.status != "pending" || total != sample.expected ||
             total !in 1..16 || ready !in 1..total || (ready != 1 && ready != total)) return
-        val elapsed = SystemClock.elapsedRealtime() - activityStart
+        val now = SystemClock.elapsedRealtime()
+        trial.frame(now, ready, total)
+        val elapsed = now - activityStart
         if (sample.dashboardMs < 0 || elapsed - sample.dashboardMs > 30_000L) {
             finishStartup()
             return
@@ -517,6 +559,8 @@ class MainActivity : ComponentActivity() {
     private fun onDashboardReady(view: WebView, count: Int) {
         if (closed || view !== web || dashboardView === view || !allowed(Uri.parse(view.url ?: ""))) return
         dashboardView = view
+        trial.dashboard(SystemClock.elapsedRealtime(), count)
+        home?.cameras(count)
         Diagnostics.add("Web interface ready")
         Log.i("HomeCam", "Engine and login screen ready")
         val message = "Camera dashboard ready " + (SystemClock.elapsedRealtime() - activityStart) + " ms"
@@ -528,7 +572,12 @@ class MainActivity : ComponentActivity() {
             if (count == 0) sample.status = "empty"
             saveStartup()
             if (count == 0) finishStartup()
-            else view.postDelayed({ if (view === web) finishStartup() }, 30_000L)
+            else view.postDelayed({
+                if (view === web) {
+                    trial.timeout(SystemClock.elapsedRealtime())
+                    finishStartup()
+                }
+            }, LaunchTrial.WINDOW_MS)
         }
         // Empty registry/offline cameras must not suppress update checks forever.
         view.postDelayed({ scheduleUpdate(view) }, 15_000)
@@ -543,7 +592,7 @@ class MainActivity : ComponentActivity() {
         scheduleUpdate(view)
     }
 
-    internal fun canShowUpdatePrompt():Boolean = !closed&&resumed&&archiveLab==null&&nativeBenchmark==null&&priorOrientation==null&&full==null
+    internal fun canShowUpdatePrompt():Boolean = !closed&&resumed&&sheet==null&&archiveLab==null&&nativeBenchmark==null&&priorOrientation==null&&full==null
 
     private fun cancelUpdateSchedule(){
         updateCheckTask?.let{window.decorView.removeCallbacks(it)};updateCheckTask=null
@@ -601,6 +650,36 @@ class MainActivity : ComponentActivity() {
             .put("verbose", Diagnostics.isVerbose())
     }
 
+    private fun launchNetwork(): LaunchTrial.Link = try {
+        val manager = getSystemService(ConnectivityManager::class.java)
+        val network = manager.activeNetwork
+        val caps = manager.getNetworkCapabilities(network)
+        when {
+            network == null -> LaunchTrial.Link.NONE
+            caps == null -> LaunchTrial.Link.UNKNOWN
+            !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> LaunchTrial.Link.UNVALIDATED
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> LaunchTrial.Link.OTHER
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> LaunchTrial.Link.CELLULAR
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> LaunchTrial.Link.WIFI
+            else -> LaunchTrial.Link.OTHER
+        }
+    } catch (_: RuntimeException) { LaunchTrial.Link.UNKNOWN }
+
+    private fun interruptTrial() {
+        trial.timeout(SystemClock.elapsedRealtime())
+        trial.interrupt()
+        finishStartup()
+    }
+
+    private fun showLaunchTest() {
+        if (!resumed || sheet != null || nativeBenchmark != null || archiveLab != null) return
+        interruptTrial()
+        val dialog = launchSheet(this, trial, ::showDiagnostics)
+        dialog.setOnDismissListener { if (sheet === dialog) sheet = null }
+        sheet = dialog
+        dialog.show()
+    }
+
     private fun networkType(): String = try {
         val manager = getSystemService(ConnectivityManager::class.java)
         val caps = manager.getNetworkCapabilities(manager.activeNetwork)
@@ -620,7 +699,9 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun setPlaybackFullscreen(enabled: Boolean) {
+        home?.immersive(enabled)
         if (enabled) {
+            interruptTrial()
             if (priorOrientation != null) return
             priorOrientation = requestedOrientation
             priorSystemUi = window.decorView.systemUiVisibility
@@ -658,7 +739,7 @@ class MainActivity : ComponentActivity() {
     private fun showDiagnostics() {
         val heading = getString(R.string.app_name) + " " + BuildConfig.VERSION_NAME + " | go2rtc " + BuildConfig.GO2RTC_VERSION
         val warning = if (Diagnostics.storageFailed()) "\nWarning: local history storage reported an error." else ""
-        val snapshot = heading + "\nAndroid API " + Build.VERSION.SDK_INT + " | " + networkType() +
+        val snapshot = heading + "\n" + trial.report() + "\nAndroid API " + Build.VERSION.SDK_INT + " | " + networkType() +
             "\nHost PSS and engine PSS/RSS are separate process snapshots; WebView renderer memory unavailable. Go heap is allocated objects, not RSS. -1 = unavailable." +
             warning + "\n\n" + Diagnostics.report()
         val scroll = ScrollView(this)

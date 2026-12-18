@@ -1,5 +1,8 @@
-• Time Capsule live transfer testbench: distinguish saved phone originals and fresh SD downloads, show camera catalogue/download stages and measured RDT completion metrics, actual Telegram upload/sample verification bytes and average speed, metadata and cleanup stages.
-• Explicit test of one fresh camera clip uses the exact newly saved original, never a pre-existing phone copy. Existing pending upload or playback confirmation must be resolved first. No background work or increased camera batch limits.
-• Telegram searchable rich captions: local recording date/time/UTC offset, day/hour/minute hashtags, hidden local SHA-256 and derived clip identity, deterministic UTC filename. Existing archived messages unchanged.
-• Hide completed setup fields. Preserve linked topics, token vault, smart verification, immediate cleanup and phone hotspot support.
-• Explicit measured MP4 duration, dimensions and optional small JPEG thumbnail in Telegram sendVideo; new originals retained if returned duration/dimensions disagree. No transcoding. Captions use Indian-readable 12-hour AM/PM time (IST when applicable).
+MiCam 0.3 for Android
+
+• A new Android home and shared navigation for Home, Recordings and Me.
+• A cleaner camera grid with live status, audio and fullscreen controls.
+• Launch test shows the first preview and all previews separately. It also distinguishes an interrupted measurement from a timeout. Open it after both pictures appear or after 30 seconds on Home.
+• The camera engine, saved accounts, private recordings, Telegram setup and signed update channel carry over. This update does not start automatic backups.
+
+Install in place. Keep your existing app data.
