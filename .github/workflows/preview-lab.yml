@@ -1,0 +1,29 @@
+name: Isolated preview research
+on:
+  push:
+    branches: [agent/86-preview-benchmark]
+    paths: ['fresh/**', '.github/workflows/preview-lab.yml']
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run protocol, gallery and image timing fixtures
+        run: bash fresh/check.sh
+      - name: Build standalone offline lab
+        run: ./gradlew -p fresh --no-daemon assembleDebug lintDebug
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Preview-Lab-research
+          path: fresh/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
