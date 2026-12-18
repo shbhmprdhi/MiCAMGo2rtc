@@ -159,7 +159,7 @@ internal fun launchSheet(
         times.addView(group, LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = content.dp(4) })
     }
     content.addView(times)
-    content.addView(label(trial.report().lines().drop(2).dropLast(2).joinToString("\n"), 14f))
+    content.addView(label(trial.stages(), 14f))
     content.addView(label("Times start when this screen was created. A dash means no measurement. The default network alone cannot prove an offline connection.", 13f))
     content.addView(label("Try an offline launch", 16f, true))
     content.addView(label("Keep both cameras connected to the hotspot. With other internet access off, reopen the app after a safe force-stop. Keep Home visible until both previews move or 30 seconds pass. Keep app data and restore connectivity afterwards.", 14f))

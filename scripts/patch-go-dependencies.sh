@@ -10,8 +10,8 @@ test -z "$(go env GONOSUMDB)"
 test -z "$(go env GOPRIVATE)"
 test -z "$(go env GOINSECURE)"
 pins=(
-  'golang.org/x/net@v0.62.0'
-  'golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2'
+  'golang.org/x/net@v0.64.0'
+  'golang.org/x/crypto@v0.60.0'
   'github.com/gorilla/websocket@v1.5.4-0.20240701034025-d67f41855da4'
 )
 # One invocation so minimum-version selection can resolve compatible requirements.

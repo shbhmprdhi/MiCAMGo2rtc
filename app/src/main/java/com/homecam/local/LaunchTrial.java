@@ -84,14 +84,17 @@ final class LaunchTrial {
         }
     }
 
-    String report() {
-        return "MiCam / Launch 1\n" + headline()
-            + "\nActivity in process   " + (firstActivity ? "first" : "repeat")
+    String stages() {
+        return "Activity in process   " + (firstActivity ? "first" : "repeat")
             + "\nAt launch   " + networkLabel()
             + "\nInitial cameras   " + (expected < 0 ? "—" : expected)
             + "\nFirst draw   " + time(draw)
             + "\nEngine available   " + time(ready)
-            + "\nHome ready   " + time(home)
+            + "\nHome ready   " + time(home);
+    }
+
+    String report() {
+        return "MiCam / Launch 1\n" + headline() + "\n" + stages()
             + "\nFirst preview   " + time(first)
             + "\nAll previews   " + time(all);
     }

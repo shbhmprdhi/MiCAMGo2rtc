@@ -370,10 +370,10 @@ class MainActivity : ComponentActivity() {
                             player.evaluateJavascript("window.homecamArchiveNavigate?.('$target')",null)
                             player.requestFocus()
                         }
-                    }) { archiveLab=null;player.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO }
+                    }) { archiveLab=null;home?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO }
                     try {
                         archiveLab?.show()
-                        if(timelineMode)player.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                        if(timelineMode)home?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                         true
                     } catch (_: Exception) { archiveLab?.close(); false }
                 }
@@ -543,7 +543,7 @@ class MainActivity : ComponentActivity() {
         val now = SystemClock.elapsedRealtime()
         trial.frame(now, ready, total)
         val elapsed = now - activityStart
-        if (sample.dashboardMs < 0 || elapsed - sample.dashboardMs > 30_000L) {
+        if (sample.dashboardMs < 0 || elapsed - sample.dashboardMs >= LaunchTrial.WINDOW_MS) {
             finishStartup()
             return
         }
@@ -559,15 +559,17 @@ class MainActivity : ComponentActivity() {
     private fun onDashboardReady(view: WebView, count: Int) {
         if (closed || view !== web || dashboardView === view || !allowed(Uri.parse(view.url ?: ""))) return
         dashboardView = view
-        trial.dashboard(SystemClock.elapsedRealtime(), count)
+        val now = SystemClock.elapsedRealtime()
+        val dashboardMs = now - activityStart
+        trial.dashboard(now, count)
         home?.cameras(count)
         Diagnostics.add("Web interface ready")
         Log.i("HomeCam", "Engine and login screen ready")
-        val message = "Camera dashboard ready " + (SystemClock.elapsedRealtime() - activityStart) + " ms"
+        val message = "Camera dashboard ready $dashboardMs ms"
         Log.i("HomeCam", message)
         Diagnostics.add(message)
         startupSample?.let { sample ->
-            sample.dashboardMs = SystemClock.elapsedRealtime() - activityStart
+            sample.dashboardMs = dashboardMs
             sample.expected = count
             if (count == 0) sample.status = "empty"
             saveStartup()
