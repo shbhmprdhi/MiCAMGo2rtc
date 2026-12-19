@@ -43,6 +43,7 @@ internal class ArchiveLab(
     private val timelineMode: Boolean = false,
     private val pageHost: FrameLayout? = null,
     private val navigate: (String) -> Unit = {},
+    private val telegramOnly:Boolean=false,
     private val finished: () -> Unit
 ) {
     private val dir = File(context.noBackupFilesDir, "archive-lab")
@@ -145,7 +146,7 @@ internal class ArchiveLab(
     private var thumbnailDialog: AlertDialog? = null
     private var telegramLab: TelegramCloudLab? = null
     private var pageView: LinearLayout? = null
-    private var destination = "home"
+    private var destination = if(telegramOnly)"lab" else "home"
     private var rangeHours = 24
     private var dayStartMs = 0L
     private var dayEndMs = 0L
@@ -340,16 +341,21 @@ internal class ArchiveLab(
             layout.addView(localSection)
             showGalleryTab(false)
         }
-        button("Time Capsule · Telegram backup") {
+        val transferButton=button(if(telegramOnly)"Open transfer test" else "Time Capsule · Telegram backup") {
             browseGallery{
                 if(telegramLab==null&&!closed){
-                    val lab=TelegramCloudLab(context,cameras.map{it.id to it.name},if(timelineMode) ::fetchCapsuleOriginal else null){
+                    val lab=TelegramCloudLab(context,cameras.map{it.id to it.name},if(timelineMode) ::fetchCapsuleOriginal else null,telegramOnly){
                         telegramLab=null
-                        if(!closed){if(busy)cancel();refreshFiles()}
+                        if(!closed){if(busy)cancel();if(telegramOnly)close() else refreshFiles()}
                     }
                     telegramLab=lab;lab.show()
                 }
             }
+        }
+        if(telegramOnly){
+            for(i in 0 until layout.childCount)layout.getChildAt(i).visibility=View.GONE
+            transferButton.visibility=View.VISIBLE
+            transferButton.isEnabled=false
         }
         val reportButton=button(if(timelineMode)"Copy diagnostic report" else "Copy sanitized Archive Lab report") {
             val report = JSONObject().put("schema",1).put("appVersion",BuildConfig.VERSION_NAME).put("events",history())
@@ -357,7 +363,7 @@ internal class ArchiveLab(
             Toast.makeText(context,"Archive Lab report copied",Toast.LENGTH_SHORT).show()
         }
         if(timelineMode){
-            detailsButton=button("Diagnostics & tests"){detailsOpen=!detailsOpen;updateDetails()}
+            detailsButton=button("Diagnostics & tests"){detailsOpen=!detailsOpen;updateDetails()}.apply{visibility=View.GONE}
             details=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL}
             (eventProbeButton.parent as? LinearLayout)?.removeView(eventProbeButton)
             layout.removeView(reportButton)
@@ -370,15 +376,15 @@ internal class ArchiveLab(
         galleryScroll=scroll
         if(timelineMode && pageHost!=null){
             val screen=LinearLayout(ui).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(0xfff2f2f7.toInt());isClickable=true;isFocusable=true;keepScreenOn=true}
-            val header=TextView(ui).apply{text="Recordings";textSize=28f;typeface=archiveFont(context,700);setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(8),dp(12),dp(6))}
+            val header=TextView(ui).apply{text=if(telegramOnly)"Telegram" else "Recordings";textSize=28f;typeface=archiveFont(context,700);setTextColor(0xff1c1c1e.toInt());gravity=android.view.Gravity.CENTER_VERTICAL;setPadding(dp(16),dp(8),dp(12),dp(6))}
             screen.addView(header,LinearLayout.LayoutParams(-1,dp(55)))
             screen.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
             val nav = PhoneNavigation(ui) { target ->
-                if (target != "timeline") {
+                if (target != (if(telegramOnly)"lab" else "timeline")) {
                     destination = target
                     close()
                 }
-            }.apply { select("timeline") }
+            }.apply { select(if(telegramOnly)"lab" else "timeline") }
             screen.addView(nav);pageView=screen;pageHost.addView(screen,FrameLayout.LayoutParams(-1,-1));screen.requestFocus()
         }else{
             dialog = AlertDialog.Builder(context,android.R.style.Theme_Material_Light_Dialog_Alert).setTitle(if(timelineMode)"Calendar & Timeline" else "Archive Lab").setView(scroll)
@@ -390,7 +396,7 @@ internal class ArchiveLab(
         cameraPicker.onItemSelectedListener = object: android.widget.AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, position: Int, id: Long) {
-                if(timelineMode){browseGallery{refreshDates();updateButtons();autoGalleryPreviews()}}
+                if(timelineMode){if(!telegramOnly)browseGallery{refreshDates();updateButtons();autoGalleryPreviews()}}
                 else{if(cameras.getOrNull(position)?.id!=selectionCamera)selection=null;updateButtons()}
             }
         }
@@ -417,7 +423,10 @@ internal class ArchiveLab(
                     status.text = if (cameras.isEmpty()) "No supported registered camera." else if(timelineMode) "Select a camera and date." else "Choose a camera. Retrieve index explicitly."
                     if(timelineMode)refreshDates()
                     updateButtons()
-                    if(timelineMode)autoGalleryPreviews()
+                    if(telegramOnly){
+                        transferButton.isEnabled=true
+                        transferButton.performClick()
+                    }else if(timelineMode)autoGalleryPreviews()
                 }
             }
         }
@@ -762,6 +771,7 @@ internal class ArchiveLab(
         }else if(!busy)action()
     }
     private fun autoGalleryPreviews(){
+        if(telegramOnly)return
         if(closed||busy||playing||engineBlocked||telegramLab!=null||!timelineMode||sdSection.visibility!=View.VISIBLE)return
         val camera=cameras.getOrNull(cameraPicker.selectedItemPosition) ?: return
         val view="${camera.id}:${selectedDay ?: ""}:${if(hourDetailOpen)selectedHour else -1}"

@@ -205,7 +205,8 @@ class CameraSession {
         this.full.textContent=value?'Close':'Expand';this.full.hidden=false;
         this.node.classList.toggle('expanded',value);
         this.motorCheck++;this.motorState='inactive';this.motorNotice.textContent='Connecting…';this.updateMotorControls(false);
-        this.fitButton.hidden=this.resetButton.hidden=this.nativeButton.hidden=!value;
+        this.fitButton.hidden=this.resetButton.hidden=!value;
+        this.nativeButton.hidden=!value||!$('nativeShortcut').checked;
         this.fill=false;this.fitButton.textContent='Fill';this.resetZoom();this.clearGestures();
         this.node.classList.remove('controls-hidden');
         if(value)this.showControls();
@@ -951,7 +952,7 @@ async function refreshCards(){
  // Only explicit foreground testing permits two profiles of one camera.
 let benchmarkRun=null;
 function benchmarkLog(message){return nativeCall('event',{event:'Benchmark '+message}).catch(()=>{});}
-function benchActive(run){return benchmarkRun===run&&!run.cancelled&&active&&!document.hidden&&page==='settings';}
+function benchActive(run){return benchmarkRun===run&&!run.cancelled&&active&&!document.hidden&&page==='lab';}
 function closeBenchPlayer(item){
     if(item.closed)return;item.closed=true;
     const p=item.player;p.disposed=true;
@@ -1153,7 +1154,7 @@ async function benchmarkNative(run,session,source){
 }
 async function runBenchmark(){
     if(benchmarkRun)return;
-    if(cloudBusy||nativeTesting||!active||document.hidden||page!=='settings'){$('benchmarkStatus').textContent='Another operation is active; start the benchmark when it finishes.';return;}
+    if(cloudBusy||nativeTesting||!active||document.hidden||page!=='lab'){$('benchmarkStatus').textContent='Another operation is active; start the benchmark when it finishes.';return;}
     const run={players:[],cancelled:false,cleanupFailed:false,nativePending:false,sustained:$('sustainedBenchmark').checked===true};benchmarkRun=run;cloudBusy=true;
     $('benchmark').disabled=true;$('benchmarkStop').hidden=false;
     let outcome='complete';
@@ -1210,13 +1211,13 @@ function publishScreen(){
 }
 function showPage(next){
     if(next!=='home')startupFrames.cancel();
-    if(!['home','settings','timeline'].includes(next))return;
-    if(next!=='settings')cancelBenchmark('navigation');
+    if(!['home','settings','timeline','lab'].includes(next))return;
+    if(next!=='lab')cancelBenchmark('navigation');
     // Change eligibility before exiting fullscreen so hidden feeds never restart.
     page=next;
     if(focused&&next!=='home')exitFullscreen();
     if(next!=='home')releaseWarm();
-    syncPlaybackTicker();$('home').hidden=next!=='home';$('setup').hidden=next!=='settings';$('timeline').hidden=next!=='timeline';
+    syncPlaybackTicker();$('home').hidden=next!=='home';$('setup').hidden=next!=='settings';$('timeline').hidden=next!=='timeline';$('lab').hidden=next!=='lab';
     publishScreen();
     $('intro').hidden=!firstLogin;
     for(const s of sessions.values()) {if(s.eligible())s.start();else s.suspend();}
@@ -1257,13 +1258,27 @@ window.homecamNavigate=target=>{
     if(!window.homecamReady||!active||document.hidden||focused||nativeTesting)return;
     if(target==='home')showPage('home');
     else if(target==='settings')openSetup();
+    else if(target==='lab')showPage('lab');
     else if(target==='timeline'){showPage('timeline');openTimelinePage();}
 };
 $('openTimeline').onclick=openTimelinePage;
-window.homecamArchiveNavigate=destination=>{if(destination==='settings')openSetup();else showPage('home');};
+window.homecamArchiveNavigate=destination=>{if(destination==='settings')openSetup();else showPage(destination==='lab'?'lab':'home');};
 $('add').onclick=openSetup;
 $('reload').onclick=()=>{if(window.homecamReady)refreshCards();else {bootAttempts=0;window.homecamStart();}};
-$('archiveLab').onclick=async()=>{if(cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='settings')return;await releaseWarm();nativeCall('archive-lab').catch(()=>{});};
+async function openLabTool(kind){
+    if(page!=='lab'||!active||document.hidden)return;
+    if(cloudBusy||nativeTesting||benchmarkRun){$('labStatus').textContent='Finish the current test first.';return;}
+    try{
+        await releaseWarm();
+        if(page!=='lab'||!active||document.hidden||cloudBusy||benchmarkRun)return;
+        const r=await nativeCall(kind);
+        $('labStatus').textContent=r.status===200?'':'Test unavailable while another operation is running.';
+    }catch{$('labStatus').textContent='Test unavailable. Check the local engine.';}
+}
+$('cameraLab').onclick=()=>openLabTool('lab-cameras');
+$('telegramLab').onclick=()=>openLabTool('lab-telegram');
+$('launchTest').onclick=()=>openLabTool('lab-launch');
+$('archiveLab').onclick=async()=>{if(cloudBusy||nativeTesting||benchmarkRun||!active||document.hidden||page!=='lab')return;await releaseWarm();nativeCall('archive-lab').catch(()=>{});};
 $('diagnostics').onclick=async()=>{await publishCameraOrder(true);nativeCall('diagnostics').catch(()=>{});};
 $('benchmark').onclick=runBenchmark;$('benchmarkStop').onclick=()=>cancelBenchmark('user');
 $('updates').onclick=()=>nativeCall('updates').catch(()=>{});

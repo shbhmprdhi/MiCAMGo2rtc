@@ -285,6 +285,9 @@ func archiveLabRequest(r *http.Request)(op,id,selection,request string,ok bool){
     if !validArchiveHex(id){return}
     switch op{
     case "index","catalogue":ok=len(q)==3
+    case "thumbnail-pair":
+        selection=q.Get("selection")
+        ok=len(q)==4&&len(q["selection"])==1&&len(selection)==64&&validArchiveHex(selection[:32])&&validArchiveHex(selection[32:])&&selection[:32]!=selection[32:]
     case "download","event-probe","thumbnail-probe":selection=q.Get("selection");ok=len(q)==4&&len(q["selection"])==1&&validArchiveHex(selection)
     }
     return
@@ -302,17 +305,19 @@ func serveHomeCamArchiveLabWithProbes(w http.ResponseWriter,r *http.Request,inde
     op,id,selection,request,ok:=archiveLabRequest(r)
     if !ok{http.Error(w,"invalid archive lab request",400);return}
     if op=="report"{archiveReportRead(w,request);return}
-    if op=="thumbnail-probe"&&thumb==nil{http.Error(w,"unavailable",400);return}
+    if (op=="thumbnail-probe"||op=="thumbnail-pair")&&thumb==nil{http.Error(w,"unavailable",400);return}
     if op=="event-probe"&&probe==nil{http.Error(w,"unavailable",400);return}
     if op=="catalogue"&&len(catalogue)!=1{http.Error(w,"unavailable",400);return}
     select{case archiveReplySlot<-struct{}{}:default:http.Error(w,"archive lab busy",409);return}
     defer func(){<-archiveReplySlot}()
     archiveReportStart(request)
     var result miss.HomeCamRDTLabResult
-    if op=="index"{result=index(r.Context(),id)}else if op=="catalogue"{result=catalogue[0](r.Context(),id)}else if op=="thumbnail-probe"{result=thumb(r.Context(),id,selection)}else if op=="event-probe"{result=probe(r.Context(),id,selection)}else{result=download(r.Context(),id,selection)}
+    if op=="index"{result=index(r.Context(),id)}else if op=="catalogue"{result=catalogue[0](r.Context(),id)}else if op=="thumbnail-probe"||op=="thumbnail-pair"{result=thumb(r.Context(),id,selection)}else if op=="event-probe"{result=probe(r.Context(),id,selection)}else{result=download(r.Context(),id,selection)}
     archiveReportFinish(request,result.Report)
     if r.Context().Err()!=nil{return}
-    if op=="thumbnail-probe"{
+    if op=="thumbnail-pair"{
+        if result.Report.Operation!=op||len(result.Body)!=0||result.Report.Candidate.Bytes!=0{http.Error(w,"unexpected comparison data",500);return}
+    }else if op=="thumbnail-probe"{
         t:=result.Report.ThumbnailShape
         valid:=len(result.Body)==0&&result.Report.Outcome!="jpeg-observed"
         if result.Report.Outcome=="jpeg-observed"&&len(result.Body)>0&&len(result.Body)<=256<<10&&len(result.Body)==t.JPEG.Bytes&&t.JPEG.Width==640&&t.JPEG.Height==360&&t.PrefixZero&&t.Declared==len(result.Body)&&t.Received==len(result.Body)+4{

@@ -17,22 +17,20 @@ class PhoneHomeTest {
             val context = instrumentation.targetContext
             val player = View(context)
             val visits = mutableListOf<String>()
-            var observed = false
-            val home = PhoneHome(context, player, { observed = true }) { visits.add(it) }
+            val home = PhoneHome(context, player) { visits.add(it) }
             val header = home.getChildAt(0) as ViewGroup
             val tabs = home.getChildAt(2) as PhoneNavigation
             assertSame(player, home.getChildAt(1))
             assertTrue(tabs.getChildAt(0).isSelected)
             home.cameras(2)
             assertEquals("2 saved cameras", ((header.getChildAt(0) as ViewGroup).getChildAt(1) as TextView).text.toString())
-            header.getChildAt(1).performClick()
-            assertTrue(observed)
+            assertEquals(1,header.childCount)
             assertTrue(visits.isEmpty())
-            for ((index, target) in listOf("home","timeline","settings").withIndex()) {
+            for ((index, target) in listOf("home","timeline","lab","settings").withIndex()) {
                 tabs.getChildAt(index).performClick()
                 assertEquals(target, visits.last())
                 home.display(target)
-                assertEquals(listOf(index), (0..2).filter { tabs.getChildAt(it).isSelected })
+                assertEquals(listOf(index), (0..3).filter { tabs.getChildAt(it).isSelected })
             }
             home.immersive(true)
             assertEquals(View.GONE, tabs.visibility)
@@ -40,7 +38,7 @@ class PhoneHomeTest {
             assertEquals(View.VISIBLE, player.visibility)
             home.immersive(false)
             assertSame(player, home.getChildAt(1))
-            assertTrue(tabs.getChildAt(2).isSelected)
+            assertTrue(tabs.getChildAt(3).isSelected)
         }
     }
 

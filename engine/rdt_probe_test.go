@@ -232,6 +232,8 @@ type homeCamRDTLabFake struct {
     indexCalls,fileCalls,closeCalls,eventCalls int
     file func(context.Context)([]byte,string,error)
     closeHook func()
+    pictureHook func()
+    pictureCalls int
 }
 func(f *homeCamRDTLabFake) Index(context.Context)([]HomeCamRDTClip,error){f.indexCalls++;return f.clips,nil}
 func(f *homeCamRDTLabFake) File(ctx context.Context,_ HomeCamRDTClip)([]byte,string,error){
@@ -240,6 +242,8 @@ func(f *homeCamRDTLabFake) File(ctx context.Context,_ HomeCamRDTClip)([]byte,str
     return f.body,f.mode,nil
 }
 func(f *homeCamRDTLabFake) ThumbnailProbe(context.Context,HomeCamRDTClip)(HomeCamRDTThumbnailProbe,error){
+    f.pictureCalls++
+    if f.pictureHook!=nil{f.pictureHook()}
     return HomeCamRDTThumbnailProbe{Format:"jpeg-observed",JPEG:HomeCamRDTThumbnailShape{Bytes:123,Width:640,Height:360},body:make([]byte,123)},nil
 }
 func(f *homeCamRDTLabFake) EventProbe(context.Context,HomeCamRDTClip)(HomeCamRDTEventShape,error){
@@ -516,4 +520,28 @@ func TestHomeCamRDTThumbnailBoundedBatch(t *testing.T){
     before:=*resolves
     if got:=l.ThumbnailProbe(ctx,"a",cat.Catalogue[homeCamThumbnailAttempts].Token);got.Report.Outcome!="invalid-selection"||*resolves!=before{t.Fatal("preview quota",got.Report)}
     if got:=l.Download(ctx,"a",cat.Catalogue[homeCamThumbnailAttempts].Token);got.Report.Outcome!="ok"{t.Fatal("preview quota consumed download",got.Report)}
+}
+
+func TestHomeCamTwoPicturesOneSession(t *testing.T) {
+    for _,cancelFirst:=range []bool{false,true}{
+        l,f,resolves,_:=homeCamRDTLabFixture()
+        f.clips=append(f.clips,HomeCamRDTClip{Start:1799999400,Duration:60})
+        ctx,cancel:=context.WithCancel(context.Background())
+        c:=l.Catalogue(ctx,"a").Catalogue
+        if len(c)!=2{t.Fatal(len(c))}
+        a,b:=c[0].Token,c[1].Token
+        for _,bad:=range []string{a+a,a+"00000000000000000000000000000000"}{
+            if l.ThumbnailProbe(ctx,"a",bad).Report.Outcome!="invalid-selection"{t.Fatal("admission")}
+        }
+        if cancelFirst{f.pictureHook=cancel}
+        r:=l.ThumbnailProbe(ctx,"a",a+b)
+        cancel()
+        if *resolves!=2||f.closeCalls!=2||len(r.Body)!=0||r.Report.Operation!="thumbnail-pair"||r.Report.ThumbnailShape.body!=nil{t.Fatal("session or image leak",r.Report)}
+        if cancelFirst{
+            if f.pictureCalls!=1||r.Report.Outcome!="cancelled"{t.Fatal("continued",r.Report)}
+        }else if f.pictureCalls!=2||r.Report.Outcome!="pair-observed"||r.Report.SecondThumbnail==nil||r.Report.SecondThumbnail.body!=nil{t.Fatal("pair",r.Report)}
+        for _,used:=range []string{a,b}{
+            if l.ThumbnailProbe(context.Background(),"a",used).Report.Outcome!="invalid-selection"{t.Fatal("replay")}
+        }
+    }
 }

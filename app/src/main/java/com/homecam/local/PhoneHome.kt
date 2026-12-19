@@ -15,7 +15,6 @@ import kotlin.math.roundToInt
 internal class PhoneHome(
     context: Context,
     player: View,
-    onTrial: () -> Unit,
     onDestination: (String) -> Unit
 ) : LinearLayout(context) {
     private val title = TextView(context)
@@ -41,16 +40,6 @@ internal class PhoneHome(
             addView(sub)
         }
         top.addView(group, LayoutParams(0, -2, 1f))
-        top.addView(Button(context).apply {
-            text = "Launch test"
-            textSize = 14f
-            isAllCaps = false
-            minHeight = dp(48)
-            setTextColor(context.getColor(R.color.app_accent))
-            setPadding(dp(16), 0, dp(16), 0)
-            background = capsule(context.getColor(R.color.app_panel), dp(24))
-            setOnClickListener { onTrial() }
-        })
         addView(top, LayoutParams(-1, -2))
         addView(player, LayoutParams(-1, 0, 1f))
         addView(tabs, LayoutParams(-1, -2))
@@ -71,11 +60,13 @@ internal class PhoneHome(
         current = screen
         tabs.select(screen)
         title.text = when (screen) {
+            "lab" -> "Lab"
             "settings" -> "Me"
             "timeline" -> "Recordings"
             else -> "My home"
         }
         sub.text = when (screen) {
+            "lab" -> "Tests and local reports"
             "settings" -> "Cameras and preferences"
             "timeline" -> "On the cameras and this phone"
             else -> when (cameraCount) {
@@ -95,7 +86,7 @@ private fun capsule(color: Int, radius: Int) = GradientDrawable().apply {
 }
 
 internal class PhoneNavigation(context: Context, onDestination: (String) -> Unit) : LinearLayout(context) {
-    private val items = linkedMapOf("home" to "Home", "timeline" to "Recordings", "settings" to "Me")
+    private val items = linkedMapOf("home" to "Home", "timeline" to "Recordings", "lab" to "Lab", "settings" to "Me")
     private var active: String? = null
 
     init {
@@ -194,6 +185,12 @@ private fun phoneNavIcon(context:Context,target:String,color:Int):android.graphi
     val path=android.graphics.Path()
     when(target){
         "home"->{path.moveTo(3f,10f);path.lineTo(12f,3f);path.lineTo(21f,10f);path.lineTo(21f,21f);path.lineTo(15f,21f);path.lineTo(15f,14f);path.lineTo(9f,14f);path.lineTo(9f,21f);path.lineTo(3f,21f);path.close();canvas.drawPath(path,paint)}
+        "lab"->{
+            path.moveTo(8f,3f);path.lineTo(16f,3f);path.moveTo(10f,3f);path.lineTo(10f,9f)
+            path.lineTo(4f,19f);path.quadTo(3f,21f,6f,21f);path.lineTo(18f,21f)
+            path.quadTo(21f,21f,20f,19f);path.lineTo(14f,9f);path.lineTo(14f,3f)
+            canvas.drawPath(path,paint);canvas.drawLine(8f,14f,16f,14f,paint)
+        }
         "timeline"->{canvas.drawRoundRect(3f,5f,21f,21f,3f,3f,paint);canvas.drawLine(7f,3f,7f,8f,paint);canvas.drawLine(17f,3f,17f,8f,paint);canvas.drawLine(3f,10f,21f,10f,paint);for(y in listOf(14f,18f))for(x in listOf(7f,13f))canvas.drawLine(x,y,x+3f,y,paint)}
         else->{canvas.drawCircle(12f,7f,4f,paint);canvas.drawArc(4f,13f,20f,27f,180f,180f,false,paint)}
     }

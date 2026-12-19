@@ -26,6 +26,7 @@ internal class TelegramCloudLab(
     private val context:Context,
     private val cameras:List<Pair<String,String>>,
     private val fetchOriginal:((String,Long,Set<String>,Boolean,(Boolean,String,String?)->Unit)->Unit)?=null,
+    private val testing:Boolean=false,
     private val finished:()->Unit
 ){
     private val vault=CredentialVault(File(context.noBackupFilesDir,"telegram-credentials.v1"),"homecam.telegram.credentials.v1")
@@ -104,13 +105,17 @@ internal class TelegramCloudLab(
         meter=ProgressBar(context,null,android.R.attr.progressBarStyleHorizontal).apply{max=1000;visibility=View.GONE;panel.addView(this)}
         trace=text("").apply{textSize=12f;setTextIsSelectable(true)}
         freshTest=button("Test one fresh camera clip"){startPilot(true)}
-        freshTest.visibility=if(fetchOriginal!=null)View.VISIBLE else View.GONE
+        freshTest.visibility=if(testing&&fetchOriginal!=null)View.VISIBLE else View.GONE
         text("Rolling storage: after playback approval, delete originals immediately on smart verification. First 3 and every 100th clip use full SHA-256; others use matching Telegram file metadata. Failed or uncertain uploads are retained.")
         backup=button("Back up saved originals"){startBackup(false)}
         playbackConfirmed=button("Confirm selected camera’s test video plays"){startBackup(true)}
         wlanBackup=button("Start WLAN backup"){startPilot()}
         wlanBackup.visibility=if(fetchOriginal!=null)View.VISIBLE else View.GONE
-        text("Fresh camera test downloads exactly one missing SD recording, not a saved phone copy. WLAN backup drains saved originals first, then up to five new clips. Keep this screen open; Close cancels. No background scheduling.")
+        if(testing) text("Fresh camera test downloads exactly one missing SD recording, not a saved phone copy. WLAN backup drains saved originals first, then up to five new clips. Keep this screen open; Close cancels. No background scheduling.")
+        if(testing){
+            backup.visibility=View.GONE
+            wlanBackup.visibility=View.GONE
+        }else monitor.text="Transfer status"
         val scroll=ScrollView(context).apply{addView(panel)}
         val d=AlertDialog.Builder(context).setTitle("Time Capsule · Telegram").setView(scroll).setNegativeButton("Close",null).create()
         dialog=d;d.setOnDismissListener{close()}
@@ -293,11 +298,27 @@ internal class TelegramCloudLab(
         monitor.text=stageLabel+" · "+(ms/1000)+"s"+detail
         if(stageTotal>0)meter.progress=(stageBytes.coerceIn(0L,stageTotal)*1000/stageTotal).toInt()
     }
+    private val measures=java.util.ArrayDeque<String>()
+    private fun measurement(s:String){
+        if(!testing)return
+        if(measures.size>=20)measures.removeFirst()
+        measures.addLast(s)
+        LabBook.write(context,"Telegram",measures.joinToString("\n"))
+    }
     private fun finishStage(result:String){
         if(closed||stageStarted<=0)return
         val ms=(SystemClock.elapsedRealtime()-stageStarted).coerceAtLeast(1L)
         val detail=if(stageTotal>0)" · "+formatBytes(stageBytes)+" · avg "+formatBytes(capsuleRate(stageBytes,ms)?:0)+"/s" else ""
         if(stages.size>=14)stages.removeFirst()
+        val state=when{
+            result.contains("failed",true)||result.contains("differ",true)||result.contains("stopped",true)->"stopped"
+            result.startsWith("Waiting")->"awaiting playback"
+            result.startsWith("SHA-256 matched")->"hash matched"
+            result.startsWith("Telegram accepted")->"accepted"
+            result.startsWith("Metadata matched")->"metadata matched"
+            else->"stage ended"
+        }
+        measurement("${LabBook.stage(stageLabel)} · $ms ms · $stageBytes B · $state")
         stages.addLast(stageLabel+" · "+java.lang.String.format(java.util.Locale.ROOT,"%.2fs",ms/1000.0)+detail+" · "+result)
         trace.text=stages.joinToString("\n");monitor.text=result
         stageStarted=0;main.removeCallbacks(ticker);meter.visibility=View.GONE
@@ -330,14 +351,14 @@ internal class TelegramCloudLab(
             .setMessage(if(freshOnly)"Read the camera catalogue and download exactly one new SD recording, then upload and verify it. Saved originals are not selected for this test. Wi-Fi or mobile data is used for Telegram. The initial playback approval still applies." else "Back up saved originals for this camera, then retrieve the oldest missing completed recordings one by one (up to five new originals per pilot). Use smart verification (initial and periodic full checks, otherwise matching file metadata) and automatically delete each approved original before downloading the next. No retention window. Camera must be locally reachable (including this phone's hotspot). Telegram uses Wi-Fi or mobile data; upload and verification consume data. Stop on failure or lost internet.")
             .setNegativeButton("Cancel",null).setPositiveButton("Start"){_,_->
                 if(!closed&&!busy&&capsuleHasInternet(context)){
-                    resetMonitor();pilotCamera=camera.first;pilotCount=0;singleFresh=freshOnly;freshKey=null
+                    resetMonitor();measures.clear();measurement("Started · camera ${selector.selectedItemPosition+1}");pilotCamera=camera.first;pilotCount=0;singleFresh=freshOnly;freshKey=null
                     if(freshOnly){
                         task("Checking previous receipts…",{
                             TimeCapsuleLedger(context).use{ledger->
                                 val pending=capsuleOriginals(context).any{it.camera==camera.first&&ledger.read(it.identity)?.optString("state") in setOf("uploading","remote","verified")}
                                 pending to ledger.identities()
                             }
-                        }){(pending,excluded)->if(pending){pilotCamera=null;status.text="Finish existing pending upload or playback confirmation first."}else fetchPilot(excluded)}
+                        }){(pending,excluded)->if(pending){measurement("Blocked · existing upload or playback pending");pilotCamera=null;status.text="Finish existing pending upload or playback confirmation first."}else fetchPilot(excluded)}
                     }else backupTask(c,c.getJSONObject("topics"),cameras.toMap(),false)
                 }
             }.show()
@@ -357,7 +378,7 @@ internal class TelegramCloudLab(
                     val c=config
                     if(c!=null&&capsuleHasInternet(context))backupTask(c,c.getJSONObject("topics"),cameras.toMap(),false)
                     else{pilotCamera=null;status.text="Internet lost; saved original retained.";refresh()}
-                }else{pilotCamera=null;freshKey=null;finishStage(message);status.text=message;refresh()}
+                }else{measurement("Camera stage stopped");pilotCamera=null;freshKey=null;finishStage(message);status.text=message;refresh()}
             }
         }
     }
@@ -513,6 +534,11 @@ internal class TelegramCloudLab(
             }finally{transferNetwork=null;CapsuleTransferGate.active.set(false)}
         }){(result,canContinue,excluded)->
             status.text=result
+            measurement(when {
+                result.startsWith("Verified test")->"Verified · awaiting playback approval"
+                result.startsWith("Backed up")->"Backup verified"
+                else->"Stopped or no eligible recording"
+            })
             if(pilot!=null&&canContinue&&!approvePlayback){freshKey=null;fetchPilot(excluded)} else{pilotCamera=null;freshKey=null}
         }
     }
@@ -586,6 +612,7 @@ internal class TelegramCloudLab(
         }
     }
     fun close(){
+        if(!closed && busy && measures.isNotEmpty())measurement("Closed during operation · verify status before retry")
         synchronized(lock){if(closed)return;closed=true;active?.disconnect();active=null}
         if(::token.isInitialized)token.text.clear()
         challenge=null;candidate=null;config=null

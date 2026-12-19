@@ -32,7 +32,7 @@ internal class ControlBridge(
     private val startupFrames: (Int, Int) -> Unit,
     private val destinationChanged: (String, Int) -> Unit,
     private val stopNativeBenchmark: () -> Unit,
-    private val archiveLab: (Boolean) -> Boolean,
+    private val archiveLab: (String) -> Boolean,
     private val nativeVideo: (String, Int, Boolean, Long, (String) -> Unit) -> Boolean
 ) {
     private val diagnosticGeneration = Diagnostics.currentEngineGeneration()
@@ -166,7 +166,7 @@ internal class ControlBridge(
                 "phone-screen" -> {
                     val screen = obj.opt("screen") as? String
                     val count = obj.opt("count") as? Int
-                    val valid = (screen == "home" || screen == "timeline" || screen == "settings") &&
+                    val valid = (screen == "home" || screen == "timeline" || screen == "lab" || screen == "settings") &&
                         count != null && count in 0..16 && diagnosticGeneration == Diagnostics.currentEngineGeneration()
                     if (valid) destinationChanged(checkNotNull(screen), checkNotNull(count))
                     send(reply, id, EngineControl.Reply(if (valid) 200 else 400, "", null))
@@ -241,8 +241,8 @@ internal class ControlBridge(
                     if (event.matches(Regex("Camera first frame [0-9]{1,8} ms"))) firstFrame()
                     send(reply, id, EngineControl.Reply(200, "", null))
                 }
-                "archive-lab", "archive-timeline" -> {
-                    val allowed = !benchmarkArmed && foreground() && view.isShown && view.hasWindowFocus() && archiveLab(obj.optString("kind")=="archive-timeline")
+                "archive-lab", "archive-timeline", "lab-cameras", "lab-launch", "lab-telegram" -> {
+                    val allowed = !benchmarkArmed && foreground() && view.isShown && view.hasWindowFocus() && archiveLab(obj.optString("kind"))
                     send(reply,id,EngineControl.Reply(if(allowed)200 else 409,"",null))
                 }
                 "diagnostics" -> {

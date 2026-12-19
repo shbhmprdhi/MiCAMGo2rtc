@@ -105,6 +105,12 @@ body.focus-mode .card.expanded .actions .expand-control{background:#d8f7f0;color
 body.focus-mode .card.expanded .meta .row{gap:8px}
 body.focus-mode .card.expanded .meta>.row+.row{margin-top:6px}
 .dpad{right:max(24px,env(safe-area-inset-right));background:rgba(10,20,28,.45);border:1px solid #ffffff24}
+#lab{max-width:670px;margin:auto}
+.lab-intro{padding:16px;display:grid;gap:10px}
+.lab-intro p{font-size:14px;color:var(--muted)}
+.lab-intro button{text-align:start}
+.lab-intro .primary{text-align:center}
+#labStatus:empty{display:none}
 </style></head><body><main>
 <section id="home">
 <p id="homeStatus" role="status" hidden></p>
@@ -162,23 +168,43 @@ body.focus-mode .card.expanded .meta>.row+.row{margin-top:6px}
 <div class="groupbody" style="border:0;padding:0 14px">
 <button id="engineNotifications" class="settings-action" type="button">Engine notification <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>
 <button id="updates" class="settings-action" type="button">Check for updates <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button></div></div>
-<details id="advanced" class="panel">
-<summary class="panelheading"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><h2>Developer & diagnostics</h2></summary>
-<div class="groupbody">
-<label class="check"><span>Detailed diagnostics</span><input id="verbose" type="checkbox"></label>
-<p class="muted">Optional playback and protocol detail. Reports are local and sanitized.</p>
-<label class="check"><span>Experimental smooth quality switching (this app session)</span><input id="runtimeHandoff" type="checkbox"></label>
-<p class="muted">Off by default. One exact SD/2K transition at a time. On up to two cameras, retains selected SD for up to 5 seconds and the other SD for up to 10 seconds from fullscreen entry. Falls back to normal switching.</p>
-<label class="check"><span>Extended 2K comparison (20-second samples)</span><input id="sustainedBenchmark" type="checkbox"></label>
-<button id="benchmark" class="settings-action" type="button">Run full performance benchmark</button>
-<p id="benchmarkStatus" class="muted" role="status">Compares live and native playback on up to two prepared cameras. This test does not move the cameras or request new credentials.</p>
-<div id="benchmarkViews"></div>
-<button id="benchmarkStop" class="settings-action" type="button" hidden>Stop benchmark</button>
-<button id="archiveLab" class="settings-action" type="button">Archive Lab (read-only)</button>
-<p class="muted">Manual index and one completed clip. Live viewing has priority; no automatic archiving.</p>
-<button id="diagnostics" class="settings-action" type="button">View / copy performance report</button></div>
-</details>
 <footer>MiCam · v@HOMECAM_VERSION@<br>Local-first · No automatic diagnostic uploads</footer>
+</section>
+<section id="lab" hidden>
+<div class="panel lab-intro">
+<h2>Camera &amp; SD card</h2>
+<p>Measure real recording previews on your hotspot. Pick a camera and run the short check or time a full grid.</p>
+<button id="cameraLab" class="primary">Start camera tests</button>
+<p class="muted" id="labStatus" role="status">Read-only on the camera. No screen recording needed.</p>
+</div>
+<div class="panel lab-intro">
+<h2>Results</h2>
+<p>Latest tests stay on this phone. Choose what to share.</p>
+<button id="diagnostics">View and copy combined report</button>
+</div>
+<div class="panel lab-intro">
+<h2>Live video</h2>
+<button id="launchTest" class="settings-action">Last launch and preview times</button>
+<label class="check"><span>Longer 2K samples · 20 seconds</span><input id="sustainedBenchmark" type="checkbox"></label>
+<button id="benchmark" class="settings-action">Run live and native benchmark</button>
+<p id="benchmarkStatus" class="muted" role="status">Up to two prepared cameras. Tests SD, 2K, switching and native playback.</p>
+<div id="benchmarkViews"></div>
+<button id="benchmarkStop" class="settings-action" hidden>Stop benchmark</button>
+</div>
+<div class="panel lab-intro">
+<h2>Telegram</h2>
+<p>Review pairing and test one transfer. Sending a recording requires confirmation and internet.</p>
+<button id="telegramLab" class="settings-action">Open transfer test</button>
+</div>
+<details id="advanced" class="panel">
+<summary class="panelheading"><h2>More tests and diagnostics</h2></summary>
+<div class="groupbody">
+<label class="check"><span>Detailed playback and protocol logging</span><input id="verbose" type="checkbox"></label>
+<label class="check"><span>Experimental smooth SD / 2K switching</span><input id="runtimeHandoff" type="checkbox"></label>
+<p class="muted">Retains previews briefly during fullscreen changes. Resets on restart.</p>
+<label class="check"><span>Show manual native test in fullscreen</span><input id="nativeShortcut" type="checkbox"></label>
+<button id="archiveLab" class="settings-action">Inspect index and one completed clip</button>
+</div></details>
 </section>
 <section id="timeline" hidden>
 <div class="timeline-card">

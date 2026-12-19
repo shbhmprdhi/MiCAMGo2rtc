@@ -585,6 +585,8 @@ type HomeCamRDTLabReport struct {
     Candidate HomeCamRDTCandidate
     EventShape HomeCamRDTEventShape
     ThumbnailShape HomeCamRDTThumbnailProbe
+    SecondThumbnail *HomeCamRDTThumbnailProbe `json:",omitempty"`
+    PairSameJPEG bool `json:",omitempty"`
     AdmissionBlockReason string
 }
 // Private result fields are never serialized into a diagnostic report.
@@ -645,6 +647,13 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
     started:=time.Now()
     op:="index"
     if thumbnailProbe{op="thumbnail-probe"}else if eventProbe{op="event-probe"}else if download{op="download"}else if catalogue{op="catalogue"}
+    // A comparison has two one-use capabilities, no media output and no command selector.
+    var secondToken string
+    var secondClip HomeCamRDTClip
+    if thumbnailProbe&&len(token)==64{
+        op="thumbnail-pair"
+        token,secondToken=token[:32],token[32:]
+    }
     out.Report=HomeCamRDTLabReport{Schema:1,Operation:op,Stage:"admission",Outcome:"unavailable",
         TeardownMS:-1,BytesPerSecond:-1,IndexCount:-1,CompletedCount:-1,LocalTeardown:"not-started",TransferMode:"none",
         Stats:HomeCamRDTStats{Timing:unknownHomeCamRDTTiming()}}
@@ -703,7 +712,19 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
         clip=selected
         expectedSource=snapshot.source
         if clip.Duration==0||int64(clip.Start)+int64(clip.Duration)>l.now().Add(-5*time.Minute).Unix(){report.Outcome="invalid-selection";return}
-        if thumbnailProbe{if snapshot.thumbnailProbed==nil{snapshot.thumbnailProbed=make(map[string]bool)};snapshot.thumbnailProbed[token]=true}else{snapshot.eventProbed=true}
+        if thumbnailProbe{
+            if secondToken!=""{
+                second,ok:=snapshot.clips[secondToken]
+                if !ok||second.Start==clip.Start||snapshot.thumbnailProbed[secondToken]||len(snapshot.thumbnailProbed)+2>homeCamThumbnailAttempts||
+                    second.Duration==0||int64(second.Start)+int64(second.Duration)>l.now().Add(-5*time.Minute).Unix(){
+                    report.Outcome="invalid-selection";return
+                }
+                secondClip=second
+            }
+            if snapshot.thumbnailProbed==nil{snapshot.thumbnailProbed=make(map[string]bool)}
+            snapshot.thumbnailProbed[token]=true
+            if secondToken!=""{snapshot.thumbnailProbed[secondToken]=true}
+        }else{snapshot.eventProbed=true}
         l.catalogues[camera]=snapshot
     }else if download{
         saved:=l.selection
@@ -755,6 +776,23 @@ func(l *HomeCamRDTLab) run(parent context.Context,camera,token string,download,c
         if err!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,err);return}
         report.Stage="complete"
         report.Outcome=report.ThumbnailShape.Format
+        if secondToken!=""{
+            // Reuse only a fully framed successful response. Do not publish either
+            // image to the gallery, since order alone cannot prove image identity.
+            if report.Outcome!="jpeg-observed"{return}
+            if ctx.Err()!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,ctx.Err());return}
+            if !l.now().Before(l.catalogues[camera].expires){report.Outcome="invalid-selection";return}
+            report.Stage="second-thumbnail"
+            other,e:=probe.ThumbnailProbe(ctx,secondClip)
+            other.body=nil
+            report.SecondThumbnail=&other
+            if e!=nil{report.Outcome=homeCamRDTLabOutcome(ctx,e);return}
+            if other.Format!="jpeg-observed"{report.Outcome=other.Format;return}
+            report.PairSameJPEG=other.SHA256!=""&&other.SHA256==report.ThumbnailShape.SHA256
+            report.Outcome="pair-observed"
+            report.Stage="complete"
+            return
+        }
         if report.Outcome=="jpeg-observed"{out.Body=body}
         return
     }else if eventProbe{

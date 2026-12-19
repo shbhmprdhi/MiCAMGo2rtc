@@ -13,7 +13,7 @@ Initial camera registration and credential renewal need Xiaomi services. Live vi
 ## Measure a launch
 
 1. Launch the app and stay on Home until both previews appear or 30 seconds pass after the dashboard opens.
-2. Open **Launch test**. Copy the short result, or choose **Details** for the longer performance report. Leaving Home early interrupts the sample.
+2. Open **Lab → Last launch and preview times**. Copy the short result, or choose **Details** for the longer performance report. Leaving Home early interrupts the sample.
 3. For an offline comparison, use already prepared cameras. Keep the hotspot and both camera connections up while the phone has no internet path. Stop any transfer safely before force-stopping only the viewer. Reopen it once and repeat the measurement. Restore the normal network afterwards.
 
 The clock starts with Android Activity creation. The first Activity in a process can follow an earlier service start. A frame callback measures the player’s first frame, not optical delay. The launch network is a snapshot. Check that both pictures advance and that the hotspot stayed connected before drawing conclusions. The test opens no additional camera session and does not upload its results.

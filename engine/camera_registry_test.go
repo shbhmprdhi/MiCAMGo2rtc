@@ -215,3 +215,14 @@ func TestHomeCamRegistryThumbnailBodyRequired(t *testing.T){
     w:=httptest.NewRecorder();serveHomeCamArchiveLabWithProbes(w,r,nil,nil,nil,thumb)
     if w.Code!=500{t.Fatal(w.Code)}
 }
+
+func TestHomeCamPairRequest(t *testing.T){
+    c:=strings.Repeat("a",32)
+    a,b:=strings.Repeat("b",32),strings.Repeat("c",32)
+    for _,sel:=range []string{a,b+a,a+a,a+b+"&op=download",a+b+"f"}{
+        r:=httptest.NewRequest("POST","/archive",strings.NewReader("op=thumbnail-pair&camera="+c+"&selection="+sel+"&request="+c))
+        r.Header.Set("Content-Type","application/x-www-form-urlencoded")
+        _,_,_,_,ok:=archiveLabRequest(r)
+        if ok!=(sel==b+a){t.Fatal("pair selection check")}
+    }
+}

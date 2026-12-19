@@ -1,8 +1,8 @@
-MiCam 0.3 for Android
+MiCam 0.3.0-alpha2 · Lab
 
-• A new Android home and shared navigation for Home, Recordings and Me.
-• A cleaner camera grid with live status, audio and fullscreen controls.
-• Launch test shows the first preview and all previews separately. It also distinguishes an interrupted measurement from a timeout. Open it after both pictures appear or after 30 seconds on Home.
-• The camera engine, saved accounts, private recordings, Telegram setup and signed update channel carry over. This update does not start automatic backups.
+• Find tests in Lab beside Recordings. Start camera tests and choose one camera. The short check reads the SD catalogue and compares two fresh connections with two pictures on one connection. It also checks a past hour for event data when available.
+• A separate grid test measures real camera pictures, phone rendering, scroll responsiveness and cache reopens. Keep the app in front. Stop ends the test.
+• Optional one-clip verification discards the temporary phone copy. Transfer tests are separate and require confirmation before sending footage to Telegram.
+• Lab also contains launch, live, native and advanced controls. View and copy combined report includes recent Lab measurements.
 
-Install in place. Keep your existing app data.
+Update in place. No screen recording, extra app or new account needed.

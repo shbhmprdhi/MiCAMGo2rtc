@@ -90,6 +90,7 @@ class MainActivity : ComponentActivity() {
             "Engine notification is optional. Enable it in Android settings to use Stop.", Toast.LENGTH_LONG).show()
     }
     private var nativeBenchmark: NativeVideoTest? = null
+    private var fieldBench: FieldBench? = null
     private var archiveLab: ArchiveLab? = null
     private val playbackHints by lazy { PlaybackHints(this) }
     private var priorOrientation: Int? = null
@@ -148,6 +149,7 @@ class MainActivity : ComponentActivity() {
         updater.paused()
         bridge?.paused()
         web?.evaluateJavascript("window.homecamSetActive?.(false)", null)
+        fieldBench?.close()
         archiveLab?.close()
         nativeBenchmark?.close()
         super.onPause()
@@ -361,16 +363,23 @@ class MainActivity : ComponentActivity() {
                     home?.display(screen)
                 }
             },
-            { nativeBenchmark?.cancelAutomated() }, { timelineMode ->
-                if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || priorOrientation != null) false
-                else {
+            { nativeBenchmark?.cancelAutomated() }, { kind ->
+                val telegram = kind=="lab-telegram"
+                val timelineMode = kind=="archive-timeline" || telegram
+                if (!resumed || web !== player || full != null || nativeBenchmark != null || archiveLab != null || fieldBench != null || priorOrientation != null) false
+                else if(kind=="lab-launch"){ showLaunchTest(); true }
+                else if(kind=="lab-cameras"){
+                    val bench=FieldBench(this,control) { fieldBench=null }
+                    fieldBench=bench
+                    try { bench.show(); true } catch(_:RuntimeException) { bench.close(); false }
+                } else {
                     archiveLab = ArchiveLab(this,control,timelineMode,if(timelineMode)frame else null,{ destination ->
                         if(web===player&&resumed){
-                            val target=if(destination=="settings")"settings" else "home"
+                            val target=when(destination){"settings"->"settings";"lab"->"lab";else->"home"}
                             player.evaluateJavascript("window.homecamArchiveNavigate?.('$target')",null)
                             player.requestFocus()
                         }
-                    }) { archiveLab=null;home?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO }
+                    }, telegram) { archiveLab=null;home?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_AUTO }
                     try {
                         archiveLab?.show()
                         if(timelineMode)home?.importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
@@ -469,12 +478,13 @@ class MainActivity : ComponentActivity() {
             }
             override fun onHideCustomView() = hideFull()
         }
-        val content = PhoneHome(this, player, ::showLaunchTest) { target ->
+        val content = PhoneHome(this, player) { target ->
             if (web === player && resumed && archiveLab == null && nativeBenchmark == null &&
                 priorOrientation == null && full == null && allowed(Uri.parse(player.url ?: ""))) {
-                // Only these three constants cross from the Android nav bar.
+                // Only these constants cross from the Android nav bar.
                 val action = when (target) {
                     "home" -> "window.homecamNavigate?.('home')"
+                    "lab" -> "window.homecamNavigate?.('lab')"
                     "timeline" -> "window.homecamNavigate?.('timeline')"
                     "settings" -> "window.homecamNavigate?.('settings')"
                     else -> null
@@ -594,7 +604,7 @@ class MainActivity : ComponentActivity() {
         scheduleUpdate(view)
     }
 
-    internal fun canShowUpdatePrompt():Boolean = !closed&&resumed&&sheet==null&&archiveLab==null&&nativeBenchmark==null&&priorOrientation==null&&full==null
+    internal fun canShowUpdatePrompt():Boolean = !closed&&resumed&&sheet==null&&fieldBench==null&&archiveLab==null&&nativeBenchmark==null&&priorOrientation==null&&full==null
 
     private fun cancelUpdateSchedule(){
         updateCheckTask?.let{window.decorView.removeCallbacks(it)};updateCheckTask=null
@@ -743,7 +753,7 @@ class MainActivity : ComponentActivity() {
         val warning = if (Diagnostics.storageFailed()) "\nWarning: local history storage reported an error." else ""
         val snapshot = heading + "\n" + trial.report() + "\nAndroid API " + Build.VERSION.SDK_INT + " | " + networkType() +
             "\nHost PSS and engine PSS/RSS are separate process snapshots; WebView renderer memory unavailable. Go heap is allocated objects, not RSS. -1 = unavailable." +
-            warning + "\n\n" + Diagnostics.report()
+            warning + "\n\n" + LabBook.summary(this) + "\n\n" + Diagnostics.report()
         val scroll = ScrollView(this)
         scroll.addView(TextView(this).apply {
             text = snapshot
@@ -762,8 +772,8 @@ class MainActivity : ComponentActivity() {
             }
             .setNeutralButton("Clear") { _, _ ->
                 AlertDialog.Builder(this).setTitle("Clear diagnostic history?")
-                    .setMessage("Clears saved startup, benchmark and diagnostic events only, not camera credentials or settings.")
-                    .setPositiveButton("Clear") { _, _ -> finishStartup(); Diagnostics.clearSessions(); Diagnostics.clear() }
+                    .setMessage("Clears performance and Lab reports. Camera credentials and settings stay in place.")
+                    .setPositiveButton("Clear") { _, _ -> finishStartup(); Diagnostics.clearSessions(); Diagnostics.clear(); LabBook.clear(this) }
                     .setNegativeButton("Cancel", null).show()
             }
             .setNegativeButton("Close", null).show()
